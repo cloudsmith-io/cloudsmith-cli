@@ -71,6 +71,16 @@ def _helper_name(scope: tuple[str | None, ...]) -> str:
     return "-".join(["cloudsmith", *filter(None, segments)])
 
 
+def _shell_quote(value: str) -> str:
+    """Return *value* quoted as one argument for the shell of the user."""
+    if not is_windows():
+        return shlex.quote(value)
+    # cmd.exe reads & | < > ^ as text only in double quotes. A backslash
+    # before the closing quote must be doubled, or it escapes the quote.
+    trailing_backslashes = "\\" * (len(value) - len(value.rstrip("\\")))
+    return f'"{value}{trailing_backslashes}"'
+
+
 def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     """Raise :class:`HelperScopeConflict` if another scope wrote the launcher.
 
@@ -80,10 +90,11 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     if not launcher_path.exists():
         return
     env = parse_launcher_env(launcher_path.read_text(encoding="utf-8"))
-    installed = tuple(env.get(name) for name in _SCOPE_ENVVARS)
-    if installed != scope:
+    # An empty value gives the same helper name as no value.
+    installed = tuple(env.get(name) or None for name in _SCOPE_ENVVARS)
+    if installed != tuple(value or None for value in scope):
         flags = "".join(
-            f" {flag} {shlex.quote(value)}"
+            f" {flag} {_shell_quote(value)}"
             for flag, value in zip(_SCOPE_FLAGS, installed)
             if value
         )
@@ -91,6 +102,7 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
             f"{launcher_path} is the helper of an install with a different"
             " profile or Workspace. To remove it, run: cloudsmith"
             f" credential-helper uninstall docker{flags}"
+            f" --bin-dir {_shell_quote(str(launcher_path.parent))}"
         )
 
 
@@ -295,6 +307,9 @@ class DockerInstaller:
             return actions + replaced
 
         # Real install
+        # The caller resolves -S and CLOUDSMITH_SSL_VERIFY into one
+        # CLOUDSMITH_SSL_VERIFY value, so the launcher keeps the TLS setting
+        # of the install.
         launcher_path = write_launcher(
             target_dir, launcher_name, helper_command(self.name), env=launcher_env
         )
