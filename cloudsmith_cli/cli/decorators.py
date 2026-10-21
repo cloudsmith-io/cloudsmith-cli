@@ -893,6 +893,7 @@ def resolve_credentials(f):
             click.secho(message, fg="yellow", err=True)
 
         opts.credential = credential
+        opts.credential_context = context
         usage_capture.record_credential(ctx, credential)
 
         kwargs["opts"] = opts
