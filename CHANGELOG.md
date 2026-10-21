@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   - The old order of credential sources was: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, a SAML session in the system keyring, OIDC auto-discovery.
   - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
   - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
+- `cloudsmith credential-helper install docker` now keeps the `CLOUDSMITH_*` settings of the install, such as the profile, Workspace and API host, in the launcher. Docker then gets the same credentials from Docker Desktop, an IDE or a new shell. The launcher never contains API keys, custom headers or the proxy URL. An install with a profile or a Workspace writes its own helper, for example `docker-credential-cloudsmith-<profile>-<workspace>`. To remove it, run `cloudsmith credential-helper uninstall docker -P <profile> -w <workspace>`. An install without them writes `docker-credential-cloudsmith`, as before.
 
 ### Fixed
 
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 - `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
+- A `-P` flag before the command, for example `cloudsmith -P meta whoami`, now overrides `CLOUDSMITH_PROFILE`. Before, the environment variable took precedence.
 
 ## [1.32.2] - 2026-12-04
 
