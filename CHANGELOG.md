@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The CLI now shows the API error when the field errors of the error contain objects, for example `{"non_field_errors": [{"code": 1}]}` or nested serializer errors. Previously, the CLI stopped with `TypeError: sequence item 0: expected str instance, dict found` and did not show the API error.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 
 ## [1.32.2] - 2026-12-04
