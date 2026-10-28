@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Changed
 
-- Large multipart uploads now stream each part from the source file instead of buffering a whole part. If the source ends while a part is being sent, the upload fails instead of sending a short request body.
+- Large multipart uploads now copy each part to a seekable temporary file before sending it, so retries use the same bytes without keeping a whole part in memory. If the source ends while a part is staged, the upload fails before sending that part.
 
 - The CLI no longer prints deprecation warnings with `-F json` or `-F pretty_json`. The warnings went to stderr, so the JSON on stdout was not affected, but scripts that read both streams saw them. (#617)
 - When a command line gives `-F`/`--output-format` more than one time, a usage error now uses the last value to decide whether to print the error as JSON, as Click does for the command. Previously, a `json` value anywhere on the command line printed the error as JSON. (#617)
