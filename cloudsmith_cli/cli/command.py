@@ -87,12 +87,29 @@ def _is_closed_stream_error(exception):
     return False
 
 
+class _QuietFlushWrapper(_PacifyFlushWrapper):
+    """Click's flush wrapper, but also quiet on Windows' EINVAL.
+
+    Click only ignores EPIPE. On Windows the flush at exit can fail with
+    EINVAL instead, which prints a warning and turns exit status 1 into 120.
+    """
+
+    def flush(self):
+        import errno
+
+        try:
+            self.wrapped.flush()
+        except OSError as e:
+            if e.errno not in (errno.EPIPE, errno.EINVAL):
+                raise
+
+
 def _exit_with_output_gone():
     """Exit 1 without the flush at exit failing again on the dead stream."""
     import sys
 
-    sys.stdout = _PacifyFlushWrapper(sys.stdout)
-    sys.stderr = _PacifyFlushWrapper(sys.stderr)
+    sys.stdout = _QuietFlushWrapper(sys.stdout)
+    sys.stderr = _QuietFlushWrapper(sys.stderr)
     sys.exit(1)
 
 

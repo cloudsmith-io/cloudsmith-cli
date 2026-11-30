@@ -643,3 +643,33 @@ def test_einval_outside_echo_is_still_reported(runner, tmp_path, sentry_events):
     assert "Error: OSError" in result.stderr
     (event,) = sentry_events
     assert event["exception"]["values"][-1]["type"] == "OSError"
+
+
+def test_gone_stdout_with_einval_at_exit_flush_exits_1(tmp_path):
+    """Python flushes stdout again at exit; EINVAL there must not make it 120."""
+    code = f"""
+import errno
+import io
+import sys
+from cloudsmith_cli.cli.commands.main import main
+from cloudsmith_cli.cli.tests.test_unexpected_errors import whoami_args
+
+
+class GoneRaw(io.RawIOBase):
+    def writable(self):
+        return True
+
+    def write(self, _data):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+
+sys.stdout = io.TextIOWrapper(io.BufferedWriter(GoneRaw()))
+main(whoami_args({str(tmp_path)!r}))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert "Exception ignored" not in result.stderr
+    assert "Error:" not in result.stderr
