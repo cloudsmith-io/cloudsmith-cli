@@ -5,6 +5,7 @@ are never reported. Any other exception is reported (unless opted out),
 summarised on stderr, and exits 1 instead of surfacing a raw traceback.
 """
 
+import errno
 import json
 import locale
 import os
@@ -608,3 +609,37 @@ def test_disable_sends_nothing(runner, tmp_path, sentry_events, monkeypatch):
         result = runner.invoke(main, whoami_args(tmp_path))
     assert result.exit_code == 1
     assert sentry_events == []
+
+
+class _GoneStream:
+    """A stream whose writes fail as on Windows when the reader has gone."""
+
+    def __init__(self, errno_):
+        self.errno = errno_
+
+    def write(self, _text):
+        raise OSError(self.errno, os.strerror(self.errno))
+
+    def flush(self):
+        pass
+
+
+@pytest.mark.parametrize("errno_", [errno.EINVAL, errno.EPIPE], ids=["EINVAL", "EPIPE"])
+def test_write_to_gone_stdout_is_not_reported(runner, tmp_path, sentry_events, errno_):
+    """Windows raises OSError(EINVAL) instead of BrokenPipeError (CLOUDSMITH-CLI-2Z)."""
+    with patch("click.utils._default_text_stdout", return_value=_GoneStream(errno_)):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Error:" not in result.stderr
+    assert sentry_events == []
+
+
+def test_einval_outside_echo_is_still_reported(runner, tmp_path, sentry_events):
+    with whoami_raises(OSError(errno.EINVAL, "Invalid argument")):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Error: OSError" in result.stderr
+    (event,) = sentry_events
+    assert event["exception"]["values"][-1]["type"] == "OSError"

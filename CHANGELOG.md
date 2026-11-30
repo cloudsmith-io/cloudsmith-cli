@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, when the output of a command is no longer read (for example, it is piped into a command that has exited), the CLI now exits with status 1 silently, as it does on other systems. Before, it showed `Error: OSError: [Errno 22] Invalid argument` and sent an error report.
+
 ## [1.32.0] - 2026-11-26
 
 ### Added

@@ -58,6 +58,44 @@ def _format_click_exception_as_json(exception):
     }
 
 
+def _is_closed_stream_error(exception):
+    """Tell whether ``exception`` is a failed write to a stdout/stderr that is gone.
+
+    On Windows, writing to a pipe whose reader has exited, or to a console or
+    redirect that is no longer valid, can raise ``OSError`` with ``EINVAL``
+    rather than ``BrokenPipeError``. Only an error raised inside ``click.echo``
+    counts, so an ``EINVAL`` from anything else (such as a bad file name) is
+    still treated as unexpected.
+    """
+    import errno
+    import os
+
+    if not isinstance(exception, OSError) or exception.errno not in (
+        errno.EPIPE,
+        errno.EINVAL,
+    ):
+        return False
+    click_utils = os.path.normcase(os.path.join("click", "utils.py"))
+    tb = exception.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if code.co_name == "echo" and os.path.normcase(code.co_filename).endswith(
+            click_utils
+        ):
+            return True
+        tb = tb.tb_next
+    return False
+
+
+def _exit_with_output_gone():
+    """Exit 1 without the flush at exit failing again on the dead stream."""
+    import sys
+
+    sys.stdout = _PacifyFlushWrapper(sys.stdout)
+    sys.stderr = _PacifyFlushWrapper(sys.stderr)
+    sys.exit(1)
+
+
 def _echo_certificate_hint(exception):
     """Explain a TLS certificate failure behind ``exception`` on stderr."""
     hint = describe_certificate_error(exception)
@@ -243,9 +281,7 @@ class AliasGroup(TrackingMixin, DYMGroup):
             usage.update(outcome="aborted", exit_code=1)
             if not original_standalone_mode:
                 raise
-            sys.stdout = _PacifyFlushWrapper(sys.stdout)
-            sys.stderr = _PacifyFlushWrapper(sys.stderr)
-            sys.exit(1)
+            _exit_with_output_gone()
         except SystemExit as e:
             code = e.code
             usage.update(
@@ -254,6 +290,13 @@ class AliasGroup(TrackingMixin, DYMGroup):
             )
             raise
         except Exception as e:  # pylint: disable=broad-exception-caught
+            if _is_closed_stream_error(e):
+                # The same as a broken pipe above: nobody reads the output,
+                # so there is nothing to show and nothing to report.
+                usage.update(outcome="aborted", exit_code=1)
+                if not original_standalone_mode:
+                    raise
+                _exit_with_output_gone()
             # Anything reaching here is unexpected: click's own errors and
             # handled API errors (which exit via ctx.exit) are dealt with
             # above or never get this far.
