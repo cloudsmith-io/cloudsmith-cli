@@ -1,8 +1,11 @@
 # Copyright 2026 Cloudsmith Ltd
 """Decide when to check for a newer CLI version, and when to notify about it.
 
-State lives in a small JSON file with two timestamps and the last-seen version:
-``{last_checked_at, last_notified_at, latest_version}``.
+State lives in a small JSON file for each major version, with two timestamps,
+the last-seen version, a higher major version, if one exists, and the major
+version that a notice last reported:
+``{last_checked_at, last_notified_at, latest_version, new_major_version,
+notified_major}``.
 
 Two rhythms run off it, deliberately decoupled:
 
@@ -40,7 +43,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CACHE_FILE_NAME = "update_check.json"
+CACHE_FILE_NAME = "update_check-v{major}.json"
 DEFAULT_INTERVAL_SECONDS = 24 * 60 * 60
 NO_UPDATE_CHECK_ENV = "CLOUDSMITH_NO_UPDATE_CHECK"
 _TRUTHY_ENV_VALUES = ("1", "true", "yes")
@@ -54,7 +57,7 @@ _TRUTHY_ENV_VALUES = ("1", "true", "yes")
 #: to an untrusted host.
 MANIFEST_URL_TEMPLATE = (
     "https://dl.cloudsmith.io/public/cloudsmith/cli/raw/names/"
-    "cloudsmith-cli-manifest-{target}/versions/latest/manifest.txt"
+    "{name}-{target}/versions/latest/manifest.txt"
 )
 #: Fallback build target for the version probe when the host platform is not a
 #: recognised standalone target (e.g. pip/pipx installs). Any published target
@@ -73,8 +76,9 @@ NOTICE_SUPPRESSED_SUBCOMMANDS = frozenset(("mcp", "update", "upgrade"))
 
 
 def get_state_file_path() -> str:
-    """Return the path of the update-check state file."""
-    return os.path.join(get_default_config_path(), CACHE_FILE_NAME)
+    """Return the path of the update-check state file of the running major version."""
+    major = version.get_version().split(".", 1)[0]
+    return os.path.join(get_default_config_path(), CACHE_FILE_NAME.format(major=major))
 
 
 def read_cached_state() -> dict[str, Any]:
@@ -144,10 +148,23 @@ def record_check(latest_version: str, now: float | None = None) -> None:
     _write_state({"last_checked_at": now, "latest_version": latest_version})
 
 
-def record_notified(now: float | None = None) -> None:
-    """Record that the update notice was just shown. Preserves the rest."""
+def record_new_major(new_major_version: str | None) -> None:
+    """Record the higher major version that a check found, or None."""
+    _write_state({"new_major_version": new_major_version})
+
+
+def record_notified(
+    now: float | None = None, new_major_version: str | None = None
+) -> None:
+    """Record that the update notice was just shown. Preserves the rest.
+
+    ``new_major_version`` is the new major version that the notice reported.
+    """
     now = time.time() if now is None else now
-    _write_state({"last_notified_at": now})
+    state: dict[str, Any] = {"last_notified_at": now}
+    if new_major_version:
+        state["notified_major"] = version.parse_version(new_major_version).major
+    _write_state(state)
 
 
 def record_checked_and_notified(latest_version: str, now: float | None = None) -> None:
@@ -185,23 +202,37 @@ def parse_manifest(text: str) -> dict[str, str]:
     return manifest
 
 
+def manifest_url(target: str, major: int | None = None) -> str:
+    """Return the manifest URL of the ``latest`` channel, or of one major version."""
+    name = "cloudsmith-cli-manifest"
+    if major is not None:
+        name = f"cloudsmith-cli-v{major}-manifest"
+    return MANIFEST_URL_TEMPLATE.format(name=name, target=target)
+
+
 def fetch_latest_manifest(
     session: "requests.Session",
     target: str = VERSION_PROBE_TARGET,
     timeout: float = MANIFEST_FETCH_TIMEOUT_SECONDS,
+    major: int | None = None,
 ) -> dict[str, str]:
     """Fetch and parse the latest release manifest for a build target.
 
     ``session`` is the shared requests session (so proxy/CA/user-agent settings
     apply and redirects are followed). Raises ``requests.RequestException`` on
     network failure and ``ValueError`` if the manifest has no ``version``.
+    With ``major``, the manifest is the highest release of that major version.
     """
-    url = MANIFEST_URL_TEMPLATE.format(target=target)
+    url = manifest_url(target, major)
     response = session.get(url, timeout=timeout)
     response.raise_for_status()
     manifest = parse_manifest(response.text)
     if "version" not in manifest:
         raise ValueError(f"no version field in manifest from {url}")
+    if major is not None and version.parse_version(manifest["version"]).major != major:
+        raise ValueError(
+            f"expected a {major}.x release from {url}, got {manifest['version']}"
+        )
     return manifest
 
 
@@ -218,21 +249,72 @@ def _probe_target() -> str:
     return installation.detect_target() or VERSION_PROBE_TARGET
 
 
+def is_higher_major(candidate: str | None, current_version: str | None = None) -> bool:
+    """Tell whether ``candidate`` is in a higher major version than the current one."""
+    if not candidate:
+        return False
+    try:
+        current = (
+            version.get_version_info()
+            if current_version is None
+            else version.parse_version(current_version)
+        )
+        return version.parse_version(candidate).major > current.major
+    except (TypeError, ValueError):
+        return False
+
+
+def fetch_running_major_manifest(
+    session: "requests.Session", target: str
+) -> dict[str, str]:
+    """Return the newest manifest of the running major version."""
+    running_major = version.get_version_info().major
+    return fetch_latest_manifest(session, target=target, major=running_major)
+
+
+def fetch_new_major_version(session: "requests.Session", target: str) -> str | None:
+    """Return the highest release of all majors if its major is higher, or None."""
+    newest = fetch_latest_manifest(session, target=target)["version"]
+    return newest if is_higher_major(newest) else None
+
+
+def fetch_update_manifests(
+    session: "requests.Session", target: str
+) -> tuple[dict[str, str], str | None]:
+    """Return the newest manifest of the running major, and a higher major version.
+
+    A failure to read the higher major version does not stop the update. The
+    result is then the higher major version of the last check.
+    """
+    import requests
+
+    manifest = fetch_running_major_manifest(session, target)
+    try:
+        new_major_version = fetch_new_major_version(session, target)
+    except (requests.RequestException, ValueError):
+        logger.debug("New major version lookup failed", exc_info=True)
+        cached = read_cached_state().get("new_major_version")
+        new_major_version = cached if is_higher_major(cached) else None
+    return manifest, new_major_version
+
+
 def run_background_check(session: "requests.Session", now: float | None = None) -> None:
     """Fetch the latest version and record it; swallow all errors.
 
     Intended to run in a daemon thread. Any network, parse or storage failure
     is logged at debug level and otherwise ignored so it can never disturb the
-    command that spawned it.
+    command that spawned it. The check records the running major before the
+    second fetch, so a command that exits during that fetch keeps the result.
     """
     import requests
 
+    target = _probe_target()
     try:
-        manifest = fetch_latest_manifest(session, target=_probe_target())
+        manifest = fetch_running_major_manifest(session, target)
+        record_check(manifest["version"], now=now)
+        record_new_major(fetch_new_major_version(session, target))
     except (requests.RequestException, ValueError):
         logger.debug("Update check fetch failed", exc_info=True)
-        return
-    record_check(manifest["version"], now=now)
 
 
 def is_check_due(
@@ -320,20 +402,35 @@ def should_check_for_update(
     return is_check_due(read_cached_state().get("last_checked_at"), now=now)
 
 
+def new_major_unreported(
+    state: dict[str, Any], current_version: str | None = None
+) -> bool:
+    """Tell whether ``state`` has a new major version that no notice has reported."""
+    new_major_version = state.get("new_major_version")
+    if not is_higher_major(new_major_version, current_version):
+        return False
+    new_major = version.parse_version(new_major_version).major
+    return new_major != state.get("notified_major")
+
+
 def should_notify(
     state: dict[str, Any] | None = None, *, current_version: str | None = None
 ) -> bool:
     """Tell whether an "update available" notice is warranted from cached state.
 
-    True when the cached ``latest_version`` is newer than the running CLI *and*
-    a check has happened since the last notice (``last_notified_at <
-    last_checked_at``). The second clause is the daily throttle: a check re-arms
-    the notice, and showing it stamps ``last_notified_at`` to disarm it until the
-    next check.
+    True when the cached ``latest_version`` is newer than the running CLI, or
+    ``new_major_version`` is a higher major, *and* a check has happened since
+    the last notice (``last_notified_at < last_checked_at``). The second clause
+    is the daily throttle: a check re-arms the notice, and showing it stamps
+    ``last_notified_at`` to disarm it until the next check. A new major version
+    counts one time only, until a notice reports it.
     """
     if state is None:
         state = read_cached_state()
-    if not newer_version_known(state.get("latest_version"), current_version):
+    if not (
+        newer_version_known(state.get("latest_version"), current_version)
+        or new_major_unreported(state, current_version)
+    ):
         return False
     try:
         last_notified = float(state.get("last_notified_at") or 0)
@@ -367,7 +464,9 @@ def notice_suppressed(
     return invoked_subcommand in NOTICE_SUPPRESSED_SUBCOMMANDS
 
 
-def _update_action_lines() -> list[str]:
+def _update_action_lines(
+    latest_version: str, new_major_version: str | None = None
+) -> list[str]:
     """Return the "how to update" lines for the current install channel.
 
     A standalone binary can update itself, so it is pointed at
@@ -379,31 +478,56 @@ def _update_action_lines() -> list[str]:
     from . import installation
 
     channel = installation.detect_channel()
-    instruction = installation.upgrade_instruction(channel)
-    if instruction is None:
+    if channel == installation.CHANNEL_STANDALONE:
         if installation.self_update_supported():
             return ["Run `cloudsmith update` to update."]
         return [
-            "Download the latest build and replace your install:",
-            f"  {installation.RELEASES_LATEST_URL}",
+            "Download the build and replace your install:",
+            f"  {installation.release_url(latest_version)}",
         ]
-    return ["To update, run:", f"  {instruction}"]
+    intro, command = installation.upgrade_guidance(channel, new_major_version)
+    return [intro, f"  {command}"] if command else [intro]
 
 
-def print_update_notice(latest_version: str) -> None:
+def new_major_lines(new_major_version: str) -> list[str]:
+    """Return the lines that suggest a new major version."""
+    from . import installation
+
+    first_release = f"{version.parse_version(new_major_version).major}.0.0"
+    return [
+        (
+            f"Cloudsmith CLI {new_major_version} is available. "
+            "It is a new major version with breaking changes."
+        ),
+        (
+            "Read what changed before you upgrade: "
+            f"{installation.changelog_url(first_release)}"
+        ),
+    ]
+
+
+def print_update_notice(
+    latest_version: str | None,
+    new_major_version: str | None = None,
+    report_new_major: bool = False,
+) -> None:
     """Print the "an update is available" notice on stderr."""
     import click
 
     from . import installation
 
-    lines = [
-        (
-            "A new version of the Cloudsmith CLI is available: "
-            f"{version.get_version()} -> {latest_version}."
-        ),
-        f"See what's changed: {installation.changelog_url(latest_version)}",
-        *_update_action_lines(),
-    ]
+    lines = []
+    if newer_version_known(latest_version):
+        lines += [
+            (
+                "A new version of the Cloudsmith CLI is available: "
+                f"{version.get_version()} -> {latest_version}."
+            ),
+            f"See what's changed: {installation.changelog_url(latest_version)}",
+            *_update_action_lines(latest_version, new_major_version),
+        ]
+    if report_new_major:
+        lines += new_major_lines(new_major_version)
     click.secho("\n".join(lines), fg="yellow", err=True)
 
 
@@ -445,8 +569,12 @@ def _finish_and_notify(
     state = read_cached_state()
     if not should_notify(state):
         return
-    print_update_notice(state["latest_version"])
-    record_notified(now=now)
+    new_major_version = state.get("new_major_version")
+    report_new_major = new_major_unreported(state)
+    print_update_notice(
+        state.get("latest_version"), new_major_version, report_new_major
+    )
+    record_notified(now, new_major_version if report_new_major else None)
 
 
 def arm(ctx: "click.Context", opts: "Options", no_check_flag: bool) -> None:

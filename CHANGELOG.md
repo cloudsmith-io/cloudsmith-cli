@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- `cloudsmith update` now updates within the installed major version. It reports newer majors separately, with release notes and a `new_major_version` field in JSON output. The background notice announces each newer major once.
+- Upgrade instructions for pip, pipx, uv, conda, Docker and Windows standalone builds target the installed major. When the CLI detects a newer major on Homebrew, it explains the limitation and omits the upgrade command.
+
 ### Fixed
 
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)

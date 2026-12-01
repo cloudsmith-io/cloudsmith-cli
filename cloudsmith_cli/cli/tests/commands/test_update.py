@@ -11,7 +11,8 @@ from ....core import installation
 _MOD = "cloudsmith_cli.cli.commands.update"
 
 CURRENT = "1.26.0"
-NEWER = "2.0.0"
+NEWER = "1.27.0"
+NEW_MAJOR = "2.0.0"
 
 
 def _manifest(version, **extra):
@@ -33,11 +34,15 @@ def invoke_update(
     args=None,
     manifest=None,
     self_update_supported=True,
+    new_major=None,
 ):
     """Invoke the update command with all external effects mocked."""
     manifest = manifest or _manifest(latest)
     with ExitStack() as stack:
         stack.enter_context(patch(f"{_MOD}.get_version", return_value=CURRENT))
+        stack.enter_context(
+            patch("cloudsmith_cli.core.version.get_version", return_value=CURRENT)
+        )
         stack.enter_context(
             patch(f"{_MOD}.installation.detect_channel", return_value=channel)
         )
@@ -55,12 +60,15 @@ def invoke_update(
         )
         stack.enter_context(
             patch(
-                f"{_MOD}.update_check.fetch_latest_manifest",
-                return_value=manifest,
+                f"{_MOD}.update_check.fetch_update_manifests",
+                return_value=(manifest, new_major),
             )
         )
         record = stack.enter_context(
             patch(f"{_MOD}.update_check.record_checked_and_notified")
+        )
+        record.notified = stack.enter_context(
+            patch(f"{_MOD}.update_check.record_notified")
         )
         self_update = stack.enter_context(
             patch(f"{_MOD}.self_update.perform_self_update")
@@ -98,7 +106,7 @@ class TestPackageManagerChannel:
             runner, channel=installation.CHANNEL_PIP, latest=NEWER
         )
         assert result.exit_code == 0
-        assert "pip install --upgrade cloudsmith-cli" in result.output
+        assert 'pip install --upgrade "cloudsmith-cli<2"' in result.output
         assert installation.changelog_url(NEWER) in result.output
         record.assert_called_once_with(NEWER)
         self_update.assert_not_called()
@@ -123,6 +131,51 @@ class TestPackageManagerChannel:
         assert payload["changelog_url"] == installation.changelog_url(NEWER)
 
 
+class TestNewMajor:
+    def test_suggests_new_major_without_installing(self, runner):
+        result, record, self_update = invoke_update(
+            runner,
+            channel=installation.CHANNEL_STANDALONE,
+            latest=CURRENT,
+            new_major=NEW_MAJOR,
+        )
+        status = f"The Cloudsmith CLI {CURRENT} is the latest 1.x release."
+        suggestion = f"Cloudsmith CLI {NEW_MAJOR} is available"
+        assert result.output.index(status) < result.output.index(suggestion)
+        assert "up to date" not in result.output
+        record.assert_called_once_with(CURRENT)
+        record.notified.assert_called_once_with(new_major_version=NEW_MAJOR)
+        self_update.assert_not_called()
+
+    def test_homebrew_explains_the_missing_upgrade_command(self, runner):
+        result, _record, _su = invoke_update(
+            runner,
+            channel=installation.CHANNEL_HOMEBREW,
+            latest="1.27.0",
+            new_major=NEW_MAJOR,
+        )
+        assert (
+            f"Homebrew only offers the newer major release ({NEW_MAJOR})"
+            in result.output
+        )
+        assert "brew upgrade" not in result.output
+
+    def test_homebrew_json_omits_cross_major_command(self, runner):
+        result, record, self_update = invoke_update(
+            runner,
+            channel=installation.CHANNEL_HOMEBREW,
+            latest=NEWER,
+            new_major=NEW_MAJOR,
+            args=["-F", "json"],
+        )
+        payload = json.loads(result.output)["data"]
+        assert payload["latest_version"] == NEWER
+        assert payload["new_major_version"] == NEW_MAJOR
+        assert "upgrade_command" not in payload
+        record.notified.assert_not_called()
+        self_update.assert_not_called()
+
+
 class TestStandaloneSelfUpdate:
     def test_self_update_with_yes(self, runner):
         result, record, self_update = invoke_update(
@@ -132,7 +185,7 @@ class TestStandaloneSelfUpdate:
             args=["--yes"],
         )
         assert result.exit_code == 0
-        assert "now at version 2.0.0" in result.output
+        assert f"now at version {NEWER}" in result.output
         record.assert_called_once_with(NEWER)
         self_update.assert_called_once()
 
@@ -165,8 +218,8 @@ class TestStandaloneSelfUpdate:
             )
             stack.enter_context(
                 patch(
-                    f"{_MOD}.update_check.fetch_latest_manifest",
-                    return_value=manifest,
+                    f"{_MOD}.update_check.fetch_update_manifests",
+                    return_value=(manifest, None),
                 )
             )
             stack.enter_context(
@@ -212,12 +265,15 @@ class TestStandaloneSelfUpdate:
             )
             stack.enter_context(
                 patch(
-                    f"{_MOD}.update_check.fetch_latest_manifest",
-                    return_value=manifest,
+                    f"{_MOD}.update_check.fetch_update_manifests",
+                    return_value=(manifest, "3.0.0"),
                 )
             )
             stack.enter_context(
                 patch(f"{_MOD}.update_check.record_checked_and_notified")
+            )
+            notified = stack.enter_context(
+                patch(f"{_MOD}.update_check.record_notified")
             )
             stack.enter_context(
                 patch(
@@ -228,6 +284,7 @@ class TestStandaloneSelfUpdate:
             result = runner.invoke(update, ["--yes"])
         assert result.exit_code != 0
         assert "boom" in result.output
+        notified.assert_not_called()
 
 
 class TestStandaloneManualUpdate:
@@ -312,8 +369,8 @@ class TestChecksRegardlessOfState:
             )
             fetch = stack.enter_context(
                 patch(
-                    f"{_MOD}.update_check.fetch_latest_manifest",
-                    return_value=_manifest(NEWER),
+                    f"{_MOD}.update_check.fetch_update_manifests",
+                    return_value=(_manifest(NEWER), None),
                 )
             )
             result = runner.invoke(update, [], catch_exceptions=False)
@@ -337,8 +394,8 @@ def test_ssl_settings_reach_the_session(runner):
         stack.enter_context(patch(f"{_MOD}.update_check.record_checked_and_notified"))
         stack.enter_context(
             patch(
-                f"{_MOD}.update_check.fetch_latest_manifest",
-                return_value=_manifest(CURRENT),
+                f"{_MOD}.update_check.fetch_update_manifests",
+                return_value=(_manifest(CURRENT), None),
             )
         )
         result = runner.invoke(
