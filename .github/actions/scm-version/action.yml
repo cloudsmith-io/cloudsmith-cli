@@ -1,0 +1,24 @@
+name: Derive the version from git
+description: >-
+  Print the version setuptools-scm derives from the git tag, so every job in a
+  run builds and names its artifacts with the same version. The caller must
+  check out with fetch-depth 0 so the tags are present.
+
+outputs:
+  version:
+    description: >-
+      The PEP 440 version, for example 1.33.0 on a release tag and
+      1.32.1.dev3+g1a2b3c4 between tags.
+    value: ${{ steps.version.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      with:
+        install_args: python uv
+        cache: false
+
+    - id: version
+      shell: bash
+      run: bash -x "${{ github.action_path }}/version.sh"

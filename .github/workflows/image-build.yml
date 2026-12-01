@@ -25,7 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - id: scm
+        uses: ./.github/actions/scm-version
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -35,6 +39,7 @@ jobs:
       - name: Build image
         env:
           EVENT_NAME: ${{ github.event_name }}
+          SCM_VERSION: ${{ steps.scm.outputs.version }}
         run: |
           CACHE_TO=()
           if [ "${EVENT_NAME}" = "push" ]; then
@@ -46,8 +51,8 @@ jobs:
             "${CACHE_TO[@]}" \
             --tag cloudsmith-io/cli-dev \
             --file dev.Dockerfile \
-            --build-arg CLOUDSMITH_CLI_VERSION="$(cat VERSION)" \
+            --build-arg CLOUDSMITH_CLI_VERSION="${SCM_VERSION}" \
             --build-arg VCS_REF="${GITHUB_SHA}" \
             .
       - name: Test image
-        run: docker run -t -e CLOUDSMITH_NO_TELEMETRY cloudsmith-io/cli-dev --help
+        run: docker run -t -e CLOUDSMITH_NO_TELEMETRY cloudsmith-io/cli-dev --version

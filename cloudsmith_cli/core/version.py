@@ -1,13 +1,27 @@
 """Core version utilities."""
 
+import importlib.metadata
 import re
 
-from . import utils
+#: The version of a checkout with no build, install or git tag to read.
+UNKNOWN_VERSION = "0.0.0"
 
 
 def get_version():
-    """Get the raw/unparsed version of the application as a string."""
-    return utils.read_file(utils.get_data_path(), "VERSION").strip()
+    """Get the raw/unparsed version of the application as a string.
+
+    The version comes from the git tag, through setuptools-scm, which writes
+    `cloudsmith_cli/_version.py` when the package is built or installed.
+    """
+    try:
+        from .. import _version  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        # A source checkout that was never built or installed.
+        try:
+            return importlib.metadata.version("cloudsmith-cli")
+        except importlib.metadata.PackageNotFoundError:
+            return UNKNOWN_VERSION
+    return _version.__version__
 
 
 def get_version_info():

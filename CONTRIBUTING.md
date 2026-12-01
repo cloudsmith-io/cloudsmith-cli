@@ -35,11 +35,16 @@ Please ensure code conforms to [PEP-8](https://www.python.org/dev/peps/pep-0008/
 
 To make a new release for `cloudsmith-cli`:
 
+The git tag is the version: setuptools-scm reads it when the package is built, so there is no version file to bump. Choose the version with the breaking change reference in [VERSIONING.md](./VERSIONING.md), then tag the release commit on `master` and push the tag:
+
 ```
-$ bumpversion <major|minor|revision>
+$ git tag v<major>.<minor>.<patch>
+$ git push origin v<major>.<minor>.<patch>
 ```
 
-A tag will automatically created along with the version bump commit. Push the tag with `git push origin {version}`
+Pushing the tag starts the release workflow, which fails unless the built version equals the tag.
+
+Between tags, a build reports a development version such as `1.32.1.dev3+g1a2b3c4`. Reinstall (`uv sync`) after new commits or tags to refresh it.
 
 Please ensure that [CHANGELOG.md](./CHANGELOG.md) is updated appropriately with each release.
 

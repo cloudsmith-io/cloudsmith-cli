@@ -15,11 +15,12 @@ RUN uv sync --locked --no-dev --no-editable --group binary --extra all --python 
 COPY bin bin
 COPY cloudsmith_cli cloudsmith_cli
 COPY packaging packaging
-COPY VERSION VERSION
 
 ARG CLOUDSMITH_CLI_VERSION
 
-RUN uv sync --locked --no-dev --no-editable --group binary --extra all --python "${PYTHON_VERSION}"
+# The build context has no .git, so setuptools-scm cannot read the tag.
+RUN SETUPTOOLS_SCM_PRETEND_VERSION="${CLOUDSMITH_CLI_VERSION}" \
+    uv sync --locked --no-dev --no-editable --group binary --extra all --python "${PYTHON_VERSION}"
 RUN uv run --no-sync pyinstaller --clean --noconfirm packaging/pyinstaller/cloudsmith.spec
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
