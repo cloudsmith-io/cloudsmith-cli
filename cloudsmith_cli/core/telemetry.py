@@ -131,7 +131,18 @@ def is_reportable(exc: BaseException) -> bool:
         getattr(exc, REPORTABLE_ATTR, True) is not False
         and find_certificate_error(exc) is None
         and not (isinstance(exc, OSError) and exc.errno == errno.EIO)
+        and not _is_closed_pipe_on_windows(exc)
     )
+
+
+def _is_closed_pipe_on_windows(exc: BaseException) -> bool:
+    """Tell whether ``exc`` is an EINVAL from ``click.echo``, as Windows raises for a closed pipe."""
+    if not (isinstance(exc, OSError) and exc.errno == errno.EINVAL):
+        return False
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_frame.f_code is not click.echo.__code__:
+        tb = tb.tb_next
+    return tb is not None
 
 
 def report_exception(exc: BaseException) -> bool:

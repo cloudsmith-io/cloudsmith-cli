@@ -12,6 +12,7 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
+import click
 import pytest
 
 from cloudsmith_cli.cli import config
@@ -234,6 +235,27 @@ def test_device_io_errors_are_not_reported(sentry_events):
 
     assert telemetry.report_exception(exc) is False
     assert sentry_events == []
+
+
+class ClosedPipe:
+    """A stream that fails as a closed pipe does on Windows."""
+
+    def write(self, _text):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+
+def test_closed_pipe_on_windows_is_not_reportable():
+    """Windows fails a write to a closed pipe with EINVAL, not EPIPE."""
+    with pytest.raises(OSError) as raised:
+        click.echo("text", file=ClosedPipe())
+
+    assert telemetry.is_reportable(raised.value) is False
+
+
+def test_other_einval_errors_are_reportable():
+    exc = raise_and_catch(OSError(errno.EINVAL, "Invalid argument"))
+
+    assert telemetry.is_reportable(exc) is True
 
 
 def test_exceptions_are_reportable_by_default():
