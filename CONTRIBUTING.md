@@ -31,6 +31,24 @@ If you can read the private checkpoint repository, `.envrc` also turns on Entire
 Please ensure code conforms to [PEP-8](https://www.python.org/dev/peps/pep-0008/) and [PEP-257](https://www.python.org/dev/peps/pep-0257/).
 
 
+## Feature gates
+
+Merge unfinished or upcoming features to `master` behind a version gate, so they ship in every build but stay hidden until the release that includes them:
+
+```python
+from cloudsmith_cli.cli.feature_gate import gate, gate_option
+
+
+@gate(since="1.33")  # above the command decorator
+@main.command()
+@gate_option("--fast", since="1.34", until="2.0", is_flag=True)  # replaces @click.option
+def frobnicate(fast): ...
+```
+
+The range is `since <= version < until` on major and minor only, and either bound is optional. While a gate is closed the command or option is missing from help and shell completion, and using it fails with click's "No such command" or "No such option". A gated option's callback parameter still receives the option's default, so the signature does not change. A closed option also ignores its environment variable and config key.
+
+A build between two tags reports a development version of the previous release (for example `1.32.1.dev3` after `v1.32.0`), so a feature gated `since="1.33"` stays hidden on `master` until you tag `v1.33.0`. To use or test it earlier, set `CLOUDSMITH_FEATURE_VERSION=1.33`. In tests, set the same variable and call `feature_gate.reset_cache()` if you patch the build version.
+
 ## Releasing
 
 To make a new release for `cloudsmith-cli`:
