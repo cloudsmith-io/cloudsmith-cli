@@ -21,12 +21,31 @@ def _parse_tags(tags):
     return [x.strip() for x in (tags or "").split(",")]
 
 
+def _normalise_tags(tags):
+    """Return the tags as a dict of tag type to a list of tags.
+
+    The SDK passes the API's tags through as raw JSON, so the API can return
+    null or a list instead of a dict. A list holds tags without a type, which
+    the API stores as "info" tags.
+    """
+    if not tags:
+        return {}
+    if isinstance(tags, dict):
+        return tags
+    if isinstance(tags, list | tuple):
+        return {"info": [str(tag) for tag in tags]}
+    return {}
+
+
 def _print_tags(opts, all_tags, all_immutable_tags):
     """Print the tags for a package."""
     all_combined_tags = {"tags": all_tags, "tags_immutable": all_immutable_tags}
 
     if utils.maybe_print_as_json(opts, all_combined_tags):
         return
+
+    all_tags = _normalise_tags(all_tags)
+    all_immutable_tags = _normalise_tags(all_immutable_tags)
 
     headers = ["Tag", "Type", "Immutable"]
 
