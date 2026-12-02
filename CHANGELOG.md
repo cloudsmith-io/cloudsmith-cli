@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- `cloudsmith update` now updates within the installed major version. It reports newer majors separately, with release notes and a `new_major_version` field in JSON output. The background notice announces each newer major once.
+- Upgrade instructions for pip, pipx, uv, Docker and Windows standalone builds target the installed major. When the CLI detects a newer major on Homebrew, it explains the limitation and omits the upgrade command.
+
 ### Fixed
 
 - `cloudsmith auth` no longer crashes when the system keyring cannot store the SAML tokens, for example with Windows error 1312 from Credential Manager in an SSH session. The CLI now prints `SAML tokens not stored: Windows Credential Manager isn't available. To use a different keyring, set CLOUDSMITH_KEYRING_BACKEND.` and completes the login. The message names the macOS Keychain, the Secret Service keyring or KWallet on those systems. Token renewal, OIDC token storage and `cloudsmith logout` handle the same errors. (#654)
