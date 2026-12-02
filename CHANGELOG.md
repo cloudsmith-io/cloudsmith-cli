@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
-- `cloudsmith download --yes` no longer fails with `AttributeError: 'NoneType' object has no attribute 'split'` when more than one package matches and one of them has no version, such as a raw package. A package without a version now counts as version 0. A package without an upload date now sorts before a package with one, instead of failing when two packages have the same version.
+- `cloudsmith download --yes` no longer fails with `AttributeError: 'NoneType' object has no attribute 'split'` when more than one package matches and one of them has no version, such as a raw package. A package without a version now counts as version 0. A package without an upload date now sorts before a package with one, instead of failing when two packages have the same version. (#655)
 
 ## [1.32.0] - 2026-11-26
 
