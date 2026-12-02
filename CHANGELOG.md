@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. A list of tags shows as `info` tags. The JSON output does not change.
+
 ## [1.32.1] - 2026-12-02
 
 ### Fixed
