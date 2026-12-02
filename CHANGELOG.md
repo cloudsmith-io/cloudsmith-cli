@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- `cloudsmith download --yes` no longer fails with `AttributeError: 'NoneType' object has no attribute 'split'` when more than one package matches and one of them has no version, such as a raw package. A package without a version now counts as version 0. A package without an upload date now sorts before a package with one, instead of failing when two packages have the same version. (#655)
 - `cloudsmith auth` no longer crashes when the system keyring cannot store the SAML tokens, for example with Windows error 1312 from Credential Manager in an SSH session. The CLI now prints `SAML tokens not stored: Windows Credential Manager isn't available. To use a different keyring, set CLOUDSMITH_KEYRING_BACKEND.` and completes the login. The message names the macOS Keychain, the Secret Service keyring or KWallet on those systems. Token renewal, OIDC token storage and `cloudsmith logout` handle the same errors. (#654)
 
 ## [1.32.0] - 2026-11-26

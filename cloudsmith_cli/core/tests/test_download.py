@@ -5,6 +5,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 import click
@@ -465,6 +466,37 @@ class TestSelectBestPackage(unittest.TestCase):
 
         result = download._select_best_package(packages)
         self.assertEqual(result["uploaded_at"], "2023-01-02")
+
+    def test_select_best_package_null_version(self):
+        """A package with a null version sorts as version 0 (CLOUDSMITH-CLI-31)."""
+        packages = [
+            {"version": None, "uploaded_at": "2023-01-02"},
+            {"version": "1.0.0", "uploaded_at": "2023-01-01"},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["version"], "1.0.0")
+
+    def test_select_best_package_all_null_versions_uses_date(self):
+        """With no versions, the newest upload wins."""
+        packages = [
+            {"version": None, "uploaded_at": datetime(2023, 1, 1)},
+            {"version": None, "uploaded_at": datetime(2023, 1, 2)},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["uploaded_at"], datetime(2023, 1, 2))
+
+    def test_select_best_package_null_uploaded_at(self):
+        """A null upload date sorts before a datetime for the same version."""
+        packages = [
+            {"version": "1.0.0", "uploaded_at": None},
+            {"version": "1.0.0", "uploaded_at": datetime(2023, 1, 1)},
+            {"version": "1.0.0"},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["uploaded_at"], datetime(2023, 1, 1))
 
 
 class TestUtilityFunctions(unittest.TestCase):
