@@ -1047,3 +1047,106 @@ class TestChainedBackendProperties:
         with _keyring_session(_chain(primary, fallback), _keyring_env(tmp_path)):
             assert store_oidc_token(*OIDC_ARGS, "token-data") is False
             assert not os.path.exists(fallback.file_path)
+
+
+class FakeWin32Error(Exception):
+    """Stands in for pywintypes.error, which is not a KeyringError."""
+
+    winerror = 1312
+
+
+def _backend_from(module):
+    return type("Backend", (), {"__module__": module})()
+
+
+class TestBackendErrors:
+    """Backend errors that are not KeyringError reach callers as KeyringError."""
+
+    api_host = "https://example.com"
+
+    def test_set_raises_keyring_error(self, mock_get_user, mock_set_password):
+        from keyring.errors import KeyringError
+
+        mock_set_password.side_effect = FakeWin32Error(
+            1312, "CredWrite", "A specified logon session does not exist."
+        )
+
+        with pytest.raises(KeyringError, match="isn't available") as exc_info:
+            store_refresh_token(self.api_host, "refresh_token")
+        assert isinstance(exc_info.value.__cause__, FakeWin32Error)
+
+    def test_store_sso_tokens_raises_keyring_error(
+        self, mock_get_user, mock_set_password
+    ):
+        from keyring.errors import KeyringError
+
+        mock_set_password.side_effect = FakeWin32Error()
+
+        with pytest.raises(KeyringError):
+            store_sso_tokens(self.api_host, "access_token", "refresh_token")
+
+    def test_update_refresh_attempted_at_ignores_backend_error(
+        self, mock_get_user, mock_set_password
+    ):
+        mock_set_password.side_effect = FakeWin32Error()
+
+        update_refresh_attempted_at(self.api_host)
+
+    def test_get_returns_none(self, mock_get_user, mock_get_password):
+        mock_get_password.side_effect = FakeWin32Error()
+
+        assert get_access_token(self.api_host) is None
+
+    def test_delete_returns_false(self, mock_get_user, mock_delete_password):
+        mock_delete_password.side_effect = FakeWin32Error()
+
+        assert delete_sso_tokens(self.api_host) is False
+
+    def test_oidc_store_returns_false(self, mock_get_user, mock_set_password):
+        mock_set_password.side_effect = OSError("D-Bus is not running")
+
+        assert store_oidc_token(self.api_host, "org", "svc", "data") is False
+
+    def test_keyring_error_passes_through(self, mock_get_user, mock_set_password):
+        from keyring.errors import PasswordSetError
+
+        original = PasswordSetError("locked")
+        mock_set_password.side_effect = original
+
+        with pytest.raises(PasswordSetError) as exc_info:
+            store_access_token(self.api_host, "access_token")
+        assert exc_info.value is original
+
+    @pytest.mark.parametrize(
+        "module,name",
+        [
+            ("keyring.backends.Windows", "Windows Credential Manager"),
+            ("keyring.backends.macOS", "The macOS Keychain"),
+            ("keyring.backends.SecretService", "The Secret Service keyring"),
+            ("keyring.backends.libsecret", "The Secret Service keyring"),
+            ("keyring.backends.kwallet", "KWallet"),
+            ("keyrings.cryptfile.cryptfile", "The keyring"),
+        ],
+    )
+    def test_message_names_the_keyring(
+        self, mock_get_user, mock_set_password, module, name
+    ):
+        from keyring.errors import KeyringError
+
+        mock_set_password.side_effect = FakeWin32Error()
+
+        with (
+            patch.object(
+                core_keyring, "_effective_backend", return_value=_backend_from(module)
+            ),
+            patch.object(core_keyring, "_prepare_keyring_backend"),
+            patch.object(
+                core_keyring, "_update_keychain_item_in_place", return_value=False
+            ),
+            pytest.raises(KeyringError) as exc_info,
+        ):
+            store_access_token(self.api_host, "access_token")
+        assert str(exc_info.value) == (
+            f"{name} isn't available. To use a different keyring, "
+            "set CLOUDSMITH_KEYRING_BACKEND."
+        )

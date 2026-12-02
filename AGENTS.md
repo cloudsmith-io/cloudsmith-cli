@@ -12,7 +12,7 @@ uv sync --locked --group dev
 pre-commit install
 ```
 
-Entire records Claude Code sessions as checkpoints (`.entire/settings.json`, `.claude/settings.json`). This repository is public, so `.entire/settings.json` turns Entire off. When you can read the private `cloudsmith-io/cloudsmith-cli-checkpoints` repository, `.envrc` turns Entire on in the untracked `.entire/settings.local.json`. Entire then pushes checkpoints only to that repository on `git push`. The first Claude Code session installs Entire's git hooks.
+Entire records Claude Code and Codex sessions as checkpoints (`.entire/settings.json`, `.claude/settings.json`, `.entire/codex-hooks.json`). This repository is public, so `.entire/settings.json` turns Entire off. When you can read the private `cloudsmith-io/cloudsmith-cli-checkpoints` repository, `.envrc` turns Entire on in the untracked `.entire/settings.local.json`. Entire then pushes checkpoints only to that repository on `git push`. `.envrc` also copies `.entire/codex-hooks.json` to the untracked `.codex/hooks.json`, because Codex asks each user to review the hooks in that file. The first Claude Code session, or the first Codex session after you approve its hooks, installs Entire's git hooks.
 
 All dependencies live in `pyproject.toml` (production under `[project.dependencies]`, tooling under the `dev`, `binary`, and `release` dependency groups); exact versions are pinned in `uv.lock`, which is what CI uses. Regenerate the lock with `uv lock` after editing deps.
 
@@ -80,3 +80,10 @@ Tests live alongside code: `cloudsmith_cli/cli/tests/` and `cloudsmith_cli/core/
 - **Adding a property:** declare it in `cloudsmith_cli/core/usage/event.py` (`PROPERTIES`, with the question it answers), fill it in `_values`, and extend `cloudsmith_cli/core/tests/test_usage_event.py`; new commands and flags need no telemetry change because capture reads the Click context.
 - **Performance:** `test_startup_imports.py` fails if importing the CLI loads heavy modules (HTTP clients, `cloudsmith_api`, `rich`) or any command module, so the usage code imports its HTTP session inside functions that run at the end of a run; the wait is capped by the shared 1 s budget and failures stay silent.
 - **Testing locally:** `CLOUDSMITH_TELEMETRY=log` prints the usage event and any Sentry error report (scrubbed) instead of sending them, and a test project needs `CLOUDSMITH_TELEMETRY_POSTHOG_KEY` (plus `CLOUDSMITH_TELEMETRY_POSTHOG_HOST` for a non-default host), because development builds (source checkouts and editable installs) send nothing without that key. Use the `usage_events` pytest fixture in tests.
+
+Use the Entire Brain guide below only when `.entire/settings.local.json` turns Entire on.
+
+<!-- entire-agent:begin -->
+Read .entire/agent-guide.md for this repository's workflow, source inspection, and verification guidance.
+@.entire/agent-guide.md
+<!-- entire-agent:end -->
