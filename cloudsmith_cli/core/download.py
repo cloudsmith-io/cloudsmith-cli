@@ -543,8 +543,10 @@ def _select_best_package(packages: list[dict]) -> dict:
 
     # Sort by version (desc) then by upload date (desc)
     def sort_key(pkg):
-        version = pkg.get("version", "0")
-        uploaded_at = pkg.get("uploaded_at", "")
+        # The API returns null for a package without a version or upload
+        # date, so a .get() default is not enough.
+        version = pkg.get("version") or "0"
+        uploaded_at = pkg.get("uploaded_at")
 
         # Simple version comparison - split by dots and pad
         version_parts = []
@@ -560,7 +562,10 @@ def _select_best_package(packages: list[dict]) -> dict:
         while len(version_parts) < 4:
             version_parts.append(0)
 
-        return (tuple(version_parts), uploaded_at)
+        # uploaded_at is a datetime from the API (a str in some callers), so
+        # never compare it with a placeholder of another type. A package with
+        # no date sorts before one with a date.
+        return (tuple(version_parts), uploaded_at is not None, uploaded_at)
 
     return max(packages, key=sort_key)
 
