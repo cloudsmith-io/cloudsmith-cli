@@ -1,6 +1,7 @@
 # Copyright 2026 Cloudsmith Ltd
 """Detect how the CLI was installed and how to upgrade it."""
 
+import glob
 import os
 import platform
 import sys
@@ -14,6 +15,7 @@ CHANNEL_PIP = "pip"
 CHANNEL_PIPX = "pipx"
 CHANNEL_UV_TOOL = "uv-tool"
 CHANNEL_UV_PIP = "uv-pip"
+CHANNEL_CONDA = "conda"
 CHANNEL_UNKNOWN = "unknown"
 
 _DISTRIBUTION_NAME = "cloudsmith-cli"
@@ -45,6 +47,7 @@ _UPGRADE_INSTRUCTIONS = {
     CHANNEL_PIPX: "pipx upgrade cloudsmith-cli",
     CHANNEL_UV_TOOL: "uv tool upgrade cloudsmith-cli",
     CHANNEL_UV_PIP: "uv pip install --upgrade cloudsmith-cli",
+    CHANNEL_CONDA: "conda update -c conda-forge cloudsmith-cli",
     CHANNEL_HOMEBREW: "brew update && brew upgrade cloudsmith-cli",
     CHANNEL_DOCKER: "docker pull cloudsmith/cloudsmith-cli:latest",
     CHANNEL_AQUA: (
@@ -83,6 +86,31 @@ def _distribution_installer():
     return installer.strip() if installer else None
 
 
+def _is_within(path, directory):
+    path = os.path.realpath(path)
+    directory = os.path.realpath(directory)
+    try:
+        return os.path.commonpath([path, directory]) == directory
+    except ValueError:
+        # Different drives on Windows.
+        return False
+
+
+def _conda_package_record_exists(location, prefix=None):
+    """Tell whether conda (or mamba/pixi) installed the CLI found at ``location``.
+
+    The record only counts when the imported distribution lives inside the
+    prefix, so a copy picked up from ``PYTHONPATH`` or the user site directory
+    is not mistaken for the conda-managed one.
+    """
+    prefix = prefix or sys.prefix
+    if not _is_within(location, prefix):
+        return False
+    conda_meta = os.path.join(prefix, "conda-meta")
+    pattern = os.path.join(conda_meta, f"{_DISTRIBUTION_NAME}-[0-9]*.json")
+    return bool(glob.glob(pattern))
+
+
 def _detect_frozen_channel(executable_path):
     normalized = os.path.realpath(executable_path).replace("\\", "/")
     if "aquaproj-aqua" in normalized:
@@ -104,10 +132,16 @@ def _detect_package_channel():
     if "/uv/tools/" in normalized:
         return CHANNEL_UV_TOOL
     installer = _distribution_installer()
+    if installer == "conda":
+        return CHANNEL_CONDA
     if installer == "uv":
         return CHANNEL_UV_PIP
     if installer == "pip":
         return CHANNEL_PIP
+    # Some conda builds leave no INSTALLER record; conda's own package record
+    # still identifies the install.
+    if _conda_package_record_exists(location):
+        return CHANNEL_CONDA
     return CHANNEL_UNKNOWN
 
 
