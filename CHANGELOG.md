@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- `cloudsmith auth` no longer crashes when the system keyring cannot store the SAML tokens, for example with Windows error 1312 from Credential Manager in an SSH session. The CLI now prints `SAML tokens not stored: Windows Credential Manager isn't available. To use a different keyring, set CLOUDSMITH_KEYRING_BACKEND.` and completes the login. The message names the macOS Keychain, the Secret Service keyring or KWallet on those systems. Token renewal, OIDC token storage and `cloudsmith logout` handle the same errors. (#PR)
+
 ## [1.32.0] - 2026-11-26
 
 ### Added
