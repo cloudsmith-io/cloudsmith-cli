@@ -1,0 +1,459 @@
+cloudsmith
+├── auth
+│   ├── login  <- authenticate, login
+│   │   ├── · --force, -f  [authenticate]
+│   │   ├── · --json  [authenticate]
+│   │   ├── · --login, -l TEXT  [login]
+│   │   ├── · --no-browser  [authenticate]
+│   │   ├── · --password, -p TEXT  [login]
+│   │   ├── · --request-api-key  [authenticate]
+│   │   ├── · --save-config  [authenticate]
+│   │   └── · --token, -t  [authenticate]
+│   ├── logout  <- logout
+│   │   ├── · --config-only
+│   │   ├── · --dry-run
+│   │   └── · --keyring-only
+│   └── status  <- whoami
+├── api-key
+│   ├── create  <- tokens create
+│   │   ├── · --force, -f
+│   │   └── · --save-config
+│   ├── list  <- tokens list
+│   ├── rotate  <- tokens refresh
+│   │   ├── · <TOKEN_SLUG>
+│   │   ├── · --force, -f
+│   │   └── · --save-config
+│   └── delete  [not built]
+├── workspace
+│   ├── list  [not built]
+│   ├── quota
+│   │   └── view  <- quota limits, quota history
+│   │       ├── · <OWNER>
+│   │       └── · --oss, -oss
+│   └── domain
+│       └── list  <- domains list
+│           ├── · --domain-type TEXT
+│           ├── · --format TEXT
+│           ├── · --page, -p INTEGER
+│           ├── · --page-all
+│           ├── · --page-size, -l INTEGER OR *
+│           ├── · --refresh
+│           └── · --repository, --repo TEXT
+├── repository (repo)
+│   ├── list  <- repositories get, list repos
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   └── · --page-size, -l INTEGER OR *
+│   ├── view  [new]
+│   ├── create  <- repositories create
+│   │   ├── · <OWNER>
+│   │   └── · <REPO_CONFIG_FILE>
+│   ├── update  <- repositories update
+│   │   ├── · <OWNER_REPO>
+│   │   └── · <REPO_CONFIG_FILE>
+│   ├── delete  <- repositories delete
+│   │   ├── · <OWNER_REPO>
+│   │   └── · --yes, -y
+│   ├── privilege
+│   │   ├── list  <- repositories privileges list
+│   │   │   └── · <OWNER_REPO>
+│   │   ├── add  <- repositories privileges set
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --privilege read|write|admin
+│   │   │   ├── · --service TEXT
+│   │   │   ├── · --team TEXT
+│   │   │   ├── · --user TEXT
+│   │   │   └── · --yes, -y
+│   │   ├── remove  <- repositories privileges revoke
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --service TEXT
+│   │   │   ├── · --team TEXT
+│   │   │   ├── · --user TEXT
+│   │   │   └── · --yes, -y
+│   │   └── update  <- repositories privileges replace
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · <PRIVILEGES_FILE>
+│   │       └── · --yes, -y
+│   ├── signing-key
+│   │   ├── view  <- repositories gpg get
+│   │   │   └── · <OWNER_REPO>
+│   │   ├── update  <- repositories gpg upload
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --dry-run, -n
+│   │   │   ├── · --passphrase-file FILENAME
+│   │   │   └── · --private-key-file FILENAME
+│   │   └── regenerate  <- repositories gpg regenerate
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --dry-run, -n
+│   │       └── · --yes, -y
+│   └── upstream
+│       ├── list  <- upstream <format> list
+│       │   ├── · <OWNER_REPO>
+│       │   ├── · --page, -p INTEGER
+│       │   ├── · --page-all
+│       │   └── · --page-size, -l INTEGER OR *
+│       ├── create  <- upstream <format> create
+│       │   ├── · <OWNER_REPO>
+│       │   └── · <UPSTREAM_CONFIG_FILE>
+│       ├── update  <- upstream <format> update
+│       │   ├── · <OWNER_REPO_SLUG_PERM>
+│       │   └── · <UPSTREAM_CONFIG_FILE>
+│       └── delete  <- upstream <format> delete
+│           ├── · <OWNER_REPO_SLUG_PERM>
+│           └── · --yes, -y
+├── package (pkg)
+│   ├── list  <- list packages
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --include-connected
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   ├── · --query, -q TEXT
+│   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
+│   ├── view  <- status
+│   │   └── · <OWNER_REPO_PACKAGE>
+│   ├── describe  [new]
+│   ├── upload  <- push <format>
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --architecture TEXT  [cran]
+│   │   ├── · --artifact-id TEXT  [maven]
+│   │   ├── · --author-name TEXT  [swift]
+│   │   ├── · --author-org TEXT  [swift]
+│   │   ├── · --changelog TEXT  [skills]
+│   │   ├── · --changes-file FILE  [deb]
+│   │   ├── · --component TEXT  [deb]
+│   │   ├── · --compress  [skills]
+│   │   ├── · --conan-channel TEXT  [conan]
+│   │   ├── · --conan-prefix TEXT  [conan]
+│   │   ├── · --content-type TEXT  [raw]
+│   │   ├── · --description TEXT  [raw]
+│   │   ├── · --dry-run, -n
+│   │   ├── · --dsc-file FILE  [deb]
+│   │   ├── · --extra-files TEXT  [maven]
+│   │   ├── · --filepath TEXT  [generic]
+│   │   ├── · --group-id TEXT  [maven]
+│   │   ├── · --info-file FILE  [conan]
+│   │   ├── · --ivy-file FILE  [maven]
+│   │   ├── · --javadoc-file FILE  [maven]
+│   │   ├── · --license-url TEXT  [swift]
+│   │   ├── · --manifest-file FILE  [conan]
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-file FILE  [conan]
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT  [6 of 31]
+│   │   ├── · --narinfo-file FILE  [nix]
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --npm-dist-tag TEXT  [npm]
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --packaging TEXT  [maven]
+│   │   ├── · --pom-file FILE  [maven]
+│   │   ├── · --provenance-file FILE  [helm]
+│   │   ├── · --provider TEXT  [vagrant]
+│   │   ├── · --r-version TEXT  [cran]
+│   │   ├── · --readme-url TEXT  [swift]
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --repository-url TEXT  [swift]
+│   │   ├── · --sbt-version TEXT  [maven]
+│   │   ├── · --scala-version TEXT  [maven]
+│   │   ├── · --scope TEXT  [swift]
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sources-file FILE  [deb, maven]
+│   │   ├── · --summary TEXT  [raw]
+│   │   ├── · --symbols-file FILE  [nuget]
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --tests-file FILE  [maven]
+│   │   ├── · --version TEXT  [10 of 31]
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── download  <- download
+│   │   ├── · <NAME>
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --all-files
+│   │   ├── · --arch TEXT
+│   │   ├── · --download-all
+│   │   ├── · --dry-run
+│   │   ├── · --filename TEXT
+│   │   ├── · --format TEXT
+│   │   ├── · --no-overwrite, --overwrite
+│   │   ├── · --os TEXT
+│   │   ├── · --outfile PATH
+│   │   ├── · --tag TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --yes, -y
+│   ├── copy  <- copy
+│   │   ├── · <DESTINATION>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── move  <- move
+│   │   ├── · <DESTINATION>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait-interval, -I FLOAT
+│   │   └── · --yes, -y
+│   ├── delete  <- delete
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · --yes, -y
+│   ├── resynchronize (resync)  <- resync
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── quarantine  <- quarantine add
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   └── · --page-size, -l INTEGER OR *
+│   ├── unquarantine  <- quarantine remove
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   └── · --page-size, -l INTEGER OR *
+│   ├── verify  [not built]
+│   ├── wait  [not built]
+│   ├── dependency
+│   │   └── list  <- dependencies, list dependencies
+│   │       └── · <OWNER_REPO_PACKAGE>
+│   ├── vulnerability (vuln)
+│   │   └── list  <- vulnerabilities
+│   │       ├── · <OWNER_REPO_PACKAGE>
+│   │       ├── · --non-fixable, --fixable
+│   │       ├── · --severity TEXT
+│   │       └── · --show-assessment, -A
+│   ├── metric
+│   │   └── list  <- metrics packages
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --finish TEXT
+│   │       ├── · --packages TEXT
+│   │       └── · --start TEXT
+│   ├── metadata
+│   │   ├── add  <- metadata add
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · --content TEXT
+│   │   │   ├── · --content-type TEXT
+│   │   │   ├── · --file FILE
+│   │   │   └── · --source-identity TEXT
+│   │   ├── list  <- metadata list
+│   │   │   ├── · <METADATA_SLUG_PERM>
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · --classification TEXT
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   ├── · --page-size, -l INTEGER OR *
+│   │   │   └── · --source-kind TEXT
+│   │   ├── update  <- metadata update
+│   │   │   ├── · <METADATA_SLUG_PERM>
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · --content TEXT
+│   │   │   ├── · --file FILE
+│   │   │   └── · --source-identity TEXT
+│   │   └── remove  <- metadata remove
+│   │       ├── · <METADATA_SLUG_PERM>
+│   │       ├── · <OWNER_REPO_PACKAGE>
+│   │       └── · --yes, -y
+│   ├── sbom
+│   │   ├── add  [not built]
+│   │   └── view  [not built]
+│   ├── attestation
+│   │   ├── add  [not built]
+│   │   ├── view  [not built]
+│   │   └── verify -> package verify --check attestation  [not built]
+│   └── tag
+│       ├── list  <- tags list
+│       │   └── · <OWNER_REPO_PACKAGE>
+│       ├── add  <- tags add
+│       │   ├── · <OWNER_REPO_PACKAGE>
+│       │   ├── · <TAGS>
+│       │   └── · --immutable
+│       ├── remove  <- tags remove, tags clear
+│       │   ├── · <OWNER_REPO_PACKAGE>
+│       │   └── · <TAGS>  [tags remove]
+│       └── update  <- tags replace
+│           ├── · <OWNER_REPO_PACKAGE>
+│           ├── · <TAGS>
+│           └── · --immutable
+├── entitlement-token
+│   ├── list  <- entitlements list, list entitlements
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   └── · --show-tokens
+│   ├── create  <- entitlements create
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --name TEXT
+│   │   ├── · --show-tokens
+│   │   └── · --token TEXT
+│   ├── update  <- entitlements update, entitlements restrict
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   ├── · --limit-bandwidth INTEGER  [entitlements restrict]
+│   │   ├── · --limit-bandwidth-unit TEXT  [entitlements restrict]
+│   │   ├── · --limit-date-range-from TEXT  [entitlements restrict]
+│   │   ├── · --limit-date-range-to TEXT  [entitlements restrict]
+│   │   ├── · --limit-num-clients INTEGER  [entitlements restrict]
+│   │   ├── · --limit-num-downloads INTEGER  [entitlements restrict]
+│   │   ├── · --limit-package-query TEXT  [entitlements restrict]
+│   │   ├── · --limit-path-query TEXT  [entitlements restrict]
+│   │   ├── · --name TEXT  [entitlements update]
+│   │   ├── · --refresh-token TEXT  [entitlements restrict]
+│   │   ├── · --show-tokens  [entitlements update]
+│   │   └── · --token TEXT  [entitlements update]
+│   ├── delete  <- entitlements delete
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   └── · --yes, -y
+│   ├── rotate  <- entitlements refresh
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   ├── · --show-tokens
+│   │   └── · --yes, -y
+│   ├── replace  <- entitlements sync
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <SOURCE>
+│   │   ├── · --show-tokens
+│   │   └── · --yes, -y
+│   └── metric
+│       └── list  <- metrics entitlements
+│           ├── · <OWNER_REPO>
+│           ├── · --finish TEXT
+│           ├── · --start TEXT
+│           └── · --tokens TEXT
+├── policy
+│   ├── deny
+│   │   ├── list
+│   │   │   ├── · <OWNER>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   ├── view  <- policy deny get
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   └── · <OWNER>
+│   │   ├── create
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   ├── update
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   └── delete
+│   │       ├── · <IDENTIFIER>
+│   │       ├── · <OWNER>
+│   │       └── · --yes, -y
+│   ├── license
+│   │   ├── list
+│   │   │   ├── · <OWNER>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   ├── create
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   ├── update
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   └── delete
+│   │       ├── · <IDENTIFIER>
+│   │       ├── · <OWNER>
+│   │       └── · --yes, -y
+│   └── vulnerability
+│       ├── list
+│       │   ├── · <OWNER>
+│       │   ├── · --page, -p INTEGER
+│       │   ├── · --page-all
+│       │   └── · --page-size, -l INTEGER OR *
+│       ├── create
+│       │   ├── · <OWNER>
+│       │   └── · <POLICY_CONFIG_FILE>
+│       ├── update
+│       │   ├── · <IDENTIFIER>
+│       │   ├── · <OWNER>
+│       │   └── · <POLICY_CONFIG_FILE>
+│       └── delete
+│           ├── · <IDENTIFIER>
+│           ├── · <OWNER>
+│           └── · --yes, -y
+├── distribution (distro)
+│   └── list  <- list distros
+│       └── · <PACKAGE_FORMAT>
+├── agent
+│   ├── install  [not built]
+│   └── uninstall  [not built]
+├── credential-helper
+│   ├── install
+│   │   ├── · <HELPER>
+│   │   ├── · --bin-dir TEXT
+│   │   ├── · --domain TEXT
+│   │   ├── · --dry-run
+│   │   ├── · --local
+│   │   ├── · --mavenrc
+│   │   ├── · --no-discover
+│   │   ├── · --refresh
+│   │   └── · --repository, --repo, -r TEXT
+│   ├── uninstall
+│   │   ├── · <HELPER>
+│   │   ├── · --bin-dir TEXT
+│   │   ├── · --dry-run
+│   │   └── · --local
+│   ├── list
+│   ├── cargo
+│   │   └── · <PROVIDER_ARGS> ...
+│   ├── docker
+│   │   └── · <OPERATION>
+│   ├── generic
+│   ├── pnpm
+│   │   └── · <REPO>
+│   └── terraform
+│       ├── · <PARAMS> ...
+│       └── · --repository, --repo, -r TEXT
+├── push -> package upload
+├── pull -> package download  [not built]
+├── verify -> package verify  [not built]
+├── setup  [not built]
+├── update
+│   └── · --yes, -y
+├── doctor  <- check rates, check service
+├── exec  [not built]
+├── mcp
+│   ├── configure
+│   │   ├── · --client claude|claude-code|cursor|vscode|gemini-cli
+│   │   └── · --global, --local
+│   ├── start
+│   │   ├── · --all-tools, -a
+│   │   └── · --allow-destructive-tools, -D
+│   ├── list_tools
+│   │   ├── · --all-tools, -a
+│   │   └── · --allow-destructive-tools, -D
+│   └── list_groups
+│       ├── · --all-tools, -a
+│       └── · --allow-destructive-tools, -D
+├── schema  [not built]
+├── completion  [not built]
+│   └── install  [not built]
+├── config  [not built]
+│   ├── list  [not built]
+│   ├── get  [not built]
+│   └── set  [not built]
+├── help
+│   ├── verbs  [not built]
+│   ├── errors  [not built]
+│   ├── exit-codes  [not built]
+│   └── conditions  [not built]
+├── docs
+└── telemetry
+    ├── id
+    ├── reset
+    └── status
+
+26 nouns, 106 commands, 4 aliases, 312 options and arguments
+commands: 29 exist, 54 move, 2 new, 21 not built
+24 global options hidden (--global-options to show):
+  --api-headers --api-host --api-key --api-user-agent --color --config-file --credentials-file --debug --error-retry-backoff --error-retry-codes --error-retry-max --oidc-audience --oidc-detector-order --oidc-discovery-disabled --oidc-service-slug --output-format --profile --proxy --rate-limit-warning --verbose --without-rate-limit --without-ssl-verify --without-ssl-verify-strict --workspace

@@ -205,7 +205,7 @@ The following aren't part of the public contract. They can change in any release
 - The content of `stderr`, such as warnings, notices, log lines, and `--debug` output
 - Help text and the wording of error messages
 - Interactive prompts, except the behavior that [Arguments and options](#arguments-and-options) lists. The CLI shows a new prompt only when it runs in a terminal, so scripts keep working. In scripts, pass values as options instead.
-- Abbreviated command names. The CLI accepts a unique prefix of a command name, such as `vuln` for `vulnerabilities`, but a new command can make a prefix ambiguous.
+- Abbreviated command names. The CLI accepts a unique prefix of a command name, such as `vuln` for `vulnerabilities`, but a new command can make a prefix ambiguous in any release. Use full command names in scripts.
 - The order of results, unless an option sets it
 - The structure of JSON error output
 - Exit codes other than those listed in [Exit codes](#exit-codes)
