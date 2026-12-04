@@ -177,6 +177,50 @@ def _prepare_keyring_backend():
     _disable_password_prompts(keyring.get_keyring())
 
 
+_KEYRING_NAMES = (
+    ("keyring.backends.Windows", "Windows Credential Manager"),
+    ("keyring.backends.macOS", "The macOS Keychain"),
+    ("keyring.backends.SecretService", "The Secret Service keyring"),
+    ("keyring.backends.libsecret", "The Secret Service keyring"),
+    ("keyring.backends.kwallet", "KWallet"),
+)
+
+
+def _keyring_name():
+    """Return a name for the keyring that stores values, for messages."""
+    module = type(_effective_backend()).__module__
+    for prefix, name in _KEYRING_NAMES:
+        if module.startswith(prefix):
+            return name
+    return "The keyring"
+
+
+def _call_backend(operation, *args):
+    """Call a keyring operation and raise only KeyringError on failure.
+
+    Callers handle KeyringError, but the backends do not always raise it.
+    The Windows backend raises pywintypes.error from CredWrite and CredRead
+    (for example error 1312 in a session that cannot use Credential
+    Manager), and the Linux backends can raise D-Bus errors. Raise those as
+    KeyringError, so that each caller handles them.
+    """
+    from keyring.errors import KeyringError
+
+    try:
+        return operation(*args)
+    except KeyringError:
+        raise
+    except ValueError:
+        # keyrings.cryptfile raises ValueError for an entry that it cannot
+        # decrypt; _get_value handles it.
+        raise
+    except Exception as exc:
+        raise KeyringError(
+            f"{_keyring_name()} isn't available. To use a different keyring, "
+            "set CLOUDSMITH_KEYRING_BACKEND."
+        ) from exc
+
+
 def _get_value(key):
     import keyring
     from keyring.errors import KeyringError
@@ -184,7 +228,7 @@ def _get_value(key):
     username = _get_username()
     try:
         _prepare_keyring_backend()
-        return keyring.get_password(key, username)
+        return _call_backend(keyring.get_password, key, username)
     except KeyringError:
         return None
     except ValueError:
@@ -237,7 +281,7 @@ def _set_value(key, value):
     username = _get_username()
     if _update_keychain_item_in_place(key, username, value):
         return
-    keyring.set_password(key, username, value)
+    _call_backend(keyring.set_password, key, username, value)
 
 
 def store_access_token(api_host, access_token, profile=None):
@@ -345,7 +389,7 @@ def _delete_value(key):
     username = _get_username()
     try:
         _prepare_keyring_backend()
-        keyring.delete_password(key, username)
+        _call_backend(keyring.delete_password, key, username)
         return True
     except KeyringError:
         return False

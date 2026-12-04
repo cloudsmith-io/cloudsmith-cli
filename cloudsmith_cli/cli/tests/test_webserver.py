@@ -259,6 +259,56 @@ class TestAuthenticationWebRequestHandlerKeyring:
             # Message should be displayed to stderr
             mock_echo.assert_called_once_with(message, err=True)
 
+    def test_login_continues_when_the_keyring_backend_fails(self, mock_handler):
+        """A backend error that is not KeyringError still only prints a warning.
+
+        The Windows backend raises pywintypes.error, for example error 1312
+        from CredWrite, instead of KeyringError.
+        """
+
+        class FakeWin32Error(Exception):
+            winerror = 1312
+
+        with (
+            patch("keyring.set_password", side_effect=FakeWin32Error()),
+            patch("cloudsmith_cli.core.keyring._prepare_keyring_backend"),
+            patch(
+                "cloudsmith_cli.core.keyring._update_keychain_item_in_place",
+                return_value=False,
+            ),
+            patch(
+                "cloudsmith_cli.core.keyring._keyring_name",
+                return_value="Windows Credential Manager",
+            ),
+            patch("click.echo") as mock_echo,
+            patch.object(mock_handler, "_return_success_response") as mock_success,
+            patch.object(
+                AuthenticationWebRequestHandler,
+                "query_data",
+                new_callable=PropertyMock,
+            ) as mock_query,
+            patch.object(
+                AuthenticationWebRequestHandler,
+                "api_host",
+                new_callable=PropertyMock,
+            ) as mock_host,
+        ):
+            mock_query.return_value = {
+                "access_token": "test_access_token",
+                "refresh_token": "test_refresh_token",
+            }
+            mock_host.return_value = "https://api.cloudsmith.io"
+
+            mock_handler.do_GET()
+
+            mock_echo.assert_called_once_with(
+                "SAML tokens not stored: Windows Credential Manager isn't "
+                "available. To use a different keyring, set "
+                "CLOUDSMITH_KEYRING_BACKEND.",
+                err=True,
+            )
+            mock_success.assert_called_once()
+
     def test_access_token_stored_on_server_instance(self, mock_handler):
         """Verify the SAML access token is stored on the server instance for direct use."""
         with (

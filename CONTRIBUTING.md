@@ -18,7 +18,13 @@ All dependencies are declared in [pyproject.toml](./pyproject.toml): production 
 
 For most purposes you just want [uv](https://docs.astral.sh/uv/): `uv sync --locked --group dev` creates a virtual environment with the project (editable) and all dev dependencies installed.
 
-Our [direnv config](./.envrc) file codifies the development environment setup which we use internally.
+Our [direnv config](./.envrc) file codifies the development environment setup which we use internally. It installs the Python, uv and [Entire](https://entire.io) versions pinned in [mise.toml](./mise.toml). Install [mise](https://mise.jdx.dev) and [direnv](https://direnv.net), then allow both once:
+
+```bash
+mise trust && direnv allow
+```
+
+If you can read the private checkpoint repository, `.envrc` also turns on Entire and installs its Brain plugin. Build this repository's brain and pull its shared memories once with `entire brain setup && entire brain connect`. To record Codex sessions, trust this project in Codex. Then approve the Entire hooks when Codex asks, or with `/hooks`. Approve them again after an Entire upgrade changes them.
 
 ## Coding Conventions
 
