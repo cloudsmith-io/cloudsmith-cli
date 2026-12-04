@@ -19,6 +19,9 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +31,18 @@ jobs:
         with:
           install_args: python uv
 
-      - run: uv sync --locked --group dev
+      - name: Set up the Cloudsmith package index
+        uses: ./.github/actions/setup-cloudsmith-index
+        with:
+          api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+          org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+          repo: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+          service-slug: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+          download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
+
+      - uses: ./.github/actions/uv-sync
+        with:
+          args: --group dev
 
       # The cached hook virtualenvs point at the interpreter, so key on the
       # Python version in mise.lock as well as the hook config.
