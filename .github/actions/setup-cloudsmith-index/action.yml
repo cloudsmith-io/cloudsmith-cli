@@ -37,11 +37,13 @@ runs:
         cache: false
 
     - if: inputs.api-host != ''
-      uses: cloudsmith-io/cloudsmith-cli-action@3efe6b9471642fbe111d3dd158894310b3457e56 # v3.4.1
+      id: cli
+      uses: ./.github/actions/install-cloudsmith-cli
 
     - if: inputs.api-host != ''
       shell: bash
       env:
+        CLI: ${{ steps.cli.outputs.executable }}
         API_HOST: ${{ inputs.api-host }}
         ORG: ${{ inputs.org }}
         REPO: ${{ inputs.repo }}

@@ -1,7 +1,7 @@
 set -euo pipefail
 
 index="${DOWNLOAD_DOMAIN}/basic/${ORG}/${REPO}/python/simple/"
-cli="$(command -v cloudsmith)"
+cli="${CLI}"
 wrapper_dir="${RUNNER_TEMP}/cloudsmith-index"
 mkdir -p "${wrapper_dir}"
 
