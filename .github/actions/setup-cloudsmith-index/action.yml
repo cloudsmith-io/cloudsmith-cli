@@ -1,0 +1,54 @@
+name: Set up the Cloudsmith package index
+description: >-
+  Send the uv, uvx and pip commands of the job to a private Cloudsmith Python
+  index. cloudsmith-keyring gets each credential from the Cloudsmith CLI
+  through GitHub OIDC, so the job needs the id-token write permission. When
+  api-host is empty, this action does nothing and the job uses PyPI.
+
+inputs:
+  api-host:
+    description: Cloudsmith API host, without a scheme. Empty means PyPI.
+    required: false
+    default: ""
+  org:
+    description: Cloudsmith workspace of the index.
+    required: false
+    default: ""
+  repo:
+    description: Cloudsmith repository of the index.
+    required: false
+    default: ""
+  service-slug:
+    description: Cloudsmith service account that trusts the GitHub OIDC token of this repository.
+    required: false
+    default: ""
+  download-domain:
+    description: Cloudsmith download domain that serves the index.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.api-host != ''
+      uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      with:
+        install_args: python uv
+        cache: false
+
+    - if: inputs.api-host != ''
+      id: cli
+      uses: ./.github/actions/install-cloudsmith-cli
+
+    - if: inputs.api-host != ''
+      shell: bash
+      env:
+        CLI: ${{ steps.cli.outputs.executable }}
+        API_HOST: ${{ inputs.api-host }}
+        ORG: ${{ inputs.org }}
+        REPO: ${{ inputs.repo }}
+        SERVICE_SLUG: ${{ inputs.service-slug }}
+        DOWNLOAD_DOMAIN: ${{ inputs.download-domain }}
+        AUDIENCE: https://github.com/${{ github.repository_owner }}
+        KEYRING_SOURCE: git+https://github.com/cloudsmith-labs/cloudsmith-keyring@8a558b3be85f00717db1f8ef8b154edbc0e4f796 # v0.1.0
+      run: bash "${GITHUB_ACTION_PATH}/setup.sh"

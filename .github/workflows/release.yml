@@ -21,6 +21,9 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -28,6 +31,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Set up the Cloudsmith package index
+        uses: ./.github/actions/setup-cloudsmith-index
+        with:
+          api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+          org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+          repo: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+          service-slug: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+          download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - id: scm
         uses: ./.github/actions/scm-version
@@ -60,10 +72,18 @@ jobs:
       id-token: write
     secrets:
       CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
+      CLOUDSMITH_DEPS_API_HOST: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+      CLOUDSMITH_DEPS_ORG: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+      CLOUDSMITH_DEPS_REPO: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+      CLOUDSMITH_DEPS_SERVICE_SLUG: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+      CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
   python-distributions:
     needs: validate
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,12 +96,25 @@ jobs:
           install_args: python uv
           cache: false
 
+      - name: Set up the Cloudsmith package index
+        uses: ./.github/actions/setup-cloudsmith-index
+        with:
+          api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+          org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+          repo: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+          service-slug: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+          download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
+
+      - name: Install dependencies
+        uses: ./.github/actions/uv-sync
+        with:
+          args: --group release
+
       - name: Build and validate once
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          uv sync --locked --group release
           uv build --clear
           SDIST="dist/cloudsmith_cli-${VERSION}.tar.gz"
           WHEEL="dist/cloudsmith_cli-${VERSION}-py3-none-any.whl"

@@ -1,0 +1,27 @@
+name: Install the Cloudsmith CLI
+description: Install a pinned Cloudsmith CLI with the verified Cloudsmith installer. Do not change PATH or configure authentication.
+
+outputs:
+  executable:
+    description: Absolute path to the Cloudsmith CLI executable.
+    value: ${{ steps.install.outputs.executable }}
+
+runs:
+  using: composite
+  steps:
+    # cloudsmith-cli-action configures authentication in the job environment, so it is not used here.
+    - name: Install the Cloudsmith CLI
+      id: install
+      shell: bash
+      env:
+        INSTALLER_VERSION: 0.1.2
+        INSTALLER_SHA256: b2183b9e245ca1cf0685a9090cfc6d0bba7266c4e4c43d8c3be0f17aa00bc5be
+        CLI_VERSION: 1.32.2
+      run: |
+        set -euo pipefail
+        installer="${RUNNER_TEMP}/cloudsmith-cli-install.sh"
+        result="${RUNNER_TEMP}/cloudsmith-cli-install.txt"
+        curl -fsSL --proto '=https' --tlsv1.2 "https://install.cloudsmith.com/raw/versions/${INSTALLER_VERSION}/cli.sh" -o "${installer}"
+        echo "${INSTALLER_SHA256}  ${installer}" | sha256sum -c -
+        sh "${installer}" --version "${CLI_VERSION}" --install-root "${RUNNER_TEMP}/cloudsmith-cli" --output-file "${result}"
+        echo "executable=$(sed -n 's/^executable=//p' "${result}")" >> "$GITHUB_OUTPUT"

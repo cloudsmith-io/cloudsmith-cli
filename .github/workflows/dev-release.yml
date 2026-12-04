@@ -26,6 +26,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    secrets:
+      CLOUDSMITH_DEPS_API_HOST: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+      CLOUDSMITH_DEPS_ORG: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+      CLOUDSMITH_DEPS_REPO: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+      CLOUDSMITH_DEPS_SERVICE_SLUG: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+      CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
   publish-dev:
     needs: binaries
