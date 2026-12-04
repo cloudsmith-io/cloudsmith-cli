@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The CLI now detects installs from conda-forge (with conda, mamba, or pixi). The update notice shows `conda update -c conda-forge cloudsmith-cli` instead of a `pip` command, and usage telemetry reports the install method as `conda` instead of `unknown`. (#656)
+
 ## [1.32.1] - 2026-12-02
 
 ### Fixed

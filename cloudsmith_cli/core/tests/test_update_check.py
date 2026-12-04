@@ -625,6 +625,7 @@ class TestUpdateActionLines:
             ("pip", "pip install --upgrade cloudsmith-cli"),
             ("pipx", "pipx upgrade cloudsmith-cli"),
             ("homebrew", "brew update && brew upgrade cloudsmith-cli"),
+            ("conda", "conda update -c conda-forge cloudsmith-cli"),
             ("unknown", "pip install --upgrade cloudsmith-cli"),
         ],
     )
