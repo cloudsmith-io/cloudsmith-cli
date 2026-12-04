@@ -32,7 +32,9 @@ runs:
           exit 0
         fi
         requirements="${RUNNER_TEMP}/uv-sync-requirements.txt"
-        uv export --locked --offline --quiet "${args[@]}" --output-file "${requirements}"
+        # uv.lock names PyPI, so check it against PyPI. The export sends no request.
+        uv export --locked --offline --quiet --default-index https://pypi.org/simple \
+          "${args[@]}" --output-file "${requirements}"
         uv venv --clear "${python_args[@]}"
         uv pip sync "${requirements}"
         echo "UV_NO_SYNC=1" >> "${GITHUB_ENV}"

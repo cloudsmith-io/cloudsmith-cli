@@ -51,4 +51,5 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.lock', '.pre-commit-config.yaml') }}
 
-      - run: uv run pre-commit run --all-files
+      # `uv run` puts the project keyring ahead of the keyring tool that has the Cloudsmith backend.
+      - run: .venv/bin/pre-commit run --all-files

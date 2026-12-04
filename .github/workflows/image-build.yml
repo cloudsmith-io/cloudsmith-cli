@@ -58,6 +58,9 @@ jobs:
           bin_dir="${RUNNER_TEMP}/cloudsmith-docker"
           "${CLOUDSMITH_CLI_PATH}" credential-helper install docker \
             --bin-dir "${bin_dir}" --domain "${DOCKER_DOMAIN}" --no-discover
+          # The installed launcher runs the CLI without the wrapper settings, so replace it.
+          printf '#!/bin/sh\nexec "%s" credential-helper docker "$@"\n' "${CLOUDSMITH_CLI_PATH}" \
+            > "${bin_dir}/docker-credential-cloudsmith"
           echo "${bin_dir}" >> "$GITHUB_PATH"
           {
             echo '[registry."docker.io"]'
