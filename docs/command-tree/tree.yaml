@@ -1,0 +1,615 @@
+# Cloudsmith CLI target command tree (noun-verb).
+#
+# Source of truth: Cloudsmith CLI Design Principles (Notion), principles 10,
+# 12, 13 and 14:
+# https://app.notion.com/p/Cloudsmith-CLI-Design-Principles-36c3052929548061b246e56a14a61c2e
+# Tracking ticket: ENG-14707. See README.md in this directory for how to read
+# this file.
+#
+# Node fields:
+#   kind      noun | verb | command | alias
+#               noun     a resource group, `cloudsmith <noun> <verb>`
+#               verb     an operation on its parent noun
+#               command  a top-level exception that isn't a noun (Principle 14),
+#                        or a named command inside one (`credential-helper docker`)
+#               alias    an ergonomic alias of another command; see `target`
+#   status    exists | moves | new | not-built
+#               exists     today's command already has this path; any `replaces`
+#                          paths are deprecated aliases of it
+#               moves      today's command exists under another path (`replaces`)
+#               new        new path for a capability that's only partly there today
+#               not-built  nothing in the CLI does this yet
+#   aliases   short aliases that are kept (typing only; output uses the full name)
+#   replaces  today's command paths that become deprecated aliases of this node.
+#             Paths are canonical names; today's aliases of those paths (`ls`,
+#             `rm`, `repos`, `ents`, ...) are deprecated with them.
+#   target    for kind: alias, the command it runs
+#   notes     behaviour changes beyond the rename
+#   principle the Design Principle that places this node
+#   commands  children
+
+schema_version: 1
+
+statuses: [exists, moves, new, not-built]
+
+# Provisional. The canonical verb set is defined in the CLI Writing Guidelines
+# and published by `cloudsmith help verbs`; this list is the set of verbs the
+# Design Principles use, pending that doc.
+verbs:
+  - list
+  - view
+  - describe
+  - create
+  - update
+  - delete
+  - add
+  - remove
+  - replace
+  - rotate
+  - regenerate
+  - upload
+  - download
+  - copy
+  - move
+  - resynchronize
+  - quarantine
+  - unquarantine
+  - verify
+  - wait
+  - install
+  - uninstall
+  - login
+  - logout
+  - status
+
+# Verbs used by today's commands that aren't in the set above. Each command
+# using one becomes a deprecated alias of the same command with the canonical
+# verb (Principle 13), except where a node's `replaces` says otherwise.
+deprecated_verbs:
+  ls: list
+  get: view        # `list` where `get` is an alias of a list (`repositories privileges get`)
+  new: create
+  rm: delete       # `remove` where the noun's verb is `remove` (tags, metadata, quarantine)
+  set: update      # `add` for `repositories privileges set`
+  regen: regenerate
+  restore: unquarantine
+  refresh: rotate
+  restrict: update
+  revoke: remove
+  clear: remove --all
+  sync: replace --from
+  upgrade: update
+
+commands:
+  # ------------------------------------------------------------------ nouns
+  auth:
+    kind: noun
+    principle: 10
+    commands:
+      login:
+        kind: verb
+        status: moves
+        replaces: [authenticate, login]
+        notes: >-
+          `authenticate` (alias `auth`) and `login` (alias `token`) both become
+          `auth login`. A bare `cloudsmith auth` shows help instead of logging
+          in, which is a breaking change. Password login goes away. Method
+          flags: --browser, --with-api-key (stdin), --oidc, --device-code.
+      logout:
+        kind: verb
+        status: moves
+        replaces: [logout]
+      status:
+        kind: verb
+        status: moves
+        replaces: [whoami]
+
+  api-key:
+    kind: noun
+    principle: 14
+    notes: >-
+      The CLI user's personal API key. Not repository-scoped, and a different
+      resource from an entitlement token.
+    commands:
+      create:
+        kind: verb
+        status: moves
+        replaces: [tokens create]
+      list:
+        kind: verb
+        status: moves
+        replaces: [tokens list]
+      rotate:
+        kind: verb
+        status: moves
+        replaces: [tokens refresh]
+        notes: Rotating the logged-in key also replaces the stored credential.
+      delete:
+        kind: verb
+        status: not-built
+        notes: Severe tier, bypassed with --allow-api-key-deletion (Principle 7).
+
+  workspace:
+    kind: noun
+    principle: 14
+    commands:
+      list:
+        kind: verb
+        status: not-built
+        notes: From the ENG-14707 tree; the Design Principles don't define it yet.
+      quota:
+        kind: noun
+        principle: 14
+        notes: Singleton, so it nests under its container.
+        commands:
+          view:
+            kind: verb
+            status: moves
+            replaces: [quota limits, quota history]
+            notes: "`quota history` becomes `workspace quota view --history`."
+      domain:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [domains list]
+
+  repository:
+    kind: noun
+    aliases: [repo]
+    principle: 14
+    commands:
+      list:
+        kind: verb
+        status: moves
+        replaces: [repositories get, list repos]
+        notes: Today's `repositories list` is an alias of `repositories get`.
+      view:
+        kind: verb
+        status: new
+        notes: "`repositories get OWNER/REPO` for one repository becomes `repository view`."
+      create:
+        kind: verb
+        status: moves
+        replaces: [repositories create]
+      update:
+        kind: verb
+        status: moves
+        replaces: [repositories update]
+      delete:
+        kind: verb
+        status: moves
+        replaces: [repositories delete]
+      privilege:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [repositories privileges list]
+          add:
+            kind: verb
+            status: moves
+            replaces: [repositories privileges set]
+          remove:
+            kind: verb
+            status: moves
+            replaces: [repositories privileges revoke]
+          update:
+            kind: verb
+            status: moves
+            replaces: [repositories privileges replace]
+      signing-key:
+        kind: noun
+        commands:
+          view:
+            kind: verb
+            status: moves
+            replaces: [repositories gpg get]
+          update:
+            kind: verb
+            status: moves
+            replaces: [repositories gpg upload]
+            notes: Severe tier.
+          regenerate:
+            kind: verb
+            status: moves
+            replaces: [repositories gpg regenerate]
+            notes: Severe tier, so today's -y/--yes no longer bypasses it.
+      upstream:
+        kind: noun
+        notes: >-
+          The format moves from a subgroup to a flag:
+          `upstream <format> <verb>` becomes
+          `repository upstream <verb> --format <format>`.
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [upstream <format> list]
+          create:
+            kind: verb
+            status: moves
+            replaces: [upstream <format> create]
+          update:
+            kind: verb
+            status: moves
+            replaces: [upstream <format> update]
+          delete:
+            kind: verb
+            status: moves
+            replaces: [upstream <format> delete]
+
+  package:
+    kind: noun
+    aliases: [pkg]
+    principle: 14
+    notes: >-
+      Identifiers are workspace/repository/package@version, or the format's
+      native syntax after workspace/repository. Detailed behaviour belongs in
+      the package command spec.
+    commands:
+      list:
+        kind: verb
+        status: moves
+        replaces: [list packages]
+      view:
+        kind: verb
+        status: moves
+        replaces: [status]
+        notes: Supports --web.
+      describe:
+        kind: verb
+        status: new
+        notes: Includes per-severity vulnerability counts (today's `vulnerabilities` summary).
+      upload:
+        kind: verb
+        status: moves
+        replaces: [push <format>]
+        notes: >-
+          Today's `upload` and `deploy` aliases of `push` are deprecated.
+          Format becomes --format; `push <format>` is deprecated. Takes
+          --metadata*, --sbom, --attestation and --on-*-failure (Principle 12).
+      download:
+        kind: verb
+        status: moves
+        replaces: [download]
+      copy:
+        kind: verb
+        status: moves
+        replaces: [copy]
+        notes: Takes --if-exists skip|fail|overwrite.
+      move:
+        kind: verb
+        status: moves
+        replaces: [move]
+        notes: >-
+          Takes --if-exists, defaulting to fail. Today's `promote` alias is
+          deprecated.
+      delete:
+        kind: verb
+        status: moves
+        replaces: [delete]
+        notes: Severe tier, bypassed with --allow-package-deletion.
+      resynchronize:
+        kind: verb
+        aliases: [resync]
+        status: moves
+        replaces: [resync]
+      quarantine:
+        kind: verb
+        status: moves
+        replaces: [quarantine add]
+        notes: Today's `block` alias of `quarantine` is deprecated.
+      unquarantine:
+        kind: verb
+        status: moves
+        replaces: [quarantine remove]
+      verify:
+        kind: verb
+        status: not-built
+        principle: 12
+        notes: Checks signature, attestation, sbom and slsa; --check <part> limits it to one.
+      wait:
+        kind: verb
+        status: not-built
+        notes: Waits for the package to finish syncing.
+      dependency:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [dependencies, list dependencies]
+      vulnerability:
+        kind: noun
+        aliases: [vuln]
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [vulnerabilities]
+            notes: Lists each vulnerability, as `vulnerabilities --show-assessment` does today.
+      metric:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [metrics packages]
+      metadata:
+        kind: noun
+        principle: 12
+        commands:
+          add:
+            kind: verb
+            status: moves
+            replaces: [metadata add]
+            notes: Requires --source-identity; takes --mutability and --entries <file>.
+          list:
+            kind: verb
+            status: moves
+            replaces: [metadata list]
+          update:
+            kind: verb
+            status: moves
+            replaces: [metadata update]
+          remove:
+            kind: verb
+            status: moves
+            replaces: [metadata remove]
+      sbom:
+        kind: noun
+        principle: 12
+        commands:
+          add:
+            kind: verb
+            status: not-built
+          view:
+            kind: verb
+            status: not-built
+      attestation:
+        kind: noun
+        principle: 12
+        notes: Verb names besides `verify` are unconfirmed.
+        commands:
+          add:
+            kind: verb
+            status: not-built
+          view:
+            kind: verb
+            status: not-built
+          verify:
+            kind: alias
+            target: package verify --check attestation
+            status: not-built
+      tag:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [tags list]
+          add:
+            kind: verb
+            status: moves
+            replaces: [tags add]
+          remove:
+            kind: verb
+            status: moves
+            replaces: [tags remove, tags clear]
+            notes: "`tags clear` becomes `package tag remove --all`."
+          update:
+            kind: verb
+            status: moves
+            replaces: [tags replace]
+
+  entitlement-token:
+    kind: noun
+    principle: 14
+    notes: >-
+      Repository-scoped but top-level, because it's an independent credential.
+      Today's `ents` alias is deprecated with `entitlements`.
+    commands:
+      list:
+        kind: verb
+        status: moves
+        replaces: [entitlements list, list entitlements]
+        notes: --show-tokens no longer shows tokens in full here (Principle 9).
+      create:
+        kind: verb
+        status: moves
+        replaces: [entitlements create]
+      update:
+        kind: verb
+        status: moves
+        replaces: [entitlements update, entitlements restrict]
+      delete:
+        kind: verb
+        status: moves
+        replaces: [entitlements delete]
+      rotate:
+        kind: verb
+        status: moves
+        replaces: [entitlements refresh]
+      replace:
+        kind: verb
+        status: moves
+        replaces: [entitlements sync]
+        notes: >-
+          `replace <workspace/repository> --from <repository>`; the argument is
+          the target. Severe tier: type the target, or pass
+          --allow-entitlement-token-deletion. Doesn't print the tokens.
+      metric:
+        kind: noun
+        commands:
+          list:
+            kind: verb
+            status: moves
+            replaces: [metrics entitlements]
+            notes: Today's `ents` and `tokens` aliases of `metrics entitlements` are deprecated.
+
+  policy:
+    kind: noun
+    principle: 14
+    notes: >-
+      Policy-as-code isn't exposed by the CLI or covered here. Today's
+      `ls`, `new`, `rm` and `set` aliases are deprecated.
+    commands:
+      deny:
+        kind: noun
+        commands:
+          list: {kind: verb, status: exists}
+          view:
+            kind: verb
+            status: moves
+            replaces: [policy deny get]
+          create: {kind: verb, status: exists}
+          update: {kind: verb, status: exists}
+          delete: {kind: verb, status: exists}
+      license:
+        kind: noun
+        commands:
+          list: {kind: verb, status: exists}
+          create: {kind: verb, status: exists}
+          update: {kind: verb, status: exists}
+          delete: {kind: verb, status: exists}
+      vulnerability:
+        kind: noun
+        commands:
+          list: {kind: verb, status: exists}
+          create: {kind: verb, status: exists}
+          update: {kind: verb, status: exists}
+          delete: {kind: verb, status: exists}
+
+  distribution:
+    kind: noun
+    aliases: [distro]
+    principle: 14
+    commands:
+      list:
+        kind: verb
+        status: moves
+        replaces: [list distros]
+
+  agent:
+    kind: noun
+    principle: 3
+    commands:
+      install:
+        kind: verb
+        status: not-built
+        notes: Takes --agent (repeatable or comma-separated), --scope user|project, --if-exists.
+      uninstall:
+        kind: verb
+        status: not-built
+
+  credential-helper:
+    kind: noun
+    principle: 10
+    commands:
+      install:
+        kind: verb
+        status: exists
+        notes: >-
+          The helper moves from an argument to --helper (repeatable or
+          comma-separated); the argument form is deprecated.
+      uninstall: {kind: verb, status: exists}
+      list: {kind: verb, status: exists}
+      # Protocol commands, named after the package manager (Principle 14).
+      cargo: {kind: command, status: exists}
+      docker: {kind: command, status: exists}
+      generic: {kind: command, status: exists}
+      pnpm: {kind: command, status: exists}
+      terraform: {kind: command, status: exists}
+
+  # ------------------------------------------- top-level exceptions (P14)
+  push:
+    kind: alias
+    target: package upload
+    status: moves
+    notes: Same flags as `package upload`. `push <format>` is deprecated.
+  pull:
+    kind: alias
+    target: package download
+    status: not-built
+  verify:
+    kind: alias
+    target: package verify
+    status: not-built
+  setup:
+    kind: command
+    status: not-built
+    principle: 13
+    notes: Runs `auth login`, `agent install`, `credential-helper install`; --skip login|agents|helpers.
+  update:
+    kind: command
+    status: exists
+    principle: 13
+    notes: Self-update with stable/beta channels. Today's `upgrade` alias is deprecated.
+  doctor:
+    kind: command
+    status: moves
+    principle: 13
+    replaces: [check rates, check service]
+    notes: >-
+      Checks connectivity, auth, config, credential helpers, rate limits and
+      service status. Today's `check limits` is an alias of `check rates`.
+  exec:
+    kind: command
+    status: not-built
+    notes: Runs a package manager with Cloudsmith credentials; passes its exit code through.
+  mcp:
+    kind: command
+    status: exists
+    notes: >-
+      Deprecated once the hosted MCP server ships. Keeps its own verbs, an
+      exception to the canonical set (Principle 13).
+    commands:
+      configure: {kind: command, status: exists}
+      start: {kind: command, status: exists}
+      list_tools: {kind: command, status: exists}
+      list_groups: {kind: command, status: exists}
+  schema:
+    kind: command
+    status: not-built
+    principle: 3
+  completion:
+    kind: command
+    status: not-built
+    principle: 13
+    commands:
+      install: {kind: verb, status: not-built}
+  config:
+    kind: command
+    status: not-built
+    principle: 13
+    notes: Keeps get and set, which aren't canonical verbs.
+    commands:
+      list: {kind: verb, status: not-built}
+      get: {kind: command, status: not-built}
+      set: {kind: command, status: not-built}
+  help:
+    kind: command
+    status: exists
+    commands:
+      verbs: {kind: command, status: not-built}
+      errors: {kind: command, status: not-built}
+      exit-codes: {kind: command, status: not-built}
+      conditions: {kind: command, status: not-built}
+  docs:
+    kind: command
+    status: exists
+
+  # ------------------------------------- not placed by the Design Principles
+  telemetry:
+    kind: command
+    status: exists
+    notes: >-
+      Not in the Design Principles. Proposed: stays top-level until `config`
+      exists, then considered for `config`. See README open questions.
+    commands:
+      id: {kind: command, status: exists}
+      reset: {kind: command, status: exists}
+      status: {kind: verb, status: exists}
