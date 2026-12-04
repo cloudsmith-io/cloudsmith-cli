@@ -26,15 +26,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - id: scm
+        uses: ./.github/actions/scm-version
 
       - id: version
         name: Validate tag and package version
+        env:
+          SCM_VERSION: ${{ steps.scm.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION=$(cat cloudsmith_cli/data/VERSION)
-          test "${GITHUB_REF_NAME}" = "v${VERSION}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          # setuptools-scm reports a development version unless the checkout is
+          # exactly on the tag, so this also rejects a tag that is not on HEAD.
+          # additional regex guard to prove SCM_VERSION is a valid semver
+          [[ "${SCM_VERSION}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          test "${GITHUB_REF_NAME}" = "v${SCM_VERSION}"
+          echo "version=${SCM_VERSION}" >> "$GITHUB_OUTPUT"
 
   binaries:
     name: Binaries
@@ -59,15 +68,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          python-version: "3.14.10"
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.1.0 # zizmor: ignore[cache-poisoning]
-        with:
-          enable-cache: true
+          install_args: python uv
+          cache: false
 
       - name: Build and validate once
         env:
@@ -665,9 +672,10 @@ jobs:
               -u "${DOCKERHUB_USER}" \
               --password-stdin
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          enable-cache: false
+          install_args: python uv
+          cache: false
 
       - name: Move the release channels that this version holds
         run: uv run .github/scripts/promote_channels.py

@@ -4,16 +4,19 @@ This file provides guidance to coding agents when working with code in this repo
 
 ## Development setup
 
-The repo uses `direnv` (`.envrc`) to bootstrap a `.venv` via `uv`, install the project plus dev deps from the lockfile, and `pre-commit install`. If you don't use direnv, the equivalent is:
+The repo uses `mise` (`mise.toml`, `mise.lock`) to pin Python, `uv` and the Entire CLI. mise creates `.venv` with the pinned Python. `direnv` (`.envrc`) runs `mise install`, installs the project plus dev deps from the lockfile, and runs `pre-commit install`. If you don't use direnv, activate mise in your shell, then run:
 
 ```
-uv sync --group dev
+mise install
+uv sync --locked --group dev
 pre-commit install
 ```
 
+Entire records Claude Code and Codex sessions as checkpoints (`.entire/settings.json`, `.claude/settings.json`, `.entire/codex-hooks.json`). This repository is public, so `.entire/settings.json` turns Entire off. When you can read the private `cloudsmith-io/cloudsmith-cli-checkpoints` repository, `.envrc` turns Entire on in the untracked `.entire/settings.local.json`. Entire then pushes checkpoints only to that repository on `git push`. `.envrc` also copies `.entire/codex-hooks.json` to the untracked `.codex/hooks.json`, because Codex asks each user to review the hooks in that file. The first Claude Code session, or the first Codex session after you approve its hooks, installs Entire's git hooks.
+
 All dependencies live in `pyproject.toml` (production under `[project.dependencies]`, tooling under the `dev`, `binary`, and `release` dependency groups); exact versions are pinned in `uv.lock`, which is what CI uses. Regenerate the lock with `uv lock` after editing deps.
 
-Python `>=3.11` is required (CI tests 3.11–3.14). Use at least the patched releases 3.11.18, 3.12.16, 3.13.18 or 3.14.10: earlier patch levels still trust the compromised eMudhra CA keys (CVE-2026-115557). CI and `.envrc` pin these exactly.
+Python `>=3.11` is required (CI tests 3.11–3.14). Use at least the patched releases 3.11.18, 3.12.16, 3.13.18 or 3.14.10: earlier patch levels still trust the compromised eMudhra CA keys (CVE-2026-115557). CI pins these exactly, and `mise.toml` pins 3.14.10. To use a different version, run `export MISE_PYTHON_VERSION=3.12.16`, then `direnv reload`.
 
 ## Common commands
 
@@ -22,7 +25,7 @@ Python `>=3.11` is required (CI tests 3.11–3.14). Use at least the patched rel
 - Run the live-service tests: `pytest -m integration` (requires the `PYTEST_CLOUDSMITH_*` environment variables). Mark each test that calls the live Cloudsmith service with `@pytest.mark.integration`.
 - Run a single test: `pytest cloudsmith_cli/cli/tests/test_push.py::TestClass::test_name` or by node id / `-k <expr>`.
 - Lint/format (all run via pre-commit): `pre-commit run --all-files`. Individual tools: `black .`, `isort .`, `flake8 --config=.flake8`, `pylint --rcfile=.pylintrc <path>`, `pyupgrade --py310-plus <files>`.
-- Release: use the breaking change reference in `VERSIONING.md` to choose a major, minor or patch release for the changes since the last tag. Then run `bumpversion <major|minor|revision>` then `git push origin <tag>`. The `VERSION` symlink in repo root points at `cloudsmith_cli/data/VERSION`.
+- Release: use the breaking change reference in `VERSIONING.md` to choose a major, minor or patch release for the changes since the last tag. Then tag the release commit `v<version>` and `git push origin <tag>`. The git tag is the version: setuptools-scm writes the git-ignored `cloudsmith_cli/_version.py` at build or install time.
 
 ## Architecture
 
@@ -41,7 +44,7 @@ The CLI is a Click app that wraps the auto-generated `cloudsmith-api` Python SDK
   - `core/api/*.py` — one module per resource (packages, repos, entitlements, metadata, ...). These call the generated `cloudsmith_api` SDK and translate its exceptions into `core.api.exceptions.ApiException` for the CLI layer to render.
   - `core/mcp/` — dynamically builds an MCP (Model Context Protocol) server from the Cloudsmith OpenAPI specs at runtime. `server.py` discovers tools from `swagger/?format=openapi` (v1) and `openapi/?format=json` (v2). `mcp_allowed_tools` / `mcp_allowed_tool_groups` config keys gate exposure. `cli/commands/mcp.py` exposes `mcp start`, `mcp list_tools`, `mcp list_groups`, and `mcp configure` (which writes server configs into Claude Desktop / Cursor / VS Code / Gemini-CLI config files).
 
-- `cloudsmith_cli/data/` — packaged data files including `VERSION`, default `config.ini`, default `credentials.ini`.
+- `cloudsmith_cli/data/` — packaged data files: default `config.ini`, default `credentials.ini`.
 
 ### Push + metadata coupling
 
@@ -77,3 +80,10 @@ Tests live alongside code: `cloudsmith_cli/cli/tests/` and `cloudsmith_cli/core/
 - **Adding a property:** declare it in `cloudsmith_cli/core/usage/event.py` (`PROPERTIES`, with the question it answers), fill it in `_values`, and extend `cloudsmith_cli/core/tests/test_usage_event.py`; new commands and flags need no telemetry change because capture reads the Click context.
 - **Performance:** `test_startup_imports.py` fails if importing the CLI loads heavy modules (HTTP clients, `cloudsmith_api`, `rich`) or any command module, so the usage code imports its HTTP session inside functions that run at the end of a run; the wait is capped by the shared 1 s budget and failures stay silent.
 - **Testing locally:** `CLOUDSMITH_TELEMETRY=log` prints the usage event and any Sentry error report (scrubbed) instead of sending them, and a test project needs `CLOUDSMITH_TELEMETRY_POSTHOG_KEY` (plus `CLOUDSMITH_TELEMETRY_POSTHOG_HOST` for a non-default host), because development builds (source checkouts and editable installs) send nothing without that key. Use the `usage_events` pytest fixture in tests.
+
+Use the Entire Brain guide below only when `.entire/settings.local.json` turns Entire on.
+
+<!-- entire-agent:begin -->
+Read .entire/agent-guide.md for this repository's workflow, source inspection, and verification guidance.
+@.entire/agent-guide.md
+<!-- entire-agent:end -->

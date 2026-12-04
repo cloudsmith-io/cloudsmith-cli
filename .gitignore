@@ -15,6 +15,7 @@
 
 # Build
 dist/
+cloudsmith_cli/_version.py
 build/
 *.egg-info/
 
@@ -46,3 +47,6 @@ reports/
 
 # macOS system files
 .DS_Store
+
+# Codex hooks, copied from .entire/codex-hooks.json by .envrc
+/.codex/hooks.json
