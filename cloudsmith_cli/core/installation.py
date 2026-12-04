@@ -96,6 +96,21 @@ def _is_within(path, directory):
         return False
 
 
+def _imported_package_dir():
+    """Return the directory of the ``cloudsmith_cli`` package that is running."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _runs_from(location):
+    """Tell whether the running code belongs to the distribution at ``location``.
+
+    The distribution metadata can belong to a different copy than the imported
+    code, for example when a source checkout on ``PYTHONPATH`` shadows the
+    installed package.
+    """
+    return _is_within(_imported_package_dir(), location)
+
+
 def _conda_package_record_exists(location, prefix=None):
     """Tell whether conda (or mamba/pixi) installed the CLI found at ``location``.
 
@@ -106,7 +121,7 @@ def _conda_package_record_exists(location, prefix=None):
     prefix = prefix or sys.prefix
     if not _is_within(location, prefix):
         return False
-    conda_meta = os.path.join(prefix, "conda-meta")
+    conda_meta = glob.escape(os.path.join(prefix, "conda-meta"))
     pattern = os.path.join(conda_meta, f"{_DISTRIBUTION_NAME}-[0-9]*.json")
     return bool(glob.glob(pattern))
 
@@ -133,14 +148,14 @@ def _detect_package_channel():
         return CHANNEL_UV_TOOL
     installer = _distribution_installer()
     if installer == "conda":
-        return CHANNEL_CONDA
+        return CHANNEL_CONDA if _runs_from(location) else CHANNEL_UNKNOWN
     if installer == "uv":
         return CHANNEL_UV_PIP
     if installer == "pip":
         return CHANNEL_PIP
     # Some conda builds leave no INSTALLER record; conda's own package record
     # still identifies the install.
-    if _conda_package_record_exists(location):
+    if _runs_from(location) and _conda_package_record_exists(location):
         return CHANNEL_CONDA
     return CHANNEL_UNKNOWN
 
