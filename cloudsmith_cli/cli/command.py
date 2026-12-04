@@ -13,6 +13,7 @@ except ImportError:  # click before 8.2
 
 from ..core.certificate_errors import describe_certificate_error
 from ..core.utils import JSON_OUTPUT_FORMATS, json_output_in_argv
+from .feature_gate import GatedGroupMixin
 from .usage_capture import TrackedCommand, TrackingMixin, record_alias
 
 
@@ -65,7 +66,7 @@ def _echo_certificate_hint(exception):
         click.echo(f"Hint: {click.style(hint, fg='yellow')}", err=True)
 
 
-class AliasGroup(TrackingMixin, DYMGroup):
+class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup):
     """A command group with DYM, alias and lazy-subcommand support.
 
     ``lazy_commands`` maps a command name to the module that registers it.
@@ -108,7 +109,15 @@ class AliasGroup(TrackingMixin, DYMGroup):
             raise
 
     def list_commands(self, ctx):
-        commands = sorted(set(super().list_commands(ctx)) | set(self.lazy_commands))
+        # Registered commands arrive already filtered by their gates. A lazy
+        # command has no gate to read until its module is imported.
+        commands = set(super().list_commands(ctx))
+        commands.update(
+            name
+            for name in self.lazy_commands
+            if name not in self.commands and self.get_command(ctx, name) is not None
+        )
+        commands = sorted(commands)
 
         if getattr(ctx, "showing_help", False):
             for k, v in enumerate(commands):
@@ -119,8 +128,9 @@ class AliasGroup(TrackingMixin, DYMGroup):
 
             return commands
 
-        for k in self.inverse:
-            commands.append(k)
+        for k, name in self.inverse.items():
+            if name in commands:
+                commands.append(k)
 
         return commands
 

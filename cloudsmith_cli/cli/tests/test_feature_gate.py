@@ -1,6 +1,8 @@
 """CLI - Feature gate - Tests."""
 
-import types
+import os
+import subprocess
+import sys
 from unittest.mock import patch
 
 import click
@@ -134,11 +136,25 @@ def test_override_is_read_on_each_call(monkeypatch):
 
 
 def test_build_version_is_read_once():
-    with patch.object(
-        feature_gate.core_version,
-        "get_version_info",
-        return_value=types.SimpleNamespace(major=1, minor=2),
-    ) as get_info:
+    with _build_version("1.2.3") as get_version:
         feature_gate.current_gate_version()
         feature_gate.current_gate_version()
-    assert get_info.call_count == 1
+    assert get_version.call_count == 1
+
+
+def test_checking_a_gate_does_not_load_semver():
+    """The credential helpers run the CLI on every package-manager request."""
+    code = (
+        "import sys\n"
+        "from cloudsmith_cli.cli import feature_gate\n"
+        "feature_gate.FeatureGate(since='1.0').is_open()\n"
+        "sys.exit(1 if 'semver' in sys.modules else 0)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, FEATURE_VERSION_ENVVAR: "1.1.0.dev2+gabc"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
