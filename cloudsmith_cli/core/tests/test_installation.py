@@ -57,9 +57,22 @@ class TestDetectFrozenChannel:
 
 
 class TestDetectPackageChannel:
-    def _patch(self, monkeypatch, location, installer=None):
+    def _patch(
+        self,
+        monkeypatch,
+        location,
+        installer=None,
+        conda_record=False,
+        package_dir=None,
+    ):
+        if package_dir is None and location is not None:
+            package_dir = f"{location}/cloudsmith_cli"
         monkeypatch.setattr(installation, "_distribution_location", lambda: location)
         monkeypatch.setattr(installation, "_distribution_installer", lambda: installer)
+        monkeypatch.setattr(installation, "_imported_package_dir", lambda: package_dir)
+        monkeypatch.setattr(
+            installation, "_conda_package_record_exists", lambda location: conda_record
+        )
 
     def test_pipx(self, monkeypatch):
         self._patch(monkeypatch, "/home/u/.local/pipx/venvs/cloudsmith-cli")
@@ -77,6 +90,44 @@ class TestDetectPackageChannel:
         self._patch(monkeypatch, "/venv/lib/python3.12/site-packages", installer="pip")
         assert installation.detect_channel(frozen=False) == installation.CHANNEL_PIP
 
+    def test_conda_installer(self, monkeypatch):
+        self._patch(
+            monkeypatch, "/opt/conda/lib/python3.12/site-packages", installer="conda"
+        )
+        assert installation.detect_channel(frozen=False) == installation.CHANNEL_CONDA
+
+    def test_conda_package_record_without_installer(self, monkeypatch):
+        self._patch(
+            monkeypatch, "/opt/conda/lib/python3.12/site-packages", conda_record=True
+        )
+        assert installation.detect_channel(frozen=False) == installation.CHANNEL_CONDA
+
+    def test_pip_over_conda_package_is_pip(self, monkeypatch):
+        self._patch(
+            monkeypatch,
+            "/opt/conda/lib/python3.12/site-packages",
+            installer="pip",
+            conda_record=True,
+        )
+        assert installation.detect_channel(frozen=False) == installation.CHANNEL_PIP
+
+    @pytest.mark.parametrize(
+        "installer, conda_record", [("conda", False), (None, True)]
+    )
+    def test_source_checkout_shadowing_conda_package_is_unknown(
+        self, monkeypatch, installer, conda_record
+    ):
+        # A source checkout on PYTHONPATH has no .dist-info, so the conda
+        # package's metadata is still found while the checkout's code runs.
+        self._patch(
+            monkeypatch,
+            "/opt/conda/lib/python3.12/site-packages",
+            installer=installer,
+            conda_record=conda_record,
+            package_dir="/home/u/src/cloudsmith-cli/cloudsmith_cli",
+        )
+        assert installation.detect_channel(frozen=False) == installation.CHANNEL_UNKNOWN
+
     def test_unknown_installer(self, monkeypatch):
         self._patch(monkeypatch, "/some/site-packages", installer=None)
         assert installation.detect_channel(frozen=False) == installation.CHANNEL_UNKNOWN
@@ -84,6 +135,56 @@ class TestDetectPackageChannel:
     def test_no_distribution(self, monkeypatch):
         self._patch(monkeypatch, None)
         assert installation.detect_channel(frozen=False) == installation.CHANNEL_UNKNOWN
+
+
+class TestCondaPackageRecord:
+    def _prefix(self, tmp_path, record=None, name="env"):
+        prefix = tmp_path / name
+        site_packages = prefix / "lib" / "python3.12" / "site-packages"
+        site_packages.mkdir(parents=True)
+        if record:
+            conda_meta = prefix / "conda-meta"
+            conda_meta.mkdir()
+            (conda_meta / record).write_text("{}")
+        return str(prefix), str(site_packages)
+
+    def test_record_present(self, tmp_path):
+        prefix, location = self._prefix(tmp_path, "cloudsmith-cli-1.30.0-py_0.json")
+        assert installation._conda_package_record_exists(location, prefix) is True
+
+    def test_prefix_with_glob_characters(self, tmp_path):
+        prefix, location = self._prefix(
+            tmp_path, "cloudsmith-cli-1.30.0-py_0.json", name="env[ci]*?"
+        )
+        assert installation._conda_package_record_exists(location, prefix) is True
+
+    def test_other_package_with_shared_prefix_ignored(self, tmp_path):
+        prefix, location = self._prefix(
+            tmp_path, "cloudsmith-cli-plugins-1.0.0-py_0.json"
+        )
+        assert installation._conda_package_record_exists(location, prefix) is False
+
+    def test_not_a_conda_prefix(self, tmp_path):
+        prefix, location = self._prefix(tmp_path)
+        assert installation._conda_package_record_exists(location, prefix) is False
+
+    def test_distribution_outside_prefix_ignored(self, tmp_path):
+        prefix, _ = self._prefix(tmp_path, "cloudsmith-cli-1.30.0-py_0.json")
+        user_site = tmp_path / "home" / ".local" / "lib" / "site-packages"
+        user_site.mkdir(parents=True)
+        assert (
+            installation._conda_package_record_exists(str(user_site), prefix) is False
+        )
+
+
+class TestRunsFrom:
+    def test_imported_package_is_this_checkout(self):
+        package_dir = installation._imported_package_dir()
+        assert installation.os.path.basename(package_dir) == "cloudsmith_cli"
+        assert installation._runs_from(installation.os.path.dirname(package_dir))
+
+    def test_other_location(self, tmp_path):
+        assert installation._runs_from(str(tmp_path)) is False
 
 
 class TestDetectTarget:
@@ -127,6 +228,7 @@ class TestUpgradeInstruction:
             installation.CHANNEL_PIPX,
             installation.CHANNEL_UV_TOOL,
             installation.CHANNEL_UV_PIP,
+            installation.CHANNEL_CONDA,
             installation.CHANNEL_HOMEBREW,
             installation.CHANNEL_DOCKER,
             installation.CHANNEL_AQUA,

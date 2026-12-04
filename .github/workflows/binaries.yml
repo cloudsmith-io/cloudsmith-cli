@@ -57,12 +57,27 @@ env:
   CLOUDSMITH_NO_TELEMETRY: "1"
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.scm.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: scm
+        uses: ./.github/actions/scm-version
+
   inputs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
@@ -105,12 +120,16 @@ jobs:
           echo "include=${MATRIX}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: matrix
+    needs: [matrix, version]
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix: ${{ fromJson(needs.matrix.outputs.include) }}
     runs-on: ${{ matrix.build_runner }}
     timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # Build containers and shallow checkouts cannot read the git tags.
+      SETUPTOOLS_SCM_PRETEND_VERSION_FOR_CLOUDSMITH_CLI: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,7 +150,7 @@ jobs:
         env:
           TARGET: ${{ matrix.name }}
           ARCHIVE: ${{ matrix.archive }}
-        run: echo "name=cloudsmith-$(cat cloudsmith_cli/data/VERSION)-${TARGET}${ARCHIVE}" >> "$GITHUB_OUTPUT"
+        run: echo "name=cloudsmith-${VERSION}-${TARGET}${ARCHIVE}" >> "$GITHUB_OUTPUT"
 
       # cryptography has no Intel macOS wheel, so uv builds it from source.
       # A dynamic build loads a libssl.3.dylib that PyInstaller can replace
@@ -167,6 +186,7 @@ jobs:
           mkdir -p out
           docker run --rm \
             -e ART="${ART}" \
+            -e SETUPTOOLS_SCM_PRETEND_VERSION_FOR_CLOUDSMITH_CLI \
             -e UV_VERSION \
             -e UV_PYTHON_DOWNLOADS=never \
             -e PYINSTALLER_CONFIG_DIR=/tmp/pyinstaller \
@@ -193,6 +213,7 @@ jobs:
           docker rm "${UV_CONTAINER}" >/dev/null
           docker run --rm \
             -e ART="${ART}" \
+            -e SETUPTOOLS_SCM_PRETEND_VERSION_FOR_CLOUDSMITH_CLI \
             -e PYTHON_VERSION \
             -e PYINSTALLER_CONFIG_DIR=/tmp/pyinstaller \
             -v "${RUNNER_TEMP}/uv:/usr/local/bin/uv:ro" \
@@ -241,13 +262,14 @@ jobs:
           if-no-files-found: error
 
   test:
-    needs: [matrix, build]
+    needs: [matrix, build, version]
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix: ${{ fromJson(needs.matrix.outputs.include) }}
     runs-on: ${{ matrix.test_runner }}
     timeout-minutes: 25
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       ONLINE: ${{ inputs.online_smoketest && '1' || '' }}
       CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
       CLOUDSMITH_NAMESPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
@@ -261,7 +283,7 @@ jobs:
         env:
           TARGET: ${{ matrix.name }}
           ARCHIVE: ${{ matrix.archive }}
-        run: echo "name=cloudsmith-$(cat cloudsmith_cli/data/VERSION)-${TARGET}${ARCHIVE}" >> "$GITHUB_OUTPUT"
+        run: echo "name=cloudsmith-${VERSION}-${TARGET}${ARCHIVE}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -317,7 +339,7 @@ jobs:
           TEST_IMAGES: ${{ matrix.test_images }}
         run: |
           set -euo pipefail
-          EXPECTED_VERSION=$(cat cloudsmith_cli/data/VERSION)
+          EXPECTED_VERSION="${VERSION}"
           export EXPECTED_VERSION
           tar -xzf "dl/${ART}" -C .
           ASSERT_NO_PYTHON=1
@@ -358,7 +380,7 @@ jobs:
         run: |
           set -euo pipefail
           export EXPECTED_VERSION
-          EXPECTED_VERSION=$(cat cloudsmith_cli/data/VERSION)
+          EXPECTED_VERSION="${VERSION}"
           tar -xzf "dl/${ART}" -C .
           # env -i drops the workflow's CLOUDSMITH_NO_TELEMETRY; pass it again.
           env -i HOME="${HOME}" TMPDIR="${TMPDIR:-/tmp}" CLOUDSMITH_NO_TELEMETRY=1 \
@@ -375,7 +397,7 @@ jobs:
         run: |
           set -euo pipefail
           export EXPECTED_VERSION
-          EXPECTED_VERSION=$(cat cloudsmith_cli/data/VERSION)
+          EXPECTED_VERSION="${VERSION}"
           7z x -bso0 "dl/${ART}" -o.
           sh packaging/smoketest.sh cloudsmith/cloudsmith.exe offline
           if [ -n "${ONLINE}" ] && [ -n "${CLOUDSMITH_API_KEY:-}" ]; then
@@ -383,7 +405,7 @@ jobs:
           fi
 
   oidc:
-    needs: [matrix, build]
+    needs: [matrix, build, version]
     if: ${{ inputs.online_smoketest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -391,6 +413,7 @@ jobs:
       id-token: write
       contents: read
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       CLOUDSMITH_WORKSPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
       CLOUDSMITH_SERVICE_SLUG: ${{ vars.CLOUDSMITH_SERVICE_SLUG }}
     steps:
@@ -406,7 +429,6 @@ jobs:
       - name: Authenticate through GitHub OIDC
         run: |
           set -euo pipefail
-          VERSION=$(cat cloudsmith_cli/data/VERSION)
           ART="cloudsmith-${VERSION}-linux-x86_64-gnu.tar.gz"
           test -f "dl/${ART}"
           tar -xzf "dl/${ART}" -C .

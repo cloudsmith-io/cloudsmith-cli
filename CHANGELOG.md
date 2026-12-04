@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [1.32.2] - 2026-12-04
+
+### Fixed
+
+- The CLI now detects installs from conda-forge (with conda, mamba, or pixi). The update notice shows `conda update -c conda-forge cloudsmith-cli` instead of a `pip` command, and usage telemetry reports the install method as `conda` instead of `unknown`. (#656)
+
+## [1.32.1] - 2026-12-02
+
+### Fixed
+
+- On Windows, the CLI no longer sends an error report when it writes to a closed pipe and gets `[Errno 22] Invalid argument`. For example, this occurs when the output goes to a command that has exited. The CLI handles the error in the same way as before. (#646)
+- `cloudsmith download --yes` no longer fails with `AttributeError: 'NoneType' object has no attribute 'split'` when more than one package matches and one of them has no version, such as a raw package. A package without a version now counts as version 0. A package without an upload date now sorts before a package with one, instead of failing when two packages have the same version. (#655)
+- `cloudsmith auth` no longer crashes when the system keyring cannot store the SAML tokens, for example with Windows error 1312 from Credential Manager in an SSH session. The CLI now prints `SAML tokens not stored: Windows Credential Manager isn't available. To use a different keyring, set CLOUDSMITH_KEYRING_BACKEND.` and completes the login. The message names the macOS Keychain, the Secret Service keyring or KWallet on those systems. Token renewal, OIDC token storage and `cloudsmith logout` handle the same errors. (#654)
+
 ## [1.32.0] - 2026-11-26
 
 ### Added

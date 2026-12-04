@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==84.2.1", "wheel==0.48.0"]
+requires = ["setuptools==84.2.1", "setuptools-scm==10.3.4", "wheel==0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -36,6 +36,9 @@ classifiers = [
     "Topic :: System :: Systems Administration",
     "Topic :: Utilities",
 ]
+
+
+
 dependencies = [
     # The MCP server pins its TLS trust to certifi's bundle (see
     # core/mcp/server.py) rather than httpx2's OS-trust-store default.
@@ -92,7 +95,6 @@ dev = [
     "freezegun",
     "ty",
     "httpretty",
-    "bumpversion",
 ]
 binary = [
     "pyinstaller==6.22.3",
@@ -108,8 +110,10 @@ release = [
     "wheel==0.48.0",
 ]
 
-[tool.setuptools.dynamic]
-version = { file = "cloudsmith_cli/data/VERSION" }
+[tool.setuptools_scm]
+# The git tag is the version. Writes the file `cloudsmith_cli.core.version` reads.
+version_file = "cloudsmith_cli/_version.py"
+fallback_version = "0.0.0"
 
 [tool.setuptools]
 include-package-data = false
@@ -193,3 +197,9 @@ banned-module-level-imports = [
 'cloudsmith_cli/core/rest.py' = ["TID253"]
 'cloudsmith_cli/core/session.py' = ["TID253"]
 'cloudsmith_cli/core/sso.py' = ["TID253"]
+[tool.uv]
+cache-keys = [
+     { file = "pyproject.toml" },
+     { git = { commit = true, tags = true } },
+     { env = "SETUPTOOLS_SCM_PRETEND_VERSION" },
+]
