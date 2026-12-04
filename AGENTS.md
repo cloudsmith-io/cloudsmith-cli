@@ -25,7 +25,7 @@ Python `>=3.11` is required (CI tests 3.11–3.14). Use at least the patched rel
 - Run the live-service tests: `pytest -m integration` (requires the `PYTEST_CLOUDSMITH_*` environment variables). Mark each test that calls the live Cloudsmith service with `@pytest.mark.integration`.
 - Run a single test: `pytest cloudsmith_cli/cli/tests/test_push.py::TestClass::test_name` or by node id / `-k <expr>`.
 - Lint/format (all run via pre-commit): `pre-commit run --all-files`. Individual tools: `black .`, `isort .`, `flake8 --config=.flake8`, `pylint --rcfile=.pylintrc <path>`, `pyupgrade --py310-plus <files>`.
-- Release: use the breaking change reference in `VERSIONING.md` to choose a major, minor or patch release for the changes since the last tag. Then run `bumpversion <major|minor|revision>` then `git push origin <tag>`. The `VERSION` symlink in repo root points at `cloudsmith_cli/data/VERSION`.
+- Release: use the breaking change reference in `VERSIONING.md` to choose a major, minor or patch release for the changes since the last tag. Then tag the release commit `v<version>` and `git push origin <tag>`. The git tag is the version: setuptools-scm writes the git-ignored `cloudsmith_cli/_version.py` at build or install time.
 
 ## Architecture
 
@@ -44,7 +44,7 @@ The CLI is a Click app that wraps the auto-generated `cloudsmith-api` Python SDK
   - `core/api/*.py` — one module per resource (packages, repos, entitlements, metadata, ...). These call the generated `cloudsmith_api` SDK and translate its exceptions into `core.api.exceptions.ApiException` for the CLI layer to render.
   - `core/mcp/` — dynamically builds an MCP (Model Context Protocol) server from the Cloudsmith OpenAPI specs at runtime. `server.py` discovers tools from `swagger/?format=openapi` (v1) and `openapi/?format=json` (v2). `mcp_allowed_tools` / `mcp_allowed_tool_groups` config keys gate exposure. `cli/commands/mcp.py` exposes `mcp start`, `mcp list_tools`, `mcp list_groups`, and `mcp configure` (which writes server configs into Claude Desktop / Cursor / VS Code / Gemini-CLI config files).
 
-- `cloudsmith_cli/data/` — packaged data files including `VERSION`, default `config.ini`, default `credentials.ini`.
+- `cloudsmith_cli/data/` — packaged data files: default `config.ini`, default `credentials.ini`.
 
 ### Push + metadata coupling
 
