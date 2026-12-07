@@ -183,7 +183,7 @@ def test_remove_block_leaves_foreign_helper_untouched():
 
 def test_remove_block_no_block_is_noop():
     """Removing from a file without our block reports no change."""
-    new_text, changed = terraformrc.remove_block("disable_checkpoint = true\n")
+    _, changed = terraformrc.remove_block("disable_checkpoint = true\n")
     assert changed is False
 
 

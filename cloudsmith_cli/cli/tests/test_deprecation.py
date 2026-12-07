@@ -407,22 +407,28 @@ def test_alias_flag_wins_over_environment():
             {"CLOUDSMITH_ORG": "acme"},
             "org",
             "acme",
-            "`CLOUDSMITH_ORG` is deprecated and will be removed in version 2.0.0. "
-            "Use `CLOUDSMITH_WORKSPACE` instead.",
+            (
+                "`CLOUDSMITH_ORG` is deprecated and will be removed in version 2.0.0. "
+                "Use `CLOUDSMITH_WORKSPACE` instead."
+            ),
         ),
         (
             {"CLOUDSMITH_API_PROXY": "http://proxy:3128"},
             "proxy",
             "http://proxy:3128",
-            "`CLOUDSMITH_API_PROXY` is deprecated and will be removed in version 2.0.0. "
-            "Use `CLOUDSMITH_PROXY` instead.",
+            (
+                "`CLOUDSMITH_API_PROXY` is deprecated and will be removed in version 2.0.0. "
+                "Use `CLOUDSMITH_PROXY` instead."
+            ),
         ),
         (
             {"CLOUDSMITH_WITHOUT_API_SSL_VERIFY": "1"},
             "ssl_verify",
             False,
-            "`CLOUDSMITH_WITHOUT_API_SSL_VERIFY` is deprecated and will be removed in "
-            "version 2.0.0. Use `CLOUDSMITH_SSL_VERIFY=0` instead.",
+            (
+                "`CLOUDSMITH_WITHOUT_API_SSL_VERIFY` is deprecated and will be removed in "
+                "version 2.0.0. Use `CLOUDSMITH_SSL_VERIFY=0` instead."
+            ),
         ),
     ],
 )

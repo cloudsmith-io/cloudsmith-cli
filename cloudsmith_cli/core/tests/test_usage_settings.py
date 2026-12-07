@@ -15,7 +15,7 @@ def test_the_production_key_is_built_in():
 
     with open(settings.__file__, encoding="utf-8") as source:
         match = re.search(
-            r'^POSTHOG_PROJECT_KEY = \(?\s*"([^"]*)"', source.read(), re.M
+            r'^POSTHOG_PROJECT_KEY = \(?\s*"([^"]*)"', source.read(), re.MULTILINE
         )
     assert match and re.fullmatch(r"phc_[A-Za-z0-9]{40,50}", match.group(1))
     assert settings.POSTHOG_HOST == "https://eu.i.posthog.com"

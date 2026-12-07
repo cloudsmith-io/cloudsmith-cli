@@ -24,13 +24,13 @@ from ...core.api.exceptions import ApiException
 from ...core.credentials.models import CredentialResult
 from ...credential_helpers.backends import BackendKind
 from ...credential_helpers.common import REFUSAL_MESSAGE
+from ...credential_helpers.domains import domain_from_payload
 from ...credential_helpers.terraform.runtime import (
     _MISSING_ORG_MESSAGE,
     _MISSING_REPO_MESSAGE,
     execute,
     get_token,
 )
-from ...credential_helpers.domains import domain_from_payload
 from ..commands.credential_helper.terraform import terraform
 
 CLOUDSMITH_HOST = "terraform.cloudsmith.io"

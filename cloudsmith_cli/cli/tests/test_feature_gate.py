@@ -118,9 +118,11 @@ def test_blank_override_is_ignored(monkeypatch):
 @pytest.mark.parametrize("override", ["latest", "1", "1.x", "v1.33"])
 def test_invalid_override_is_a_clear_error(monkeypatch, override):
     monkeypatch.setenv(FEATURE_VERSION_ENVVAR, override)
-    with _build_version("1.5.0"):
-        with pytest.raises(click.ClickException, match=FEATURE_VERSION_ENVVAR):
-            feature_gate.current_gate_version()
+    with (
+        _build_version("1.5.0"),
+        pytest.raises(click.ClickException, match=FEATURE_VERSION_ENVVAR),
+    ):
+        feature_gate.current_gate_version()
 
 
 def test_override_is_read_on_each_call(monkeypatch):

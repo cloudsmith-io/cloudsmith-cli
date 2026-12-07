@@ -682,9 +682,11 @@ class TestClearEchoedInput:
 
     def test_escape_codes_are_written_when_colour_is_off(self):
         """Verify --color never or NO_COLOR doesn't stop the line being erased."""
-        with self._terminal() as (written, _):
-            with click.Context(click.Command("auth"), color=False):
-                _clear_echoed_input(TWO_FACTOR_PROMPT, "123456")
+        with (
+            self._terminal() as (written, _),
+            click.Context(click.Command("auth"), color=False),
+        ):
+            _clear_echoed_input(TWO_FACTOR_PROMPT, "123456")
 
         assert "".join(written) == self.CLEAR_LINE
 

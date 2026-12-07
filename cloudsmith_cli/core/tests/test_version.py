@@ -19,13 +19,15 @@ def _generated_version(value):
     attribute of the package, so both places have to change.
     """
     fake = None if value is None else types.SimpleNamespace(__version__=value)
-    with patch.dict(sys.modules, {"cloudsmith_cli._version": fake}):
-        with patch.dict(cloudsmith_cli.__dict__):
-            if fake is None:
-                cloudsmith_cli.__dict__.pop("_version", None)
-            else:
-                cloudsmith_cli._version = fake
-            yield
+    with (
+        patch.dict(sys.modules, {"cloudsmith_cli._version": fake}),
+        patch.dict(cloudsmith_cli.__dict__),
+    ):
+        if fake is None:
+            cloudsmith_cli.__dict__.pop("_version", None)
+        else:
+            cloudsmith_cli._version = fake
+        yield
 
 
 class TestGetVersion(TestCase):
@@ -34,21 +36,25 @@ class TestGetVersion(TestCase):
             self.assertEqual("1.2.3.dev4+gabc123", version.get_version())
 
     def test_falls_back_to_package_metadata(self):
-        with _generated_version(None):
-            with patch.object(
+        with (
+            _generated_version(None),
+            patch.object(
                 version.importlib.metadata, "version", return_value="4.5.6"
-            ) as metadata:
-                self.assertEqual("4.5.6", version.get_version())
+            ) as metadata,
+        ):
+            self.assertEqual("4.5.6", version.get_version())
         metadata.assert_called_once_with("cloudsmith-cli")
 
     def test_falls_back_to_unknown_version(self):
-        with _generated_version(None):
-            with patch.object(
+        with (
+            _generated_version(None),
+            patch.object(
                 version.importlib.metadata,
                 "version",
                 side_effect=version.importlib.metadata.PackageNotFoundError,
-            ):
-                self.assertEqual(version.UNKNOWN_VERSION, version.get_version())
+            ),
+        ):
+            self.assertEqual(version.UNKNOWN_VERSION, version.get_version())
 
     def test_unknown_version_parses(self):
         info = version.parse_version(version.UNKNOWN_VERSION)

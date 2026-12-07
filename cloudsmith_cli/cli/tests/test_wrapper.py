@@ -79,7 +79,9 @@ def test_run_returns_nonzero_exit_code():
 
 def test_main_entry_wraps_run_in_sys_exit():
     """main_entry() calls sys.exit() with run()'s code so callers see failures."""
-    with patch("cloudsmith_cli.wrapper.run", return_value=7):
-        with pytest.raises(SystemExit) as exc:
-            wrapper.main_entry()
+    with (
+        patch("cloudsmith_cli.wrapper.run", return_value=7),
+        pytest.raises(SystemExit) as exc,
+    ):
+        wrapper.main_entry()
     assert exc.value.code == 7

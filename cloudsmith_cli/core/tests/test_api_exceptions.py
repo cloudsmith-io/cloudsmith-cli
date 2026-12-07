@@ -30,9 +30,8 @@ class _FakeHttpResponse:
     ],
 )
 def test_error_body_of_any_json_shape_keeps_the_status(body, detail):
-    with pytest.raises(ApiException) as exc_info:
-        with catch_raise_api_exception():
-            raise SdkApiException(http_resp=_FakeHttpResponse(body))
+    with pytest.raises(ApiException) as exc_info, catch_raise_api_exception():
+        raise SdkApiException(http_resp=_FakeHttpResponse(body))
 
     assert exc_info.value.status == 400
     assert exc_info.value.detail == detail

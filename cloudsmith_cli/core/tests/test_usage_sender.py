@@ -49,7 +49,7 @@ def test_send_session_is_isolated_from_user_settings(monkeypatch):
     config.key_file = "/x/k.pem"
     config.verify_ssl = False
     # Set on the SDK Configuration at runtime by core.api.init, not declared.
-    setattr(config, "error_retry_max", 7)
+    config.error_retry_max = 7
     cloudsmith_api.Configuration.set_default(config)
     seen = {}
 
