@@ -1,8 +1,6 @@
 # Copyright 2026 Cloudsmith Ltd
 """Tests for the shared v2 API client."""
 
-import json
-
 import cloudsmith_api
 import httpretty
 import httpretty.core

@@ -925,7 +925,7 @@ def _write_oidc_entry(backend, tmp_path):
 
 def _chain(*members):
     class Chain(ChainerBackend):
-        backends = list(members)
+        backends = list(members)  # noqa: RUF012
 
     return Chain()
 

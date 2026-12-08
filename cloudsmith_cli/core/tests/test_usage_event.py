@@ -7,25 +7,25 @@ from cloudsmith_cli.core.usage.identity import Identity
 
 
 def _facts(**overrides):
-    base: dict[str, Any] = dict(
-        command="list repos",
-        flags=["output_format", "page_size"],
-        flags_typed=["-F", "--page-size"],
-        envvars=["NO_COLOR"],
-        aliases_used=["ls"],
-        output_format="json",
-        outcome="success",
-        exit_code=0,
-        api_status=None,
-        duration_ms=708,
-        setting_sources={"workspace": "config_file", "color": "env"},
-        auth_source="keyring",
-        api_host=None,
-        ssl_verify=True,
-        stdout_tty=False,
-        stdin_tty=False,
-        nested=False,
-    )
+    base: dict[str, Any] = {
+        "command": "list repos",
+        "flags": ["output_format", "page_size"],
+        "flags_typed": ["-F", "--page-size"],
+        "envvars": ["NO_COLOR"],
+        "aliases_used": ["ls"],
+        "output_format": "json",
+        "outcome": "success",
+        "exit_code": 0,
+        "api_status": None,
+        "duration_ms": 708,
+        "setting_sources": {"workspace": "config_file", "color": "env"},
+        "auth_source": "keyring",
+        "api_host": None,
+        "ssl_verify": True,
+        "stdout_tty": False,
+        "stdin_tty": False,
+        "nested": False,
+    }
     base.update(overrides)
     return event.RunFacts(**base)
 
