@@ -198,6 +198,7 @@ banned-module-level-imports = [
 'cloudsmith_cli/core/session.py' = ["TID253"]
 'cloudsmith_cli/core/sso.py' = ["TID253"]
 [tool.uv]
+exclude-newer = "7 days"
 cache-keys = [
      { file = "pyproject.toml" },
      { git = { commit = true, tags = true } },

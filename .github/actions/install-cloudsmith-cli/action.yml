@@ -23,5 +23,6 @@ runs:
         result="${RUNNER_TEMP}/cloudsmith-cli-install.txt"
         curl -fsSL --proto '=https' --tlsv1.2 "https://install.cloudsmith.com/raw/versions/${INSTALLER_VERSION}/cli.sh" -o "${installer}"
         echo "${INSTALLER_SHA256}  ${installer}" | sha256sum -c -
-        sh "${installer}" --version "${CLI_VERSION}" --install-root "${RUNNER_TEMP}/cloudsmith-cli" --output-file "${result}"
+        # The installer reads a wrong checksum when its path contains a backslash, as RUNNER_TEMP does on Windows.
+        sh "${installer}" --version "${CLI_VERSION}" --install-root "${RUNNER_TEMP//\\//}/cloudsmith-cli" --output-file "${result}"
         echo "executable=$(sed -n 's/^executable=//p' "${result}")" >> "$GITHUB_OUTPUT"
