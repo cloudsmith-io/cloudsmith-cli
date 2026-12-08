@@ -30,19 +30,9 @@ else
   chmod 700 "${wrapper}"
 fi
 
-token="$(
-  CLOUDSMITH_API_HOST="https://${API_HOST}" \
-    CLOUDSMITH_ORG="${ORG}" \
-    CLOUDSMITH_SERVICE_SLUG="${SERVICE_SLUG}" \
-    CLOUDSMITH_OIDC_AUDIENCE="${AUDIENCE}" \
-    "${cli}" credential-helper generic \
-    | python -c 'import json, sys; print(json.load(sys.stdin)["password"])'
-)"
-echo "::add-mask::${token}"
-
 # keyring is not installed yet, so a token in the URL authenticates this install.
 uv tool install keyring --with "${KEYRING_SOURCE}" \
-  --default-index "https://token:${token}@${index}"
+  --default-index "https://token:${TOKEN}@${index}"
 uv tool dir --bin >> "${GITHUB_PATH}"
 
 {

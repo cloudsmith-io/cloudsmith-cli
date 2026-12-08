@@ -36,14 +36,23 @@ runs:
         install_args: python uv
         cache: false
 
+    # The commit is unreleased (cloudsmith-cli-action#68). Pin the release tag after it is released.
     - if: inputs.api-host != ''
       id: cli
-      uses: ./.github/actions/install-cloudsmith-cli
+      uses: cloudsmith-io/cloudsmith-cli-action@4e28851a6a46749b89079390896177df331177f3
+      with:
+        api-host: ${{ inputs.api-host }}
+        oidc-namespace: ${{ inputs.org }}
+        oidc-service-slug: ${{ inputs.service-slug }}
+        export-auth-token: "true"
+        # The CLI under test and its tests read the CLOUDSMITH_* variables and the CLI on PATH.
+        configure-environment: "false"
 
     - if: inputs.api-host != ''
       shell: bash
       env:
-        CLI: ${{ steps.cli.outputs.executable }}
+        CLI: ${{ steps.cli.outputs.cli-path }}
+        TOKEN: ${{ steps.cli.outputs.oidc-token }}
         API_HOST: ${{ inputs.api-host }}
         ORG: ${{ inputs.org }}
         REPO: ${{ inputs.repo }}
