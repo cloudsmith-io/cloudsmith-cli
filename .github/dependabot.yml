@@ -25,7 +25,9 @@ updates:
   - package-ecosystem: "docker"
     cooldown:
       default-days: 7
-    directory: "/"
+    directories:
+      - "/"
+      - "/.oss-scanner"
     schedule:
       interval: "weekly"
     groups:
