@@ -13,6 +13,7 @@ except ImportError:  # click before 8.2
 
 from ..core.certificate_errors import describe_certificate_error
 from ..core.utils import JSON_OUTPUT_FORMATS, json_output_in_argv
+from .feature_gate import GatedGroupMixin
 from .usage_capture import TrackedCommand, TrackingMixin, record_alias
 
 
@@ -65,7 +66,7 @@ def _echo_certificate_hint(exception):
         click.echo(f"Hint: {click.style(hint, fg='yellow')}", err=True)
 
 
-class AliasGroup(TrackingMixin, DYMGroup):
+class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup):
     """A command group with DYM, alias and lazy-subcommand support.
 
     ``lazy_commands`` maps a command name to the module that registers it.
@@ -91,24 +92,48 @@ class AliasGroup(TrackingMixin, DYMGroup):
     def resolve_command(self, ctx, args):
         if args and args[0] in self.inverse:
             record_alias(ctx, args[0])
-        try:
-            return super().resolve_command(ctx, args)
-        except click.exceptions.UsageError:
-            # Before DYM kicks in, check to see if the command prefix matches
-            # exactly one command, then use that instead.
-            if args:
-                cmd_name = args[0]
-                cmds = self.list_commands(ctx)
-                matched = [cmd for cmd in cmds if cmd.startswith(cmd_name)]
-                if len(matched) == 1 and len(cmd_name) > 1:
-                    record_alias(ctx, "<prefix>")
-                    args[0] = matched[0]
-                    return super().resolve_command(ctx, args)
+        # Before DYM kicks in, check to see if the command prefix matches
+        # exactly one command, then use that instead. Click lists every command
+        # to build its suggestions, so this runs first to keep a unique prefix
+        # from importing every lazy module.
+        if args and not self._is_exact_name(args[0]):
+            cmd_name = args[0]
+            matched = self._prefix_matches(ctx, cmd_name)
+            if (
+                len(matched) == 1
+                and len(cmd_name) > 1
+                and self.get_command(ctx, matched[0]) is not None
+            ):
+                record_alias(ctx, "<prefix>")
+                args[0] = matched[0]
+        return super().resolve_command(ctx, args)
 
-            raise
+    def _is_exact_name(self, name):
+        return (
+            name in self.commands or name in self.lazy_commands or name in self.inverse
+        )
+
+    def _prefix_matches(self, ctx, prefix):
+        """Return the command names and aliases that start with `prefix`.
+
+        Only the matching names are imported, to learn whether a lazy command
+        is closed, so a prefix never loads every module.
+        """
+        names = set(self.commands) | set(self.lazy_commands) | set(self.inverse)
+        matched = [name for name in sorted(names) if name.startswith(prefix)]
+        if len(matched) > 1:
+            matched = [c for c in matched if self.get_command(ctx, c) is not None]
+        return matched
 
     def list_commands(self, ctx):
-        commands = sorted(set(super().list_commands(ctx)) | set(self.lazy_commands))
+        # Registered commands arrive already filtered by their gates. A lazy
+        # command has no gate to read until its module is imported, and listing
+        # must not import them all (it runs for shell completion and typos), so
+        # they are listed by name. Click skips a name whose `get_command`
+        # returns None when it builds help or completions.
+        commands = set(super().list_commands(ctx))
+        commands.update(n for n in self.lazy_commands if n not in self.commands)
+        commands = sorted(commands)
 
         if getattr(ctx, "showing_help", False):
             for k, v in enumerate(commands):
@@ -119,8 +144,9 @@ class AliasGroup(TrackingMixin, DYMGroup):
 
             return commands
 
-        for k in self.inverse:
-            commands.append(k)
+        for k, name in self.inverse.items():
+            if name in commands:
+                commands.append(k)
 
         return commands
 

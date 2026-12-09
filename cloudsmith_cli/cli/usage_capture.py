@@ -14,6 +14,7 @@ import click
 from click.core import ParameterSource
 
 from . import deprecation, option_names
+from .feature_gate import GatedGroupMixin, GatedMixin
 
 META_KEY = "cloudsmith_usage"
 _HELP_SPELLINGS = frozenset({"-h", "--help"})
@@ -175,7 +176,7 @@ def current_root_meta():
     return _RUN["root_meta"]
 
 
-class TrackingMixin(click.Command):
+class TrackingMixin(GatedMixin, click.Command):
     """Record each context and its typed option spellings before parsing.
 
     Recording happens before ``super().parse_args`` so usage errors and
@@ -199,7 +200,7 @@ class TrackedCommand(TrackingMixin, click.Command):
     """A command whose invocation is recorded for usage facts."""
 
 
-class TrackedGroup(TrackingMixin, click.Group):
+class TrackedGroup(TrackingMixin, GatedGroupMixin, click.Group):
     """A group whose invocation is recorded; subcommands default to tracked."""
 
     command_class = TrackedCommand
