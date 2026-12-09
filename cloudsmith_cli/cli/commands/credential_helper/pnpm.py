@@ -39,8 +39,8 @@ def pnpm(opts: Options, repo: str) -> NoReturn:
     valid API key/token).
 
     \b
-    Input (argument, optional):
-        Registry host (default: "npm.cloudsmith.io")
+    Arguments:
+        REPO (optional): Registry host (default: "npm.cloudsmith.io")
 
     \b
     Output (stdout):

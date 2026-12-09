@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The `cloudsmith credential-helper pnpm -h` text now lists the registry host under "Arguments" as `REPO (optional)`, instead of an "Input (argument, optional)" heading.
+
 ## [1.32.2] - 2026-12-04
 
 ### Fixed
