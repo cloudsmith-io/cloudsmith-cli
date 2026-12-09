@@ -214,9 +214,28 @@ def _send(exc: BaseException, dsn: str, log: bool = False) -> bool:
         # installed library; this client only ever sends the one event below.
         default_integrations=False,
         auto_enabling_integrations=False,
-        send_default_pii=False,
-        include_local_variables=False,
-        include_source_context=False,
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "graphql": {"document": False, "variables": False},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "stack_frame_variables": False,
+            "frame_context_lines": 0,
+            "http_headers": {
+                "request": {
+                    "mode": "off",
+                },
+            },
+            "cookies": {
+                "mode": "off",
+            },
+            "url_query_params": {
+                "mode": "off",
+            },
+        },
         max_breadcrumbs=0,
         auto_session_tracking=False,
         send_client_reports=False,
