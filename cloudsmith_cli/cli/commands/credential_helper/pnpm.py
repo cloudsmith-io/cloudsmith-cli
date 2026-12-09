@@ -20,7 +20,7 @@ from ...usage_capture import TrackedCommand
 # Run by package managers on every request: report crashes, not usage.
 @click.command(cls=TrackedCommand)
 @telemetry.send(telemetry.ERRORS)
-@click.argument("repo", required=False, default="npm.cloudsmith.io")
+@click.argument("repo", metavar="[HOST]", required=False, default="npm.cloudsmith.io")
 @common_api_auth_options
 @resolve_credentials
 def pnpm(opts: Options, repo: str) -> NoReturn:
@@ -40,7 +40,7 @@ def pnpm(opts: Options, repo: str) -> NoReturn:
 
     \b
     Arguments:
-        REPO (optional): Registry host (default: "npm.cloudsmith.io")
+        HOST (optional): Registry host (default: "npm.cloudsmith.io")
 
     \b
     Output (stdout):
