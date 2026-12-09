@@ -29,9 +29,9 @@ from ...credential_helpers.maven import extensions, mavenrc
 from ...credential_helpers.maven import installer as maven_installer
 from ...credential_helpers.maven.installer import MavenInstaller, MavenrcNotSupported
 from ...credential_helpers.maven_tools import (
+    BuildToolError,
     ConfigFileConflict,
     ProjectNotFound,
-    BuildToolError,
 )
 from ...credential_helpers.sbt.installer import SbtInstaller
 
@@ -485,8 +485,10 @@ def test_extension_with_namespaces_is_found_updated_and_removed():
 @pytest.mark.parametrize(
     "existing",
     [
-        '<m:extensions xmlns:m="http://maven.apache.org/EXTENSIONS/1.0.0">\n'
-        "</m:extensions>\n",
+        (
+            '<m:extensions xmlns:m="http://maven.apache.org/EXTENSIONS/1.0.0">\n'
+            "</m:extensions>\n"
+        ),
         '<m:extensions xmlns:m="http://maven.apache.org/EXTENSIONS/1.0.0"/>\n',
     ],
 )
@@ -713,8 +715,10 @@ def test_block_keeps_the_other_extensions_in_the_class_path():
     [
         (
             f"-Dmaven.ext.class.path={JAR} -Dmaven.ext.class.path=/opt/other.jar",
-            f"-Dmaven.ext.class.path={JAR} "
-            f"-Dmaven.ext.class.path={JAR}{os.pathsep}/opt/other.jar",
+            (
+                f"-Dmaven.ext.class.path={JAR} "
+                f"-Dmaven.ext.class.path={JAR}{os.pathsep}/opt/other.jar"
+            ),
         ),
         (
             f"-Dmaven.ext.class.path=/opt/other.jar -Dnote={JAR}",
@@ -939,8 +943,10 @@ def test_maven_install_without_a_second_answer_from_maven_uses_the_default(
     monkeypatch.setattr(maven_installer.shutil, "which", lambda name: f"/bin/{name}")
     outputs = iter(
         [
-            "[DEBUG] Using manager EnhancedLocalRepositoryManager"
-            f" with priority 10.0 for {home / 'repo'}\n",
+            (
+                "[DEBUG] Using manager EnhancedLocalRepositoryManager"
+                f" with priority 10.0 for {home / 'repo'}\n"
+            ),
             "",
         ]
     )

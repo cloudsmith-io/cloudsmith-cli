@@ -17,8 +17,10 @@ from ..pagination import PageInfo
         ),
         (
             {},
-            "Valid: False, Count: None, Page: None, Pages: None, Size: None, "
-            "Total: None",
+            (
+                "Valid: False, Count: None, Page: None, Pages: None, Size: None, "
+                "Total: None"
+            ),
         ),
     ],
     ids=["valid", "invalid"],

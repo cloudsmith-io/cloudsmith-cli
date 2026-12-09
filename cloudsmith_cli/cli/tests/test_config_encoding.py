@@ -6,12 +6,14 @@ import builtins
 import configparser
 import io
 import locale
-from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING
 
 import pytest
 
 from cloudsmith_cli.cli import config as cli_config
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 FILE_TEXTS = [
     pytest.param("utf-8", "путь с", id="utf-8"),

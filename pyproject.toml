@@ -190,6 +190,8 @@ banned-module-level-imports = [
 'cloudsmith_cli/cli/commands/*' = ["TID253"]
 'cloudsmith_cli/cli/saml.py' = ["TID253"]
 'cloudsmith_cli/conftest.py' = ["TID253"]
+# Test modules are never loaded at CLI startup.
+'cloudsmith_cli/**/tests/*' = ["TID253"]
 'cloudsmith_cli/core/api/*' = ["TID253"]
 'cloudsmith_cli/core/credentials/oidc/exchange.py' = ["TID253"]
 'cloudsmith_cli/core/download.py' = ["TID253"]

@@ -603,7 +603,18 @@ def test_output_options_given_to_a_group_apply_to_every_level_below_it(
 
 def test_nested_output_options_override_outer_ones(nested_output_commands):
     lines = nested_output_commands(
-        "--color never -F json middle leaf --color always -F pretty".split()
+        [
+            "--color",
+            "never",
+            "-F",
+            "json",
+            "middle",
+            "leaf",
+            "--color",
+            "always",
+            "-F",
+            "pretty",
+        ]
     )
 
     assert lines == [

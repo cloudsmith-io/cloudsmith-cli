@@ -104,8 +104,7 @@ def test_writes_give_up_rather_than_wait_on_a_held_lock(usage_state_dir, monkeyp
 
 
 def test_locked_is_reentrant(usage_state_dir):
-    with state.locked() as outer:
-        with state.locked() as inner:
-            assert outer and inner
-            assert state.write({"x": 1}) is True
+    with state.locked() as outer, state.locked() as inner:
+        assert outer and inner
+        assert state.write({"x": 1}) is True
     assert state.read() == {"x": 1}
