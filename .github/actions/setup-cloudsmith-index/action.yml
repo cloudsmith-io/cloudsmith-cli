@@ -39,7 +39,7 @@ runs:
     # The commit is unreleased (cloudsmith-cli-action#68). Pin the release tag after it is released.
     - if: inputs.api-host != ''
       id: cli
-      uses: cloudsmith-io/cloudsmith-cli-action@4e28851a6a46749b89079390896177df331177f3
+      uses: cloudsmith-io/cloudsmith-cli-action@b8b25737af58a0fbd0123926518dd334d23c4d5c # v3.5.0
       with:
         api-host: ${{ inputs.api-host }}
         oidc-namespace: ${{ inputs.org }}
