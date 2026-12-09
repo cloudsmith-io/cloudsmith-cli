@@ -36,7 +36,6 @@ runs:
         install_args: python uv
         cache: false
 
-    # The commit is unreleased (cloudsmith-cli-action#68). Pin the release tag after it is released.
     - if: inputs.api-host != ''
       id: cli
       uses: cloudsmith-io/cloudsmith-cli-action@b8b25737af58a0fbd0123926518dd334d23c4d5c # v3.5.0
