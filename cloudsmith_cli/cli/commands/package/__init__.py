@@ -7,19 +7,31 @@ other command modules use, such as the deprecated aliases in `tags.py`.
 
 from .download import download_package
 from .list_ import list_packages
+from .metadata import (
+    add_metadata,
+    list_metadata,
+    package_metadata,
+    remove_metadata,
+    update_metadata,
+)
 from .noun import owner_repo_package_argument, package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
 from .view import view_package
 
 __all__ = [
+    "add_metadata",
     "add_tags",
     "download_package",
+    "list_metadata",
     "list_packages",
     "list_tags",
     "owner_repo_package_argument",
     "package",
+    "package_metadata",
+    "remove_metadata",
     "remove_tags",
     "tag",
+    "update_metadata",
     "update_tags",
     "view_package",
 ]
