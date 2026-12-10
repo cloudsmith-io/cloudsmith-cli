@@ -7,6 +7,7 @@ other command modules use, such as the deprecated aliases in `tags.py`.
 
 from .copy import copy_package
 from .delete import delete_package
+from .download import download_package
 from .list_ import list_packages
 from .metadata import (
     add_metadata,
@@ -26,6 +27,7 @@ __all__ = [
     "add_tags",
     "copy_package",
     "delete_package",
+    "download_package",
     "list_metadata",
     "list_packages",
     "list_tags",
