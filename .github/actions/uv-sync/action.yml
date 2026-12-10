@@ -1,0 +1,40 @@
+name: Install the locked dependencies
+description: >-
+  Run `uv sync --locked`. After setup-cloudsmith-index, uv.lock names PyPI but
+  the job uses another index, so `uv sync --locked` fails. Then this action
+  checks uv.lock offline, and installs its pinned versions and hashes from the
+  index with `uv pip sync`. It also sets UV_NO_SYNC, so later `uv run` steps
+  do not sync again.
+
+inputs:
+  args:
+    description: Arguments that select the dependencies, for example `--group dev`.
+    required: false
+    default: ""
+  python:
+    description: Arguments that select the Python interpreter, for example `--python 3.14`.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ARGS: ${{ inputs.args }}
+        PYTHON_ARGS: ${{ inputs.python }}
+      run: |
+        set -eo pipefail
+        read -r -a args <<< "${ARGS}"
+        read -r -a python_args <<< "${PYTHON_ARGS}"
+        if [[ -z "${UV_DEFAULT_INDEX:-}" ]]; then
+          uv sync --locked "${args[@]}" "${python_args[@]}"
+          exit 0
+        fi
+        requirements="${RUNNER_TEMP}/uv-sync-requirements.txt"
+        # uv.lock names PyPI, so check it against PyPI. The export sends no request.
+        uv export --locked --offline --quiet --default-index https://pypi.org/simple \
+          "${args[@]}" --output-file "${requirements}"
+        uv venv --clear "${python_args[@]}"
+        uv pip sync "${requirements}"
+        echo "UV_NO_SYNC=1" >> "${GITHUB_ENV}"
