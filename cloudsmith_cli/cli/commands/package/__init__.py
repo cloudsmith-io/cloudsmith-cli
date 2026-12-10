@@ -18,6 +18,7 @@ from .metadata import (
 )
 from .move import move_package
 from .noun import owner_repo_package_argument, package
+from .quarantine import quarantine_package, unquarantine_package
 from .resynchronize import resynchronize_package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
 from .view import view_package
@@ -35,10 +36,12 @@ __all__ = [
     "owner_repo_package_argument",
     "package",
     "package_metadata",
+    "quarantine_package",
     "remove_metadata",
     "remove_tags",
     "resynchronize_package",
     "tag",
+    "unquarantine_package",
     "update_metadata",
     "update_tags",
     "view_package",

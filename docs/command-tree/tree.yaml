@@ -299,12 +299,12 @@ commands:
         replaces: [resync]
       quarantine:
         kind: verb
-        status: moves
+        status: exists
         replaces: [quarantine add]
         notes: Today's `block` alias of `quarantine` is deprecated.
       unquarantine:
         kind: verb
-        status: moves
+        status: exists
         replaces: [quarantine remove]
       verify:
         kind: verb
