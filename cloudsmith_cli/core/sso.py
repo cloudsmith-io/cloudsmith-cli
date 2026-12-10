@@ -199,6 +199,16 @@ def retry_after_limit_as_api_error() -> Iterator[None]:
         ) from exc
 
 
+@contextmanager
+def request_errors_as_api_error() -> Iterator[None]:
+    """Raise every failed request as an :class:`ApiException`."""
+    try:
+        with retry_after_limit_as_api_error():
+            yield
+    except requests.RequestException as exc:
+        raise ApiException(0, detail=f"{type(exc).__name__}\n{exc}") from exc
+
+
 def raise_for_api_error(response):
     """Raise :class:`ApiException` if *response* failed, keeping the API's detail.
 

@@ -337,3 +337,37 @@ class TestSaml:
             429,
             "The server asked to retry after 3600 seconds.",
         )
+
+    @pytest.mark.parametrize(
+        "method, call",
+        [
+            pytest.param(
+                "get",
+                lambda session: get_idp_url(
+                    "https://example.com", "acme", session, "http://localhost"
+                ),
+                id="idp-url",
+            ),
+            pytest.param(
+                "post",
+                lambda session: exchange_2fa_token(
+                    "https://example.com", "token", "123456", session
+                ),
+                id="2fa-exchange",
+            ),
+        ],
+    )
+    def test_network_failure_raises_a_status_0_api_error(
+        self, mock_session, method, call
+    ) -> None:
+        getattr(mock_session, method).side_effect = requests.exceptions.ConnectionError(
+            "Failed to resolve 'example.com'"
+        )
+
+        with pytest.raises(ApiException) as exc_info:
+            call(mock_session)
+
+        assert (exc_info.value.status, exc_info.value.detail) == (
+            0,
+            "ConnectionError\nFailed to resolve 'example.com'",
+        )
