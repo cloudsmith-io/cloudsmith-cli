@@ -9,6 +9,7 @@ from .download import download_package
 from .list_ import list_packages
 from .noun import owner_repo_package_argument, package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
+from .view import view_package
 
 __all__ = [
     "add_tags",
@@ -20,4 +21,5 @@ __all__ = [
     "remove_tags",
     "tag",
     "update_tags",
+    "view_package",
 ]
