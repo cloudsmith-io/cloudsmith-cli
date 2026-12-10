@@ -189,21 +189,36 @@ cloudsmith
 │   ├── · --wait-interval, -I FLOAT
 │   └── · --yes, -y
 ├── package (pkg)
-│   └── download  (unchanged)
-│       ├── · <NAME>
-│       ├── · <OWNER_REPO>
-│       ├── · --all-files
-│       ├── · --arch TEXT
-│       ├── · --download-all
-│       ├── · --dry-run
-│       ├── · --filename TEXT
-│       ├── · --format TEXT
-│       ├── · --no-overwrite, --overwrite
-│       ├── · --os TEXT
-│       ├── · --outfile PATH
-│       ├── · --tag TEXT
-│       ├── · --version TEXT
-│       └── · --yes, -y
+│   ├── download  (unchanged)
+│   │   ├── · <NAME>
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --all-files
+│   │   ├── · --arch TEXT
+│   │   ├── · --download-all
+│   │   ├── · --dry-run
+│   │   ├── · --filename TEXT
+│   │   ├── · --format TEXT
+│   │   ├── · --no-overwrite, --overwrite
+│   │   ├── · --os TEXT
+│   │   ├── · --outfile PATH
+│   │   ├── · --tag TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --yes, -y
+│   └── tag
+│       ├── add  (unchanged)
+│       │   ├── · <OWNER_REPO_PACKAGE>
+│       │   ├── · <TAGS>
+│       │   └── · --immutable
+│       ├── list  (unchanged)
+│       │   └── · <OWNER_REPO_PACKAGE>
+│       ├── remove  (unchanged)
+│       │   ├── · <OWNER_REPO_PACKAGE>
+│       │   ├── · <TAGS>
+│       │   └── · --all
+│       └── update  (unchanged)
+│           ├── · <OWNER_REPO_PACKAGE>
+│           ├── · <TAGS>
+│           └── · --immutable
 ├── policy
 │   ├── deny
 │   │   ├── create (new)  (unchanged)
@@ -885,21 +900,13 @@ cloudsmith
 ├── status  -> package view
 │   └── · <OWNER_REPO_PACKAGE>
 ├── tags (tag)
-│   ├── add  -> package tag add
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · <TAGS>
-│   │   └── · --immutable
-│   ├── clear  -> package tag remove
-│   │   └── · <OWNER_REPO_PACKAGE>
-│   ├── list (ls)  -> package tag list
-│   │   └── · <OWNER_REPO_PACKAGE>
-│   ├── remove (rm)  -> package tag remove
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   └── · <TAGS>
-│   └── replace  -> package tag update
-│       ├── · <OWNER_REPO_PACKAGE>
-│       ├── · <TAGS>
-│       └── · --immutable
+│   ├── add  [deprecated]  -> package tag add
+│   ├── clear  [deprecated]  -> package tag remove --all
+│   ├── list  [deprecated]  -> package tag list
+│   ├── ls  [deprecated]  -> package tag list
+│   ├── remove  [deprecated]  -> package tag remove
+│   ├── replace  [deprecated]  -> package tag update
+│   └── rm  [deprecated]  -> package tag remove
 ├── telemetry
 │   ├── id  (unchanged)
 │   ├── reset  (unchanged)
@@ -1238,8 +1245,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-44 groups, 202 commands, 120 aliases, 991 options and arguments
-deprecated paths that run another command: 1
+45 groups, 201 commands, 118 aliases, 991 options and arguments
+deprecated paths that run another command: 8
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):
