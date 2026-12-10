@@ -1,8 +1,6 @@
 """CLI/Commands - List objects."""
 
-import functools
 from operator import itemgetter
-from typing import Any
 
 import click
 
@@ -11,10 +9,9 @@ from ...core.api.packages import get_package_format_names_with_distros
 from .. import command, decorators, nouns, utils, validators
 from ..exceptions import handle_api_exceptions
 from ..utils import maybe_spinner
-from . import dependencies
 from .entitlement_token import list_entitlement_tokens
 from .main import main
-from .package import list_packages
+from .package import list_dependencies, list_packages
 from .repos import get as get_repos
 
 
@@ -26,18 +23,10 @@ from .repos import get as get_repos
 @click.pass_context
 def list_(ctx, opts):  # pylint: disable=unused-argument
     """
-    List distros, repos and dependencies.
+    List distros and repos.
 
     See the help for subcommands for more information on each.
     """
-
-
-@list_.command(name="dependencies", aliases=["deps"])
-@dependencies.list_dependencies_options
-@functools.wraps(dependencies.list_dependencies)
-@click.pass_context
-def dependencies_(*args: Any, **kwargs: Any) -> None:  # pylint: disable=missing-docstring
-    return dependencies.list_dependencies(*args, **kwargs)
 
 
 @list_.command()
@@ -158,4 +147,14 @@ nouns.deprecated_alias(
     list_entitlement_tokens,
     use="entitlement-token list",
     since="1.33.0",
+)
+nouns.deprecated_alias(
+    list_,
+    "dependencies",
+    list_dependencies,
+    use="package dependency list",
+    since="1.33.0",
+)
+nouns.deprecated_alias(
+    list_, "deps", list_dependencies, use="package dependency list", since="1.33.0"
 )
