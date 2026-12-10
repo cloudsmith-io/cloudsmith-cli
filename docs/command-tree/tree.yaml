@@ -277,25 +277,25 @@ commands:
         replaces: [download]
       copy:
         kind: verb
-        status: moves
+        status: exists
         replaces: [copy]
         notes: Takes --if-exists skip|fail|overwrite.
       move:
         kind: verb
-        status: moves
+        status: exists
         replaces: [move]
         notes: >-
           Takes --if-exists, defaulting to fail. Today's `promote` alias is
           deprecated.
       delete:
         kind: verb
-        status: moves
+        status: exists
         replaces: [delete]
         notes: Severe tier, bypassed with --allow-package-deletion.
       resynchronize:
         kind: verb
         aliases: [resync]
-        status: moves
+        status: exists
         replaces: [resync]
       quarantine:
         kind: verb
