@@ -259,8 +259,14 @@ cloudsmith
 │   │   ├── · --page, -p INTEGER
 │   │   ├── · --page-all
 │   │   └── · --page-size, -l INTEGER OR *
-│   └── view  (unchanged)
-│       └── · <OWNER_REPO_PACKAGE>
+│   ├── view  (unchanged)
+│   │   └── · <OWNER_REPO_PACKAGE>
+│   └── vulnerability (vuln)
+│       └── list  (unchanged)
+│           ├── · <OWNER_REPO_PACKAGE>
+│           ├── · --non-fixable, --fixable
+│           ├── · --severity TEXT
+│           └── · --show-assessment, -A
 ├── policy
 │   ├── deny
 │   │   ├── create (new)  (unchanged)
@@ -1268,15 +1274,11 @@ cloudsmith
 │       └── update  -> repository upstream update
 │           ├── · <OWNER_REPO_SLUG_PERM>
 │           └── · <UPSTREAM_CONFIG_FILE>
-├── vulnerabilities  -> package vulnerability list
-│   ├── · <OWNER_REPO_PACKAGE>
-│   ├── · --non-fixable, --fixable
-│   ├── · --severity TEXT
-│   └── · --show-assessment, -A
+├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-49 groups, 199 commands, 101 aliases, 985 options and arguments
-deprecated paths that run another command: 42
+50 groups, 199 commands, 102 aliases, 985 options and arguments
+deprecated paths that run another command: 43
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

@@ -23,6 +23,7 @@ from .quarantine import quarantine_package, unquarantine_package
 from .resynchronize import resynchronize_package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
 from .view import view_package
+from .vulnerability import list_vulnerabilities, vulnerability
 
 __all__ = [
     "add_metadata",
@@ -35,6 +36,7 @@ __all__ = [
     "list_metadata",
     "list_packages",
     "list_tags",
+    "list_vulnerabilities",
     "move_package",
     "owner_repo_package_argument",
     "package",
@@ -48,4 +50,5 @@ __all__ = [
     "update_metadata",
     "update_tags",
     "view_package",
+    "vulnerability",
 ]

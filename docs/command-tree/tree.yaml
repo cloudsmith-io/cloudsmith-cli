@@ -328,7 +328,7 @@ commands:
         commands:
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [vulnerabilities]
             notes: Lists each vulnerability, as `vulnerabilities --show-assessment` does today.
       metric:
