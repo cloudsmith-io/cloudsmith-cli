@@ -2,16 +2,19 @@ import unittest
 from unittest.mock import Mock, patch
 
 import click
+import pytest
 from click.testing import CliRunner
 
-from cloudsmith_cli.cli.commands.download import download
+from cloudsmith_cli.cli import feature_gate
+from cloudsmith_cli.cli.commands.main import main
+from cloudsmith_cli.cli.commands.package.download import download_package as download
 from cloudsmith_cli.core.api.exceptions import ApiException
 from cloudsmith_cli.core.tests.test_certificate_errors import certificate_error
 
 
 class TestDownloadCommand(unittest.TestCase):
     @patch("cloudsmith_cli.core.download.list_packages")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
     def test_download_with_tag_filter_integration(
         self, mock_resolve_auth, mock_list_packages
     ):
@@ -64,10 +67,10 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertIn("test-package v1.0.0", result.output)
         self.assertNotIn("test-package v0.9.0", result.output)
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_failure_exits_1_and_explains_certificate_errors(
         self, mock_stream, mock_get_url, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -102,10 +105,10 @@ class TestDownloadCommand(unittest.TestCase):
         self.mock_opts.output = "pretty"
         self.mock_opts.verbose = False
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_basic_success(
         self, mock_stream, mock_get_url, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -151,9 +154,9 @@ class TestDownloadCommand(unittest.TestCase):
         mock_get_url.assert_called_once_with(mock_package)
         mock_stream.assert_called_once()
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
     def test_download_dry_run(self, mock_get_url, mock_resolve_pkg, mock_resolve_auth):
         """Test dry run mode."""
         # Mock setup
@@ -184,8 +187,8 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertIn("Dry run - would download", result.output)
         self.assertIn("test-package v1.0.0", result.output)
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
     def test_download_package_not_found(self, mock_resolve_pkg, mock_resolve_auth):
         """Test package not found scenario."""
         mock_session = Mock()
@@ -203,8 +206,8 @@ class TestDownloadCommand(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 2)
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
     def test_download_multiple_packages_no_yes(
         self, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -224,10 +227,10 @@ class TestDownloadCommand(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 3)
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_with_filters(
         self, mock_stream, mock_get_url, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -268,10 +271,10 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertEqual(call_args[1]["format_filter"], "rpm")
         self.assertEqual(call_args[1]["arch_filter"], "x86_64")
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_custom_output_file(
         self, mock_stream, mock_get_url, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -301,10 +304,10 @@ class TestDownloadCommand(unittest.TestCase):
         stream_call_args = mock_stream.call_args
         self.assertIn("/tmp/my-custom-name.deb", str(stream_call_args))
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_overwrite_flag(
         self, mock_stream, mock_get_url, mock_resolve_pkg, mock_resolve_auth
     ):
@@ -333,11 +336,11 @@ class TestDownloadCommand(unittest.TestCase):
         stream_call_args = mock_stream.call_args
         self.assertTrue(stream_call_args[1]["overwrite"])
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_package")
-    @patch("cloudsmith_cli.cli.commands.download.get_download_url")
-    @patch("cloudsmith_cli.cli.commands.download.get_package_detail")
-    @patch("cloudsmith_cli.cli.commands.download.stream_download")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_package")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_download_url")
+    @patch("cloudsmith_cli.cli.commands.package.download.get_package_detail")
+    @patch("cloudsmith_cli.cli.commands.package.download.stream_download")
     def test_download_fallback_to_package_detail(
         self,
         mock_stream,
@@ -384,7 +387,7 @@ class TestDownloadCommand(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 2)  # Click validation error
 
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
     def test_download_api_exception_handling(self, mock_resolve_auth):
         """Test API exception handling."""
         # Mock API exception during auth resolution
@@ -398,7 +401,9 @@ class TestDownloadCommand(unittest.TestCase):
 
     def test_get_extension_for_format(self):
         """Test file extension mapping for different formats."""
-        from cloudsmith_cli.cli.commands.download import _get_extension_for_format
+        from cloudsmith_cli.cli.commands.package.download import (
+            _get_extension_for_format,
+        )
 
         self.assertEqual(_get_extension_for_format("deb"), "deb")
         self.assertEqual(_get_extension_for_format("rpm"), "rpm")
@@ -408,7 +413,7 @@ class TestDownloadCommand(unittest.TestCase):
 
     def test_format_package_size(self):
         """Test package size formatting."""
-        from cloudsmith_cli.cli.commands.download import _format_package_size
+        from cloudsmith_cli.cli.commands.package.download import _format_package_size
 
         self.assertEqual(_format_package_size({"size": 0}), "Unknown")
         self.assertEqual(_format_package_size({"size": 1024}), "1.0 KB")
@@ -416,7 +421,7 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertEqual(_format_package_size({}), "Unknown")
 
     @patch("cloudsmith_cli.core.download.list_packages")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
     def test_download_with_filename_filter(self, mock_resolve_auth, mock_list_packages):
         """Integration test: --filename filter disambiguates packages."""
         mock_session = Mock()
@@ -465,7 +470,7 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertNotIn("TestSymbolPkg.1.0.24406.nupkg", result.output)
 
     @patch("cloudsmith_cli.core.download.list_packages")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
     def test_download_all_matching_packages(
         self, mock_resolve_auth, mock_list_packages
     ):
@@ -518,7 +523,7 @@ class TestDownloadCommand(unittest.TestCase):
         self.assertIn("TestSymbolPkg.1.0.24406.snupkg", result.output)
 
     @patch("cloudsmith_cli.core.download.list_packages")
-    @patch("cloudsmith_cli.cli.commands.download.resolve_auth")
+    @patch("cloudsmith_cli.cli.commands.package.download.resolve_auth")
     def test_download_all_with_filename_filter(
         self, mock_resolve_auth, mock_list_packages
     ):
@@ -585,3 +590,90 @@ class TestDownloadCommand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# `cloudsmith package download` through the CLI, and the deprecated `download`.
+
+CLI_ARGS = ["--config-file", "/dev/null", "--api-key", "test-key"]
+DOWNLOAD_ARGS = ["testorg/testrepo", "test-package", "--outfile", "pkg.deb"]
+
+
+@pytest.fixture()
+def download_api():
+    module = "cloudsmith_cli.cli.commands.package.download"
+    package = {
+        "name": "test-package",
+        "version": "1.0.0",
+        "format": "deb",
+        "filename": "test-package_1.0.0.deb",
+        "size": 1024,
+    }
+    with (
+        patch(
+            f"{module}.resolve_auth", return_value=(Mock(), {"X-Api-Key": "k"}, "key")
+        ),
+        patch(f"{module}.resolve_package", return_value=package),
+        patch(f"{module}.get_download_url", return_value="https://example.com/p.deb"),
+        patch(f"{module}.stream_download") as stream,
+    ):
+        yield stream
+
+
+@pytest.mark.parametrize("noun", ["package", "pkg"])
+def test_package_download(download_api, noun):
+    with CliRunner().isolated_filesystem():
+        result = CliRunner().invoke(
+            main, [noun, "download", *DOWNLOAD_ARGS, *CLI_ARGS], catch_exceptions=False
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "downloaded successfully" in result.output
+    assert "deprecated" not in result.stderr
+    download_api.assert_called_once()
+
+
+@pytest.mark.parametrize("command", ["download", "down"], ids=["name", "prefix"])
+def test_download_runs_package_download_and_warns(download_api, command):
+    with CliRunner().isolated_filesystem():
+        result = CliRunner().invoke(
+            main, [command, *DOWNLOAD_ARGS, *CLI_ARGS], catch_exceptions=False
+        )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines()[0] == (
+        "Warning: `cloudsmith download` is deprecated and will be removed in "
+        "version 2.0.0. Use `cloudsmith package download` instead."
+    )
+    download_api.assert_called_once()
+
+
+def test_download_does_not_warn_with_json_output(download_api):  # pylint: disable=unused-argument
+    with CliRunner().isolated_filesystem():
+        result = CliRunner().invoke(
+            main, ["download", *DOWNLOAD_ARGS, "-F", "json", *CLI_ARGS]
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "deprecated" not in result.stderr
+
+
+def test_download_is_hidden_from_root_help():
+    result = CliRunner().invoke(main, ["--help"])
+    names = {
+        line.split()[0].split("|")[0]
+        for line in result.stdout.split("Commands:")[1].splitlines()
+        if line.startswith("  ") and not line.startswith("   ")
+    }
+
+    assert "download" not in names
+
+
+def test_download_is_gone_from_the_removal_release():
+    result = CliRunner().invoke(
+        main,
+        ["download", *DOWNLOAD_ARGS],
+        env={feature_gate.FEATURE_VERSION_ENVVAR: "2.0"},
+    )
+
+    assert result.exit_code == 2
+    assert "No such command 'download'" in result.output
