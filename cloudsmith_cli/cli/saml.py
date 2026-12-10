@@ -7,8 +7,8 @@ from ..core.sso import (
     MISSING_SAML_TOKENS,
     raise_for_api_error,
     refresh_access_token,
+    request_errors_as_api_error,
     response_json_object,
-    retry_after_limit_as_api_error,
 )
 
 __all__ = [
@@ -31,7 +31,7 @@ def get_idp_url(
         params=urlencode({"redirect_url": redirect_url}),
     )
 
-    with retry_after_limit_as_api_error():
+    with request_errors_as_api_error():
         org_saml_response = session.get(org_saml_url, timeout=30)
 
     raise_for_api_error(org_saml_response)
@@ -52,7 +52,7 @@ def exchange_2fa_token(
 
     headers = {"Authorization": f"Bearer {two_factor_token}"}
 
-    with retry_after_limit_as_api_error():
+    with request_errors_as_api_error():
         exchange_response = session.post(
             exchange_url,
             data=exchange_data,
