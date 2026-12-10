@@ -227,6 +227,10 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 
 ## Moving a command
 
+`download` → `package download` (`cloudsmith_cli/cli/commands/package/download.py` and `download.py`) is the worked example.
+
+A noun with many verbs can be a package, as `commands/package/` is: `noun.py` declares the noun and maps each verb to its module (`VERBS`), each verb group has its own module, and `__init__.py` imports only the noun. Running a verb imports only its module, so other modules import a verb from its own module (`from .package.download import download_package`), not from the package.
+
 1. Declare the noun once, in its own module under `cloudsmith_cli/cli/commands/`, with `nouns.noun(...)`. Add the module to `registry.LAZY_COMMANDS` and the noun's aliases to `registry.LAZY_ALIASES`. For a noun whose verbs live in their own modules, pass `verbs` (each verb to its module) and `verb_aliases`, so running one verb imports only its module. `test_lazy_commands.py` checks that they match what the modules register.
 2. Move the command body there and register it with `@<noun>.verb("<verb>")`. The verb must be in `nouns.VERBS`. `verb` adds the config, output and API options, so drop those decorators from the moved command. Pass `api=False` for a command that doesn't call the API.
 3. Where the old command was registered, replace it with a deprecated alias of the new one, so the old module still shows every path it serves:

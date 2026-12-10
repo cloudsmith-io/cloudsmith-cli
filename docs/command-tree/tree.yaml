@@ -273,7 +273,7 @@ commands:
           --metadata*, --sbom, --attestation and --on-*-failure (Principle 12).
       download:
         kind: verb
-        status: moves
+        status: exists
         replaces: [download]
       copy:
         kind: verb
