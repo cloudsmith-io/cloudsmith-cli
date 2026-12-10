@@ -6,12 +6,14 @@ other command modules use, such as the deprecated aliases in `tags.py`.
 """
 
 from .download import download_package
+from .list_ import list_packages
 from .noun import owner_repo_package_argument, package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
 
 __all__ = [
     "add_tags",
     "download_package",
+    "list_packages",
     "list_tags",
     "owner_repo_package_argument",
     "package",
