@@ -7,7 +7,6 @@ from ....core.api.files import CHUNK_SIZE
 from ...commands.delete import delete
 from ...commands.package import package
 from ...commands.push import push
-from ...commands.status import status
 from ..utils import random_str
 
 
@@ -62,7 +61,9 @@ def test_push_and_delete_raw_package(
     org_repo_package = f"{org_repo}/{small_file_data['slug']}"
     for _ in range(10):
         time.sleep(5)
-        result = runner.invoke(status, args=[org_repo_package], catch_exceptions=False)
+        result = runner.invoke(
+            package, args=["view", org_repo_package], catch_exceptions=False
+        )
         if "Fully Synchronised" in result.output:
             break
     else:
@@ -74,7 +75,9 @@ def test_push_and_delete_raw_package(
     # Wait for package deletion to take effect.
     for _ in range(10):
         time.sleep(5)
-        result = runner.invoke(status, args=[org_repo_package], catch_exceptions=False)
+        result = runner.invoke(
+            package, args=["view", org_repo_package], catch_exceptions=False
+        )
         if "status: 404 - Not Found" in result.output:
             break
     else:
@@ -117,7 +120,7 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
         for _ in range(10):
             time.sleep(5)
             result = runner.invoke(
-                status, args=[org_repo_package], catch_exceptions=False
+                package, args=["view", org_repo_package], catch_exceptions=False
             )
             if "Fully Synchronised" in result.output:
                 break
@@ -166,7 +169,7 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
         for _ in range(10):
             time.sleep(5)
             result = runner.invoke(
-                status, args=[org_repo_package], catch_exceptions=False
+                package, args=["view", org_repo_package], catch_exceptions=False
             )
             if "status: 404 - Not Found" in result.output:
                 break

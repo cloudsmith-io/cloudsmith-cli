@@ -58,6 +58,8 @@ The CLI currently supports the following commands (and sub-commands):
   - `tokens`:               Retrieve bandwidth usage for entitlement tokens.
   - `packages`:             Retrieve package usage for repository.
 - `move`|`mv`|`promote`:  Move (promote) a package to another repo.
+- `package`|`pkg`:        Manage the packages in a repository.
+  - `view`:                 Get the synchronisation status for a package.
 - `policy`:               Manage policies for an organization.
   - `deny`:                 Manage deny policies for an organization.
   - `license`:              Manage license policies for an organization.
@@ -95,7 +97,6 @@ The CLI currently supports the following commands (and sub-commands):
   - `update`:               Update a repository in a namespace.
   - `delete`|`rm`:          Delete a repository from a namespace.
 - `resync`:               Resynchronise a package in a repository.
-- `status`:               Get the synchronisation status for a package.
 - `tags`|`tag`:           Manage the tags for a package in a repository.
   - `add`:                  Add tags to a package in a repository.
   - `clear`:                Clear all existing (non-immutable) tags from a package in a repository.
