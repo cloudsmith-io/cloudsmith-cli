@@ -320,7 +320,7 @@ commands:
         commands:
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [dependencies, list dependencies]
       vulnerability:
         kind: noun
