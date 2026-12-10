@@ -111,14 +111,8 @@ cloudsmith
 │   │   ├── · --page-all
 │   │   ├── · --page-size, -l INTEGER OR *
 │   │   └── · --show-tokens
-│   ├── packages (pkgs)  -> package list
-│   │   ├── · <OWNER_REPO>
-│   │   ├── · --include-connected
-│   │   ├── · --page, -p INTEGER
-│   │   ├── · --page-all
-│   │   ├── · --page-size, -l INTEGER OR *
-│   │   ├── · --query, -q TEXT
-│   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
+│   ├── packages  [deprecated]  -> package list
+│   ├── pkgs  [deprecated]  -> package list
 │   └── repos  -> repository list
 │       ├── · <OWNER_REPO>
 │       ├── · --page, -p INTEGER
@@ -204,6 +198,14 @@ cloudsmith
 │   │   ├── · --tag TEXT
 │   │   ├── · --version TEXT
 │   │   └── · --yes, -y
+│   ├── list  (unchanged)
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --include-connected
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   ├── · --query, -q TEXT
+│   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
 │   └── tag
 │       ├── add  (unchanged)
 │       │   ├── · <OWNER_REPO_PACKAGE>
@@ -1245,8 +1247,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-45 groups, 201 commands, 118 aliases, 991 options and arguments
-deprecated paths that run another command: 8
+45 groups, 201 commands, 117 aliases, 991 options and arguments
+deprecated paths that run another command: 10
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

@@ -1,4 +1,4 @@
-"""Tests for the `cloudsmith list packages` command."""
+"""Tests for `cloudsmith package list` and the deprecated `list packages`."""
 
 import json
 
@@ -13,7 +13,7 @@ OWNER = "test-org"
 REPO = "test-repo"
 PACKAGES_URL = f"{API_HOST}/packages/{OWNER}/{REPO}/"
 HERMETIC_ARGS = ["--api-key", "fake-api-key", "--api-host", API_HOST]
-LIST_PACKAGES_COMMAND = ["list", "packages", f"{OWNER}/{REPO}"] + HERMETIC_ARGS
+LIST_PACKAGES_COMMAND = ["package", "list", f"{OWNER}/{REPO}"] + HERMETIC_ARGS
 CONNECTED_PARAM = "include_connected_repositories"
 
 
@@ -105,8 +105,80 @@ def test_include_connected_json_output_has_origin_repository(runner):
 
 
 def test_help_documents_download_url_caveat(runner):
-    result = runner.invoke(main, ["list", "packages", "--help"])
+    result = runner.invoke(main, ["package", "list", "--help"])
 
     help_text = " ".join(result.output.split())
     assert "--include-connected" in help_text
     assert "point at the requesting repository" in help_text
+
+
+@httpretty.activate(allow_net_connect=False)
+def test_pkg_alias_lists_packages(runner):
+    register_packages()
+
+    result = runner.invoke(main, ["pkg", *LIST_PACKAGES_COMMAND[1:]])
+
+    assert result.exit_code == 0, result.output
+    assert "pkg-local1" in result.stdout and result.stderr == ""
+
+
+@httpretty.activate(allow_net_connect=False)
+def test_page_options_reach_the_api(runner):
+    register_packages()
+
+    result = runner.invoke(
+        main, LIST_PACKAGES_COMMAND + ["--page", "2", "--page-size", "5", "-q", "x"]
+    )
+
+    assert result.exit_code == 0, result.output
+    querystring = httpretty.last_request().querystring
+    assert querystring["page"] == ["2"]
+    assert querystring["page_size"] == ["5"]
+    assert querystring["query"] == ["x"]
+
+
+@pytest.mark.parametrize(
+    "path, typed",
+    [
+        (["list", "packages"], "list packages"),
+        (["ls", "pkgs"], "list pkgs"),
+        (["list", "pack"], "list packages"),
+    ],
+    ids=["path", "aliases", "prefix"],
+)
+@httpretty.activate(allow_net_connect=False)
+def test_list_packages_runs_package_list_and_warns(runner, path, typed):
+    register_packages()
+
+    result = runner.invoke(
+        main, [*path, *LIST_PACKAGES_COMMAND[2:], "--include-connected"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "connected-repo" in result.stdout
+    assert httpretty.last_request().querystring[CONNECTED_PARAM] == ["True"]
+    assert result.stderr.splitlines()[0] == (
+        f"Warning: `cloudsmith {typed}` is deprecated and will be removed in "
+        "version 2.0.0. Use `cloudsmith package list` instead."
+    )
+
+
+@httpretty.activate(allow_net_connect=False)
+def test_list_packages_does_not_warn_with_json_output(runner):
+    register_packages()
+
+    result = runner.invoke(
+        main, ["list", "packages", *LIST_PACKAGES_COMMAND[2:], "-F", "json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert len(json.loads(result.stdout)["data"]) == 2
+
+
+def test_list_help_leaves_out_packages(runner):
+    result = runner.invoke(main, ["list", "--help"])
+    commands = result.stdout.split("Commands:")[1]
+
+    assert "packages" not in commands and "pkgs" not in commands
+    assert "repos" in commands
