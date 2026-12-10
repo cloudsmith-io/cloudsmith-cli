@@ -205,21 +205,23 @@ cloudsmith
 │   │   ├── · --page-size, -l INTEGER OR *
 │   │   ├── · --query, -q TEXT
 │   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
-│   └── tag
-│       ├── add  (unchanged)
-│       │   ├── · <OWNER_REPO_PACKAGE>
-│       │   ├── · <TAGS>
-│       │   └── · --immutable
-│       ├── list  (unchanged)
-│       │   └── · <OWNER_REPO_PACKAGE>
-│       ├── remove  (unchanged)
-│       │   ├── · <OWNER_REPO_PACKAGE>
-│       │   ├── · <TAGS>
-│       │   └── · --all
-│       └── update  (unchanged)
-│           ├── · <OWNER_REPO_PACKAGE>
-│           ├── · <TAGS>
-│           └── · --immutable
+│   ├── tag
+│   │   ├── add  (unchanged)
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · <TAGS>
+│   │   │   └── · --immutable
+│   │   ├── list  (unchanged)
+│   │   │   └── · <OWNER_REPO_PACKAGE>
+│   │   ├── remove  (unchanged)
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · <TAGS>
+│   │   │   └── · --all
+│   │   └── update  (unchanged)
+│   │       ├── · <OWNER_REPO_PACKAGE>
+│   │       ├── · <TAGS>
+│   │       └── · --immutable
+│   └── view  (unchanged)
+│       └── · <OWNER_REPO_PACKAGE>
 ├── policy
 │   ├── deny
 │   │   ├── create (new)  (unchanged)
@@ -898,8 +900,7 @@ cloudsmith
 │   ├── · --skip-errors, -s
 │   ├── · --sync-attempts INTEGER
 │   └── · --wait-interval, -I FLOAT
-├── status  -> package view
-│   └── · <OWNER_REPO_PACKAGE>
+├── status  [deprecated]  -> package view
 ├── tags (tag)
 │   ├── add  [deprecated]  -> package tag add
 │   ├── clear  [deprecated]  -> package tag remove --all
@@ -1247,7 +1248,7 @@ cloudsmith
 └── whoami  -> auth status
 
 45 groups, 201 commands, 117 aliases, 991 options and arguments
-deprecated paths that run another command: 9
+deprecated paths that run another command: 10
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

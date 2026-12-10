@@ -256,7 +256,7 @@ commands:
         replaces: [list packages]
       view:
         kind: verb
-        status: moves
+        status: exists
         replaces: [status]
         notes: Supports --web.
       describe:
