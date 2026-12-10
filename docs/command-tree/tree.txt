@@ -455,6 +455,6 @@ cloudsmith
     └── status
 
 26 nouns, 106 commands, 4 aliases, 313 options and arguments
-commands: 54 exist, 29 move, 2 new, 21 not built
+commands: 55 exist, 28 move, 2 new, 21 not built
 24 global options hidden (--global-options to show):
   --api-headers --api-host --api-key --api-user-agent --color --config-file --credentials-file --debug --error-retry-backoff --error-retry-codes --error-retry-max --oidc-audience --oidc-detector-order --oidc-discovery-disabled --oidc-service-slug --output-format --profile --proxy --rate-limit-warning --verbose --without-rate-limit --without-ssl-verify --without-ssl-verify-strict --workspace

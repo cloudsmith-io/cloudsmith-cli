@@ -336,7 +336,7 @@ commands:
         commands:
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metrics packages]
       metadata:
         kind: noun
