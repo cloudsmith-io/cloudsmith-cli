@@ -9,13 +9,7 @@ cloudsmith
 ├── check
 │   ├── rates (limits)  -> doctor
 │   └── service  -> doctor
-├── copy (cp)  -> package copy
-│   ├── · <DESTINATION>
-│   ├── · <OWNER_REPO_PACKAGE>
-│   ├── · --no-wait-for-sync, -W
-│   ├── · --skip-errors, -s
-│   ├── · --sync-attempts INTEGER
-│   └── · --wait-interval, -I FLOAT
+├── copy  [deprecated]  -> package copy
 ├── credential-helper
 │   ├── cargo  (unchanged)
 │   │   └── · <PROVIDER_ARGS> ...
@@ -43,9 +37,7 @@ cloudsmith
 │       ├── · --bin-dir TEXT
 │       ├── · --dry-run
 │       └── · --local
-├── delete (rm)  -> package delete
-│   ├── · <OWNER_REPO_PACKAGE>
-│   └── · --yes, -y
+├── delete  [deprecated]  -> package delete
 ├── dependencies (deps)  -> package dependency list
 │   └── · <OWNER_REPO_PACKAGE>
 ├── docs  (unchanged)
@@ -166,15 +158,18 @@ cloudsmith
 │   │   ├── · --packages TEXT
 │   │   └── · --start TEXT
 │   └── tokens  [deprecated]  -> entitlement-token metric list
-├── move (mv, promote)  -> package move
-│   ├── · <DESTINATION>
-│   ├── · <OWNER_REPO_PACKAGE>
-│   ├── · --no-wait-for-sync, -W
-│   ├── · --skip-errors, -s
-│   ├── · --sync-attempts INTEGER
-│   ├── · --wait-interval, -I FLOAT
-│   └── · --yes, -y
+├── move  [deprecated]  -> package move
 ├── package (pkg)
+│   ├── copy  (unchanged)
+│   │   ├── · <DESTINATION>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── delete  (unchanged)
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · --yes, -y
 │   ├── download  (unchanged)
 │   │   ├── · <NAME>
 │   │   ├── · <OWNER_REPO>
@@ -223,6 +218,20 @@ cloudsmith
 │   │       ├── · --content TEXT
 │   │       ├── · --file FILE
 │   │       └── · --source-identity TEXT
+│   ├── move  (unchanged)
+│   │   ├── · <DESTINATION>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait-interval, -I FLOAT
+│   │   └── · --yes, -y
+│   ├── resynchronize (resync)  (unchanged)
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   └── · --wait-interval, -I FLOAT
 │   ├── tag
 │   │   ├── add  (unchanged)
 │   │   │   ├── · <OWNER_REPO_PACKAGE>
@@ -912,12 +921,7 @@ cloudsmith
 │   └── update  -> repository update
 │       ├── · <OWNER_REPO>
 │       └── · <REPO_CONFIG_FILE>
-├── resync  -> package resynchronize
-│   ├── · <OWNER_REPO_PACKAGE>
-│   ├── · --no-wait-for-sync, -W
-│   ├── · --skip-errors, -s
-│   ├── · --sync-attempts INTEGER
-│   └── · --wait-interval, -I FLOAT
+├── resync  [deprecated]  -> package resynchronize
 ├── status  [deprecated]  -> package view
 ├── tags (tag)
 │   ├── add  [deprecated]  -> package tag add
@@ -1265,8 +1269,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-48 groups, 200 commands, 108 aliases, 986 options and arguments
-deprecated paths that run another command: 31
+48 groups, 200 commands, 105 aliases, 986 options and arguments
+deprecated paths that run another command: 35
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

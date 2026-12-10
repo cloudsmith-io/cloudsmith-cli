@@ -5,6 +5,8 @@ needs `cloudsmith_cli.cli.commands.package`. The names below are the ones
 other command modules use, such as the deprecated aliases in `tags.py`.
 """
 
+from .copy import copy_package
+from .delete import delete_package
 from .download import download_package
 from .list_ import list_packages
 from .metadata import (
@@ -14,22 +16,28 @@ from .metadata import (
     remove_metadata,
     update_metadata,
 )
+from .move import move_package
 from .noun import owner_repo_package_argument, package
+from .resynchronize import resynchronize_package
 from .tag import add_tags, list_tags, remove_tags, tag, update_tags
 from .view import view_package
 
 __all__ = [
     "add_metadata",
     "add_tags",
+    "copy_package",
+    "delete_package",
     "download_package",
     "list_metadata",
     "list_packages",
     "list_tags",
+    "move_package",
     "owner_repo_package_argument",
     "package",
     "package_metadata",
     "remove_metadata",
     "remove_tags",
+    "resynchronize_package",
     "tag",
     "update_metadata",
     "update_tags",
