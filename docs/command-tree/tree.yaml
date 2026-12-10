@@ -414,24 +414,28 @@ commands:
     commands:
       list:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements list, list entitlements]
         notes: --show-tokens no longer shows tokens in full here (Principle 9).
       create:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements create]
       update:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements update, entitlements restrict]
+        notes: >-
+          `entitlements restrict` isn't merged in yet: it calls a different API
+          endpoint from `update`, so it needs a design for which one
+          `update` calls.
       delete:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements delete]
       rotate:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements refresh]
       replace:
         kind: verb
@@ -446,7 +450,7 @@ commands:
         commands:
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metrics entitlements]
             notes: Today's `ents` and `tokens` aliases of `metrics entitlements` are deprecated.
 
