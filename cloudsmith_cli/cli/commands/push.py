@@ -236,7 +236,7 @@ def _print_metadata_retry_hint(
     cli_source_identity,
     reason="attach_failed",
 ):
-    """Print a copy-paste ``cloudsmith metadata add`` line for failed attaches.
+    """Print a copy-paste ``cloudsmith package metadata add`` line for failed attaches.
 
     Skipped in JSON output mode — the envelope already carries slugs and
     failure context, so CI can reconstruct the command without text parsing.
@@ -256,7 +256,7 @@ def _print_metadata_retry_hint(
         return
 
     parts = [
-        f"cloudsmith metadata add {shlex.quote(f'{owner}/{repo}/{slug}')}",
+        f"cloudsmith package metadata add {shlex.quote(f'{owner}/{repo}/{slug}')}",
         f"    --file {shlex.quote(metadata_content_file)}",
     ]
     if cli_source_identity:
