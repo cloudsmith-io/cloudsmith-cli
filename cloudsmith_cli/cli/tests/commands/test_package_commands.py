@@ -5,7 +5,7 @@ import pytest
 
 from ....core.api.files import CHUNK_SIZE
 from ...commands.delete import delete
-from ...commands.list_ import list_
+from ...commands.package import package
 from ...commands.push import push
 from ...commands.status import status
 from ..utils import random_str
@@ -26,7 +26,7 @@ def test_push_and_delete_raw_package(
     # List packages again - should be empty.
     org_repo = f"{organization}/{tmp_repository['slug']}"
     result = runner.invoke(
-        list_, args=["pkgs", org_repo, "-F", "json"], catch_exceptions=False
+        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
     )
     data = json.loads(result.output)["data"]
     assert len(data) == 0
@@ -44,7 +44,7 @@ def test_push_and_delete_raw_package(
 
     # List packages, check that it is there.
     result = runner.invoke(
-        list_, args=["pkgs", org_repo, "-F", "json"], catch_exceptions=False
+        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
     )
     data = json.loads(result.output)["data"]
     assert len(data) == 1
@@ -53,7 +53,7 @@ def test_push_and_delete_raw_package(
 
     # List packages with --page-all flag
     result = runner.invoke(
-        list_, args=["pkgs", org_repo, "--page-all"], catch_exceptions=False
+        package, args=["list", org_repo, "--page-all"], catch_exceptions=False
     )
     assert "Getting list of packages ... OK" in result.output
     assert "Results: 1 package retrieved" in result.output
@@ -82,7 +82,7 @@ def test_push_and_delete_raw_package(
 
     # List packages again - should be empty.
     result = runner.invoke(
-        list_, args=["pkgs", org_repo, "-F", "json"], catch_exceptions=False
+        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
     )
     data = json.loads(result.output)["data"]
     assert len(data) == 0
@@ -108,7 +108,7 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
 
         # Wait for package to sync
         result = runner.invoke(
-            list_, args=["pkgs", org_repo, "-F", "json"], catch_exceptions=False
+            package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
         )
         data = json.loads(result.output)["data"]
         pkg_slug = next(pkg["slug"] for pkg in data if pkg["filename"] == pkg_file.name)
@@ -126,8 +126,8 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
 
     # Test ascending sort by name
     result = runner.invoke(
-        list_,
-        args=["pkgs", org_repo, "--sort", "name", "-F", "json"],
+        package,
+        args=["list", org_repo, "--sort", "name", "-F", "json"],
         catch_exceptions=False,
     )
     data = json.loads(result.output)["data"]
@@ -137,8 +137,8 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
 
     # Test descending sort by name
     result = runner.invoke(
-        list_,
-        args=["pkgs", org_repo, "--sort", "-name", "-F", "json"],
+        package,
+        args=["list", org_repo, "--sort", "-name", "-F", "json"],
         catch_exceptions=False,
     )
     data = json.loads(result.output)["data"]
@@ -148,8 +148,8 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
 
     # Test sort by date (newest first)
     result = runner.invoke(
-        list_,
-        args=["pkgs", org_repo, "--sort", "-date", "-F", "json"],
+        package,
+        args=["list", org_repo, "--sort", "-date", "-F", "json"],
         catch_exceptions=False,
     )
     data = json.loads(result.output)["data"]
