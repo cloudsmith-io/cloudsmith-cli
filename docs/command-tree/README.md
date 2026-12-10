@@ -227,7 +227,7 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 
 ## Moving a command
 
-`download` → `package download` (`cloudsmith_cli/cli/commands/package/download.py` and `download.py`) is the worked example.
+`tags` → `package tag` (`cloudsmith_cli/cli/commands/package/tag.py` and `tags.py`) is the worked example.
 
 A noun with many verbs can be a package, as `commands/package/` is: `noun.py` declares the noun, each verb group has its own module, and `__init__.py` imports them all so the lazy registry only needs the package's name.
 

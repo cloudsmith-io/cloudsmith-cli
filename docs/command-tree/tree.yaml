@@ -389,20 +389,20 @@ commands:
         commands:
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [tags list]
           add:
             kind: verb
-            status: moves
+            status: exists
             replaces: [tags add]
           remove:
             kind: verb
-            status: moves
+            status: exists
             replaces: [tags remove, tags clear]
             notes: "`tags clear` becomes `package tag remove --all`."
           update:
             kind: verb
-            status: moves
+            status: exists
             replaces: [tags replace]
 
   entitlement-token:
