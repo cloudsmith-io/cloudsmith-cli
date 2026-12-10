@@ -20,11 +20,13 @@ VERBS = {
     "quarantine": "quarantine",
     "unquarantine": "quarantine",
     "dependency": "dependency",
+    "vulnerability": "vulnerability",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.
 VERB_ALIASES = {
     "resynchronize": ["resync"],
+    "vulnerability": ["vuln"],
 }
 
 package = nouns.noun(
