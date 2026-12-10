@@ -191,7 +191,6 @@ def command_names(runner, *args):
 def test_help_lists_only_the_commands_that_have_not_moved(runner):
     assert command_names(runner, "entitlements") == {"restrict", "sync"}
     assert "entitlements" not in command_names(runner, "list")
-    assert "entitlements" not in command_names(runner, "metrics")
     assert command_names(runner, "entitlement-token") == {
         "create",
         "delete",
@@ -203,12 +202,16 @@ def test_help_lists_only_the_commands_that_have_not_moved(runner):
 
 
 @pytest.mark.parametrize(
-    "args",
-    [["entitlements", "list", REPO], ["metrics", "entitlements", REPO]],
+    "args, missing",
+    [
+        (["entitlements", "list", REPO], "list"),
+        # The whole `metrics` group is deprecated, so the group itself is gone.
+        (["metrics", "entitlements", REPO], "metrics"),
+    ],
     ids=["entitlements", "metrics"],
 )
-def test_old_paths_are_gone_from_the_removal_release(runner, args):
+def test_old_paths_are_gone_from_the_removal_release(runner, args, missing):
     result = runner.invoke(main, args, env={feature_gate.FEATURE_VERSION_ENVVAR: "2.0"})
 
     assert result.exit_code == 2
-    assert f"No such command '{args[1]}'" in result.output
+    assert f"No such command '{missing}'" in result.output

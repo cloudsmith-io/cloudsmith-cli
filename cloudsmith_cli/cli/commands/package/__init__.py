@@ -17,6 +17,7 @@ from .metadata import (
     remove_metadata,
     update_metadata,
 )
+from .metric import list_package_metrics, metric
 from .move import move_package
 from .noun import owner_repo_package_argument, package
 from .quarantine import quarantine_package, unquarantine_package
@@ -34,9 +35,11 @@ __all__ = [
     "download_package",
     "list_dependencies",
     "list_metadata",
+    "list_package_metrics",
     "list_packages",
     "list_tags",
     "list_vulnerabilities",
+    "metric",
     "move_package",
     "owner_repo_package_argument",
     "package",

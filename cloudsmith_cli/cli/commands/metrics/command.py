@@ -2,11 +2,13 @@
 
 import click
 
-from ... import command, decorators
+from ... import command, decorators, nouns
+from ...feature_gate import gate
 from ..main import main
 
 
-@main.group(cls=command.AliasGroup, name="metrics", aliases=[])
+@gate(until=nouns.REMOVAL_GATE)
+@main.group(cls=command.AliasGroup, name="metrics", aliases=[], hidden=True)
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
 @decorators.common_api_auth_options
@@ -14,7 +16,5 @@ from ..main import main
 @click.pass_context
 def metrics(ctx, opts):  # pylink: disable=unused-argument
     """
-    Retrieve Metrics.
-
-    See the help for subcommands for more information on each.
+    Deprecated: use `cloudsmith package metric list` or `cloudsmith entitlement-token metric list` instead.
     """
