@@ -227,7 +227,9 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 
 ## Moving a command
 
-`tags` → `package tag` (`cloudsmith_cli/cli/commands/package.py` and `tags.py`) is the worked example. `status` → `package view` (`status.py`) shows a top-level command.
+`tags` → `package tag` (`cloudsmith_cli/cli/commands/package/tag.py` and `tags.py`) is the worked example. `status` → `package view` (`package/view.py` and `status.py`) shows a top-level command.
+
+A noun with many verbs can be a package, as `commands/package/` is: `noun.py` declares the noun, each verb group has its own module, and `__init__.py` imports them all so the lazy registry only needs the package's name.
 
 1. Declare the noun once, in its own module under `cloudsmith_cli/cli/commands/`, with `nouns.noun(...)`. Add the module to `registry.LAZY_COMMANDS` and the noun's aliases to `registry.LAZY_ALIASES`.
 2. Move the command body there and register it with `@<noun>.verb("<verb>")`. The verb must be in `nouns.VERBS`. `verb` adds the config, output and API options, so drop those decorators from the moved command. Pass `api=False` for a command that doesn't call the API.

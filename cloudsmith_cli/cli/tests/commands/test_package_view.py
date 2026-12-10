@@ -23,7 +23,7 @@ WARNING = (
 @pytest.fixture()
 def get_status():
     with patch(
-        "cloudsmith_cli.cli.commands.package.api_get_package_status",
+        "cloudsmith_cli.cli.commands.package.view.api_get_package_status",
         return_value=SYNCED,
     ) as mock:
         yield mock

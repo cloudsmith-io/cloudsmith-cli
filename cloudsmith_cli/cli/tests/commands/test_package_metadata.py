@@ -90,8 +90,8 @@ class TestMetadataList(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_resolves_slug_perm_and_calls_list(self, mock_resolve, mock_list):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_list.return_value = ([], _empty_page_info())
@@ -108,8 +108,8 @@ class TestMetadataList(unittest.TestCase):
         self.assertIsNone(kwargs.get("source_kind"))
         self.assertIsNone(kwargs.get("classification"))
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_passes_filters(self, mock_resolve, mock_list):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_list.return_value = ([], _empty_page_info())
@@ -131,8 +131,8 @@ class TestMetadataList(unittest.TestCase):
         self.assertEqual(kwargs["source_kind"], "custom")
         self.assertEqual(kwargs["classification"], "generic")
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_json_output(self, mock_resolve, mock_list):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_list.return_value = (
@@ -157,8 +157,8 @@ class TestMetadataList(unittest.TestCase):
         self.assertEqual(len(payload["data"]), 1)
         self.assertEqual(payload["data"][0]["slug_perm"], "abc")
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_forwards_filter_name_without_client_validation(
         self, mock_resolve, mock_list
     ):
@@ -176,8 +176,8 @@ class TestMetadataList(unittest.TestCase):
         mock_list.assert_called_once()
         self.assertEqual(mock_list.call_args.kwargs["source_kind"], "not-a-kind")
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_page_all_aggregates_all_pages(self, mock_resolve, mock_list):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_list.side_effect = [
@@ -222,8 +222,8 @@ class TestMetadataList(unittest.TestCase):
             )
         )
 
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_list_ls_alias(self, mock_resolve, mock_list):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_list.return_value = ([], _empty_page_info())
@@ -238,9 +238,9 @@ class TestMetadataListSingle(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_get_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_list_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_list_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_single_fetch_calls_get_and_skips_list(
         self, mock_resolve, mock_list, mock_get
     ):
@@ -259,8 +259,8 @@ class TestMetadataListSingle(unittest.TestCase):
         mock_get.assert_called_once_with("pkg-slug-perm", "meta-slug", credential=ANY)
         mock_list.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_get_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_single_fetch_json_output(self, mock_resolve, mock_get):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_get.return_value = {
@@ -284,8 +284,8 @@ class TestMetadataAdd(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_with_inline_content(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
@@ -311,8 +311,8 @@ class TestMetadataAdd(unittest.TestCase):
         # First positional arg is the resolved slug_perm.
         self.assertEqual(mock_create.call_args.args[0], "pkg-slug-perm")
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_with_file(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
@@ -337,8 +337,8 @@ class TestMetadataAdd(unittest.TestCase):
         kwargs = mock_create.call_args.kwargs
         self.assertEqual(kwargs["content"], {"hello": "world"})
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_with_stdin_file(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
@@ -360,8 +360,8 @@ class TestMetadataAdd(unittest.TestCase):
         kwargs = mock_create.call_args.kwargs
         self.assertEqual(kwargs["content"], {"from": "stdin"})
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_rejects_both_sources(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -387,8 +387,8 @@ class TestMetadataAdd(unittest.TestCase):
         self.assertIn("mutually exclusive", result.output.lower())
         mock_create.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_requires_one_source(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -406,8 +406,8 @@ class TestMetadataAdd(unittest.TestCase):
         self.assertIn("--file", result.output)
         mock_create.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_invalid_json_is_usage_error(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -427,8 +427,8 @@ class TestMetadataAdd(unittest.TestCase):
         self.assertIn("invalid", result.output.lower())
         mock_create.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_invalid_stdin_json_is_usage_error(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -449,8 +449,8 @@ class TestMetadataAdd(unittest.TestCase):
         self.assertIn("invalid json in stdin", result.output.lower())
         mock_create.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_rejects_non_object_content(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -472,8 +472,8 @@ class TestMetadataAdd(unittest.TestCase):
 
         mock_create.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_create_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_add_uses_explicit_source_identity(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
@@ -501,8 +501,8 @@ class TestMetadataUpdate(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_patches_content(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_update.return_value = {"slug_perm": "meta-slug"}
@@ -526,8 +526,8 @@ class TestMetadataUpdate(unittest.TestCase):
         self.assertEqual(kwargs["content"], {"foo": "baz"})
         self.assertNotIn("source_identity", kwargs)
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_patches_stdin_file(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_update.return_value = {"slug_perm": "meta-slug"}
@@ -549,8 +549,8 @@ class TestMetadataUpdate(unittest.TestCase):
         self.assertEqual(kwargs["content"], {"foo": "from-stdin"})
         self.assertNotIn("source_identity", kwargs)
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_patches_source_identity_only(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_update.return_value = {"slug_perm": "meta-slug"}
@@ -571,8 +571,8 @@ class TestMetadataUpdate(unittest.TestCase):
         self.assertEqual(kwargs["source_identity"], "ci-pipeline:99")
         self.assertNotIn("content", kwargs)
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_rejects_both_content_sources(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -597,8 +597,8 @@ class TestMetadataUpdate(unittest.TestCase):
         self.assertIn("mutually exclusive", result.output.lower())
         mock_update.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_requires_some_field(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -611,8 +611,8 @@ class TestMetadataUpdate(unittest.TestCase):
         self.assertIn("nothing to update", result.output.lower())
         mock_update.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_update_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_update_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_update_rejects_non_object_content(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -652,8 +652,8 @@ class TestMetadataRemove(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_delete_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_delete_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_remove_calls_delete(self, mock_resolve, mock_delete):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -666,8 +666,8 @@ class TestMetadataRemove(unittest.TestCase):
             "pkg-slug-perm", "meta-slug", credential=ANY
         )
 
-    @patch("cloudsmith_cli.cli.commands.package.api_delete_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_delete_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_remove_prompts_and_aborts(self, mock_resolve, mock_delete):
         result = self.runner.invoke(
             metadata_, ["remove", "myorg/myrepo/mypkg", "meta-slug"], input="N\n"
@@ -680,8 +680,8 @@ class TestMetadataRemove(unittest.TestCase):
         mock_resolve.assert_not_called()
         mock_delete.assert_not_called()
 
-    @patch("cloudsmith_cli.cli.commands.package.api_delete_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_delete_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_remove_alias_rm(self, mock_resolve, mock_delete):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -694,8 +694,8 @@ class TestMetadataRemove(unittest.TestCase):
             "pkg-slug-perm", "meta-slug", credential=ANY
         )
 
-    @patch("cloudsmith_cli.cli.commands.package.api_delete_metadata")
-    @patch("cloudsmith_cli.cli.commands.package.api_get_package_slug_perm")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_delete_metadata")
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
     def test_remove_json_output(self, mock_resolve, mock_delete):
         mock_resolve.return_value = "pkg-slug-perm"
 
@@ -737,7 +737,7 @@ DEPRECATED_PATHS = [
 @pytest.fixture()
 def metadata_api():
     entry = {"slug_perm": "m1", "content_type": "application/json"}
-    module = "cloudsmith_cli.cli.commands.package"
+    module = "cloudsmith_cli.cli.commands.package.metadata"
     with (
         patch(f"{module}.api_get_package_slug_perm", return_value="pkg-slug"),
         patch(f"{module}.api_list_metadata", return_value=([entry], None)),

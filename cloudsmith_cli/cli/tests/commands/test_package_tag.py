@@ -15,7 +15,7 @@ PACKAGE = "acme/repo/pkg"
 
 @pytest.fixture()
 def api():
-    module = "cloudsmith_cli.cli.commands.package"
+    module = "cloudsmith_cli.cli.commands.package.tag"
     with (
         patch(f"{module}.api_get_package_tags", return_value=TAGS) as get_tags,
         patch(f"{module}.api_tag_package", return_value=TAGS) as tag_package,
