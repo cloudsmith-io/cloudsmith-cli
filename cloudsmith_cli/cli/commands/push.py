@@ -806,7 +806,7 @@ def wait_for_package_sync(
         click.echo(err=use_stderr)
 
     if attempts > 0:
-        from .resync import resync_package
+        from .package.resynchronize import resync_package
 
         resync_package(
             ctx=ctx,

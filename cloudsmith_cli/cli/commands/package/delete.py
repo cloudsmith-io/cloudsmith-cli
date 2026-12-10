@@ -1,0 +1,65 @@
+"""CLI/Commands - `cloudsmith package delete`."""
+
+import click
+
+from ....core.api.packages import delete_package as api_delete_package
+from ... import utils, validators
+from ...exceptions import handle_api_exceptions
+from ...utils import maybe_spinner
+from .noun import package
+
+
+@package.verb("delete")
+@click.argument(
+    "owner_repo_package",
+    metavar="OWNER/REPO/PACKAGE",
+    callback=validators.validate_owner_repo_package,
+)
+@click.option(
+    "-y",
+    "--yes",
+    default=False,
+    is_flag=True,
+    help="Assume yes as default answer to questions (this is dangerous!)",
+)
+@click.pass_context
+def delete_package(ctx, opts, owner_repo_package, yes):
+    """
+    Delete a package from a repository.
+
+    - OWNER/REPO/PACKAGE: Specify the OWNER namespace (i.e. user or org), the
+    REPO name where the package is stored, and the PACKAGE name (slug) of the
+    package itself. All separated by a slash.
+
+      Example: 'your-org/awesome-repo/better-pkg'.
+    """
+    owner, repo, slug = owner_repo_package
+
+    delete_args = {
+        "owner": click.style(owner, bold=True),
+        "repo": click.style(repo, bold=True),
+        "package": click.style(slug, bold=True),
+    }
+
+    use_stderr = utils.should_use_stderr(opts)
+
+    prompt = "delete the {package} from {owner}/{repo}".format(**delete_args)
+    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        return
+
+    click.echo(
+        "Deleting {package} from {owner}/{repo} ... ".format(**delete_args),
+        nl=False,
+        err=use_stderr,
+    )
+
+    context_msg = "Failed to delete the package!"
+    with (
+        handle_api_exceptions(ctx, opts=opts, context_msg=context_msg),
+        maybe_spinner(opts),
+    ):
+        api_delete_package(owner=owner, repo=repo, identifier=slug)
+
+    click.secho("OK", fg="green", err=use_stderr)
+
+    utils.maybe_print_status_json(opts, {"slug": slug, "status": "OK"})
