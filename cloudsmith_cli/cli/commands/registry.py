@@ -19,6 +19,7 @@ LAZY_COMMANDS = {
     "docs": f"{_PACKAGE}.docs",
     "domains": f"{_PACKAGE}.domains",
     "download": f"{_PACKAGE}.download",
+    "entitlement-token": f"{_PACKAGE}.entitlement_token",
     "entitlements": f"{_PACKAGE}.entitlements",
     "help": f"{_PACKAGE}.help_",
     "list": f"{_PACKAGE}.list_",

@@ -59,25 +59,43 @@ cloudsmith
 │       ├── · --refresh
 │       └── · --repository, --repo TEXT
 ├── download  [deprecated]  -> package download
-├── entitlements (ents)
-│   ├── create (new)  -> entitlement-token create
+├── entitlement-token
+│   ├── create  (unchanged)
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --name TEXT
 │   │   ├── · --show-tokens
 │   │   └── · --token TEXT
-│   ├── delete (rm)  -> entitlement-token delete
+│   ├── delete  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
 │   │   └── · --yes, -y
-│   ├── list (ls)  -> entitlement-token list
+│   ├── list  (unchanged)
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --page, -p INTEGER
 │   │   ├── · --page-all
 │   │   ├── · --page-size, -l INTEGER OR *
 │   │   └── · --show-tokens
-│   ├── refresh  -> entitlement-token rotate
+│   ├── metric
+│   │   └── list  (unchanged)
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --finish TEXT
+│   │       ├── · --start TEXT
+│   │       └── · --tokens TEXT
+│   ├── rotate  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
 │   │   ├── · --show-tokens
 │   │   └── · --yes, -y
+│   └── update  (unchanged)
+│       ├── · <OWNER_REPO_IDENTIFIER>
+│       ├── · --name TEXT
+│       ├── · --show-tokens
+│       └── · --token TEXT
+├── entitlements (ents)
+│   ├── create  [deprecated]  -> entitlement-token create
+│   ├── delete  [deprecated]  -> entitlement-token delete
+│   ├── list  [deprecated]  -> entitlement-token list
+│   ├── ls  [deprecated]  -> entitlement-token list
+│   ├── new  [deprecated]  -> entitlement-token create
+│   ├── refresh  [deprecated]  -> entitlement-token rotate
 │   ├── restrict  -> entitlement-token update
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
 │   │   ├── · --limit-bandwidth INTEGER
@@ -89,28 +107,22 @@ cloudsmith
 │   │   ├── · --limit-package-query TEXT
 │   │   ├── · --limit-path-query TEXT
 │   │   └── · --refresh-token TEXT
+│   ├── rm  [deprecated]  -> entitlement-token delete
+│   ├── set  [deprecated]  -> entitlement-token update
 │   ├── sync  -> entitlement-token replace
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · <SOURCE>
 │   │   ├── · --show-tokens
 │   │   └── · --yes, -y
-│   └── update (set)  -> entitlement-token update
-│       ├── · <OWNER_REPO_IDENTIFIER>
-│       ├── · --name TEXT
-│       ├── · --show-tokens
-│       └── · --token TEXT
+│   └── update  [deprecated]  -> entitlement-token update
 ├── help  (unchanged)
 ├── list (ls)
 │   ├── dependencies (deps)  -> package dependency list
 │   │   └── · <OWNER_REPO_PACKAGE>
 │   ├── distros  -> distribution list
 │   │   └── · <PACKAGE_FORMAT>
-│   ├── entitlements (ents)  -> entitlement-token list
-│   │   ├── · <OWNER_REPO>
-│   │   ├── · --page, -p INTEGER
-│   │   ├── · --page-all
-│   │   ├── · --page-size, -l INTEGER OR *
-│   │   └── · --show-tokens
+│   ├── entitlements  [deprecated]  -> entitlement-token list
+│   ├── ents  [deprecated]  -> entitlement-token list
 │   ├── packages  [deprecated]  -> package list
 │   ├── pkgs  [deprecated]  -> package list
 │   └── repos  -> repository list
@@ -164,16 +176,14 @@ cloudsmith
 │       ├── · --file FILE
 │       └── · --source-identity TEXT
 ├── metrics
-│   ├── entitlements (ents, tokens)  -> entitlement-token metric list
+│   ├── entitlements  [deprecated]  -> entitlement-token metric list
+│   ├── ents  [deprecated]  -> entitlement-token metric list
+│   ├── packages (pkgs)  -> package metric list
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --finish TEXT
-│   │   ├── · --start TEXT
-│   │   └── · --tokens TEXT
-│   └── packages (pkgs)  -> package metric list
-│       ├── · <OWNER_REPO>
-│       ├── · --finish TEXT
-│       ├── · --packages TEXT
-│       └── · --start TEXT
+│   │   ├── · --packages TEXT
+│   │   └── · --start TEXT
+│   └── tokens  [deprecated]  -> entitlement-token metric list
 ├── move (mv, promote)  -> package move
 │   ├── · <DESTINATION>
 │   ├── · <OWNER_REPO_PACKAGE>
@@ -1248,8 +1258,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-45 groups, 201 commands, 117 aliases, 991 options and arguments
-deprecated paths that run another command: 11
+47 groups, 200 commands, 110 aliases, 986 options and arguments
+deprecated paths that run another command: 25
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

@@ -119,6 +119,16 @@ OTHER_ENTITLEMENT_TOKEN = "Ent1tlementTok02"
             ["metrics", "entitlements", "acme-org/acme-repo"],
             ["--tokens", f"{ENTITLEMENT_TOKEN},{OTHER_ENTITLEMENT_TOKEN}"],
         ),
+        (
+            "cloudsmith_cli.core.api.entitlements.create_entitlement",
+            ["entitlement-token", "create", "acme-org/acme-repo", "--name", "ci"],
+            ["--token", ENTITLEMENT_TOKEN],
+        ),
+        (
+            "cloudsmith_cli.core.api.metrics.get_repository_entitlements_metrics",
+            ["entitlement-token", "metric", "list", "acme-org/acme-repo"],
+            ["--tokens", f"{ENTITLEMENT_TOKEN},{OTHER_ENTITLEMENT_TOKEN}"],
+        ),
     ],
 )
 def test_entitlement_tokens_given_as_options_are_redacted(

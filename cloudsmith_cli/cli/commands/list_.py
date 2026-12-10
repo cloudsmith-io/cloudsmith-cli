@@ -11,7 +11,8 @@ from ...core.api.packages import get_package_format_names_with_distros
 from .. import command, decorators, nouns, utils, validators
 from ..exceptions import handle_api_exceptions
 from ..utils import maybe_spinner
-from . import dependencies, entitlements
+from . import dependencies
+from .entitlement_token import list_entitlement_tokens
 from .main import main
 from .package import list_packages
 from .repos import get as get_repos
@@ -25,7 +26,7 @@ from .repos import get as get_repos
 @click.pass_context
 def list_(ctx, opts):  # pylint: disable=unused-argument
     """
-    List distros, repos, entitlements and dependencies.
+    List distros, repos and dependencies.
 
     See the help for subcommands for more information on each.
     """
@@ -110,14 +111,6 @@ def distros(ctx, opts, package_format):
     utils.pretty_print_list_info(num_results=num_results, suffix=list_suffix)
 
 
-@list_.command(name="entitlements", aliases=["ents"])
-@entitlements.list_entitlements_options
-@functools.wraps(entitlements.list_entitlements)
-@click.pass_context
-def entitlements_(*args, **kwargs):  # pylint: disable=missing-docstring
-    return entitlements.list_entitlements(*args, **kwargs)
-
-
 @list_.command()
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
@@ -152,3 +145,17 @@ nouns.deprecated_alias(
     list_, "packages", list_packages, use="package list", since="1.33.0"
 )
 nouns.deprecated_alias(list_, "pkgs", list_packages, use="package list", since="1.33.0")
+nouns.deprecated_alias(
+    list_,
+    "entitlements",
+    list_entitlement_tokens,
+    use="entitlement-token list",
+    since="1.33.0",
+)
+nouns.deprecated_alias(
+    list_,
+    "ents",
+    list_entitlement_tokens,
+    use="entitlement-token list",
+    since="1.33.0",
+)
