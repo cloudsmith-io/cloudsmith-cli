@@ -252,7 +252,7 @@ commands:
     commands:
       list:
         kind: verb
-        status: moves
+        status: exists
         replaces: [list packages]
       view:
         kind: verb
