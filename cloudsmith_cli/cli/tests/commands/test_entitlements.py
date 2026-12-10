@@ -3,8 +3,8 @@ import httpretty.core
 import pytest
 
 from ....core.pagination import PageInfo
-from ...commands.entitlements import list_ as list_entitlements
-from ...commands.entitlements import print_entitlements
+from ...commands.entitlement_token import list_entitlement_tokens as list_entitlements
+from ...commands.entitlement_token import print_entitlements
 from ...commands.main import main
 from ...config import Options
 from .conftest import FAKE_API_HOST
