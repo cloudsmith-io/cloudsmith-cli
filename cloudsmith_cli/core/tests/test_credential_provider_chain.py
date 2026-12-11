@@ -72,9 +72,10 @@ class TestCredentialProviderChain:
 
     def test_default_chain_order(self):
         chain = CredentialProviderChain()
-        assert len(chain.providers) == 5
+        assert len(chain.providers) == 6
         assert chain.providers[0].name == "cli_flag"
         assert chain.providers[1].name == "env_var"
         assert chain.providers[2].name == "credentials_file"
-        assert chain.providers[3].name == "keyring"
-        assert chain.providers[4].name == "oidc"
+        assert chain.providers[3].name == "netrc"
+        assert chain.providers[4].name == "keyring"
+        assert chain.providers[5].name == "oidc"

@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 REFUSAL_MESSAGE = (
     "Error: Unable to retrieve credentials. "
     "Provide credentials via the CLOUDSMITH_API_KEY environment variable, "
-    "credentials.ini, the system keyring, or an OIDC service. "
+    "credentials.ini, the netrc file, the system keyring, or an OIDC service. "
     "Verify current authentication with `cloudsmith whoami --verbose`."
 )
 

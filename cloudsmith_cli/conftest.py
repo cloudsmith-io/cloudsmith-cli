@@ -46,6 +46,12 @@ def default_keyring_settings():
     core_keyring.configure(core_keyring.KeyringSettings())
 
 
+@pytest.fixture(autouse=True)
+def no_real_netrc(monkeypatch, tmp_path):
+    """Keep the developer's ~/.netrc out of credential resolution."""
+    monkeypatch.setenv("NETRC", str(tmp_path / "netrc"))
+
+
 @pytest.fixture()
 def telemetry_config_dir(monkeypatch, tmp_path_factory):
     """An empty config search path, isolated from the developer's config.ini.

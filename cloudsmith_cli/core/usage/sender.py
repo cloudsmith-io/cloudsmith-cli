@@ -32,10 +32,6 @@ def _post(session, url, body, timeout):
     return 200 <= response.status_code < 300
 
 
-def _no_auth(request):
-    return request
-
-
 def _session(ssl_verify_strict=None):
     from ..session import create_requests_session, get_default_proxy
 
@@ -49,9 +45,6 @@ def _session(ssl_verify_strict=None):
         user_agent=USER_AGENT,
     )
     session.cert = None  # never present the user's API client certificate
-    # Any session auth stops requests adding ~/.netrc credentials; a no-op
-    # keeps trust_env (proxy and CA bundle env vars) working.
-    session.auth = _no_auth
     return session
 
 
