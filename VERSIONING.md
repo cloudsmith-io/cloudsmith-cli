@@ -192,8 +192,9 @@ The CLI checks these sources in order, and uses the first credential that it fin
 1. The `--api-key` option
 2. The `CLOUDSMITH_API_KEY` environment variable
 3. `credentials.ini`
-4. A SAML session stored in the system keyring
-5. [OpenID Connect (OIDC) auto-discovery](https://docs.cloudsmith.com/developer-tools/cli#automatically-discover-oidc-credentials)
+4. The entry for the API host in the netrc file
+5. A SAML session stored in the system keyring
+6. [OpenID Connect (OIDC) auto-discovery](https://docs.cloudsmith.com/developer-tools/cli#automatically-discover-oidc-credentials)
 
 Only a major version can remove a source. A minor release can add a source, or change the order of the sources. `CHANGELOG.md` lists the change under **Changed**, with the old and new order.
 

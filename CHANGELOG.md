@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The netrc file is now a credential source of the CLI. The CLI uses the password of the entry for the API host, or of the `default` entry, as the API key, and sends it to every Cloudsmith host that the command calls. For example, with `machine api.cloudsmith.io login token password <API key>`, the CLI also sends the key to `upload.cloudsmith.io`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. (#699)
+  - The old order of credential sources was: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, a SAML session in the system keyring, OIDC auto-discovery.
+  - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
+  - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
+
 ### Fixed
 
+- `cloudsmith push` no longer fails with `Failed to upload file! (status: 404 - Not Found)` for a file of 100 MiB or more when the API key is only in the netrc file. (#699)
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 
 ## [1.32.2] - 2026-12-04

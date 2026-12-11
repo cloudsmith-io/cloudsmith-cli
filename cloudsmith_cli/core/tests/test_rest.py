@@ -158,6 +158,43 @@ class TestCreateRequestsSession:
 
         assert httpretty.last_request().headers.get("X-Api-Key") == "test-api-key"
 
+    @httpretty.activate(allow_net_connect=False)
+    def test_never_sends_netrc_credentials(self, monkeypatch, tmp_path):
+        """Only the credential chain reads the netrc file, not requests."""
+        api_url = "https://api.example.com/v1/things/"
+        other_url = "https://other.example.com/things/"
+        netrc_file = tmp_path / "netrc"
+        netrc_file.write_text(
+            "machine api.example.com login user password secret\n"
+            "machine other.example.com login user password secret\n"
+        )
+        monkeypatch.setenv("NETRC", str(netrc_file))
+        httpretty.register_uri(
+            httpretty.GET, api_url, status=302, location=other_url, body=""
+        )
+        httpretty.register_uri(httpretty.GET, other_url, body="{}", status=200)
+
+        create_requests_session().get(api_url, timeout=5)
+
+        sent = httpretty.latest_requests()
+        assert [request.headers.get("Host") for request in sent] == [
+            "api.example.com",
+            "other.example.com",
+        ]
+        assert not any("Authorization" in request.headers for request in sent)
+
+    @httpretty.activate(allow_net_connect=False)
+    def test_sends_the_credentials_in_a_url(self):
+        url = "https://api.example.com/v1/things/"
+        httpretty.register_uri(httpretty.GET, url, body="{}", status=200)
+
+        create_requests_session().get(
+            "https://user:secret@api.example.com/v1/things/", timeout=5
+        )
+
+        authorization = httpretty.last_request().headers["Authorization"]
+        assert authorization == "Basic dXNlcjpzZWNyZXQ="
+
     def test_configured_proxy_beats_the_environment_proxy(self, monkeypatch):
         monkeypatch.setenv("HTTPS_PROXY", "http://env-proxy.example.com:3128")
         session = create_requests_session(proxy="http://proxy.example.com:3128")
