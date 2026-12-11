@@ -374,6 +374,7 @@ Give your API key to the CLI in one of these ways:
 
 - Set the `CLOUDSMITH_API_KEY` environment variable: `export CLOUDSMITH_API_KEY=your_key_here`.
 - Put the key into your `credentials.ini` file.
+- Put the key into your netrc file, as the password of the entry for the API host: `machine api.cloudsmith.io login token password your_key_here`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. If the file has no entry for the API host, the CLI uses the `default` entry. The CLI ignores the `login` value and the entries for other hosts.
 - Pass the key to the CLI with the `-k your_key_here` flag.
 
 *Note:* The `cloudsmith login` command and its `cloudsmith token` alias are deprecated. They retrieve your API key with your email address and password, and they will stop working on November 20, 2026, when Cloudsmith disables username and password login. See the [Cloudsmith changelog](https://cloudsmith.com/changelog). After that, both commands fail with a message that explains how to get an API key instead.

@@ -182,7 +182,7 @@ def handle_request(request, credential=None, api_host=None, org=None) -> dict:
 
     if kind in ("login", "logout"):
         # Credentials are resolved from the Cloudsmith CLI's own provider chain
-        # (API key, credentials.ini, keyring, OIDC), so there is nothing for
+        # (API key, credentials.ini, netrc, keyring, OIDC), so there is nothing for
         # `cargo login`/`cargo logout` to store or clear here.
         return _err("operation-not-supported")
 
