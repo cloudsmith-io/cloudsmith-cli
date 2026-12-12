@@ -1,4 +1,4 @@
-FROM astral/uv:0.13.12-alpine3.23@sha256:175115eb984221631cb45232e4f4006edc2fe10ed087f55af035d5d51aaae60d AS build
+FROM astral/uv:0.13.13-alpine3.23@sha256:d5f4719a244ddd549bc32a652ccbece5bb7773507e2d140a1f77092609326dbb AS build
 
 WORKDIR /root/cloudsmith-cli
 
@@ -23,7 +23,7 @@ RUN SETUPTOOLS_SCM_PRETEND_VERSION="${CLOUDSMITH_CLI_VERSION}" \
     uv sync --locked --no-dev --no-editable --group binary --extra all --python "${PYTHON_VERSION}"
 RUN uv run --no-sync pyinstaller --clean --noconfirm packaging/pyinstaller/cloudsmith.spec
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 COPY --from=build /root/cloudsmith-cli/dist/cloudsmith /opt/cloudsmith
 
