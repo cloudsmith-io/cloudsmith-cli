@@ -43,6 +43,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The background fetch may complete while the main thread records a notice.
+_STATE_WRITE_LOCK = threading.Lock()
+
 CACHE_FILE_NAME = "update_check-v{major}.json"
 DEFAULT_INTERVAL_SECONDS = 24 * 60 * 60
 NO_UPDATE_CHECK_ENV = "CLOUDSMITH_NO_UPDATE_CHECK"
@@ -128,14 +131,15 @@ def _write_state(updates: dict[str, Any]) -> None:
     """
     from .cache_utils import atomic_write_json
 
-    path = get_state_file_path()
-    state = read_cached_state()
-    state.update(updates)
-    try:
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        atomic_write_json(path, state)
-    except OSError:
-        logger.debug("Failed to record the update-check state", exc_info=True)
+    with _STATE_WRITE_LOCK:
+        path = get_state_file_path()
+        state = read_cached_state()
+        state.update(updates)
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            atomic_write_json(path, state)
+        except OSError:
+            logger.debug("Failed to record the update-check state", exc_info=True)
 
 
 def record_check(latest_version: str, now: float | None = None) -> None:

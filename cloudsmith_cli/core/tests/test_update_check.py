@@ -377,6 +377,54 @@ class TestNewerVersionKnown:
 
 
 class TestStatePersistence:
+    def test_late_major_lookup_preserves_concurrent_notification(
+        self, state_path, monkeypatch
+    ):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from cloudsmith_cli.core import cache_utils
+
+        _write_state(
+            state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
+        )
+        writing = threading.Event()
+        release = threading.Event()
+        notifying = threading.Event()
+        write = cache_utils.atomic_write_json
+
+        def pause_lookup(path, state):
+            if state.get("global_checked") and "notified_major" not in state:
+                writing.set()
+                assert release.wait(5)
+            write(path, state)
+
+        def notify():
+            notifying.set()
+            update_check.record_notified(now=NOW, new_major_version=NEW_MAJOR)
+
+        monkeypatch.setattr(cache_utils, "atomic_write_json", pause_lookup)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            lookup = pool.submit(update_check.record_new_major, "2.1.0")
+            try:
+                assert writing.wait(5)
+                notice = pool.submit(notify)
+                assert notifying.wait(5)
+                # Without serialization the notification finishes before the
+                # paused write, which then overwrites it with an older snapshot.
+                with pytest.raises(TimeoutError):
+                    notice.result(timeout=0.1)
+            finally:
+                release.set()
+            lookup.result()
+            notice.result()
+
+        state = _read_state(state_path)
+        assert state["last_notified_at"] == NOW
+        assert state["notified_major"] == 2
+        assert state["new_major_version"] == "2.1.0"
+        assert not update_check.new_major_unreported(state, CURRENT_VERSION)
+
     def test_record_check_preserves_notified(self, state_path):
         _write_state(
             state_path,
