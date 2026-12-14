@@ -619,14 +619,25 @@ class TestRunBackgroundCheck:
         assert update_check.VERSION_PROBE_TARGET in session.url
 
 
-def test_failed_new_major_lookup_keeps_the_cached_version(state_path):
+def test_explicit_update_caches_new_major_for_failed_lookup(state_path):
+    session = _FakeSession(version_str=NEWER_VERSION, newest_str=NEW_MAJOR)
+    update_check.fetch_update_manifests(session, "macos-arm64")
+
+    session.newest_fails = True
+    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    assert manifest["version"] == NEWER_VERSION
+    assert new_major == NEW_MAJOR
+    assert update_check.read_cached_state()["new_major_version"] == NEW_MAJOR
+
+
+def test_explicit_update_clears_stale_major_after_successful_lookup(state_path):
     _write_state(
         state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
     )
-    session = _FakeSession(version_str="1.27.0", newest_fails=True)
-    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
-    assert manifest["version"] == "1.27.0"
-    assert new_major == NEW_MAJOR
+    session = _FakeSession(version_str=NEWER_VERSION)
+    _, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    assert new_major is None
+    assert update_check.read_cached_state()["new_major_version"] is None
 
 
 def test_fetch_waits_for_the_command_connection_settings(monkeypatch):
@@ -704,6 +715,11 @@ class TestUpdateActionLines:
     ):
         from cloudsmith_cli.core import installation
 
+        monkeypatch.setattr(
+            installation,
+            "get_version_info",
+            lambda: semver.VersionInfo.parse(CURRENT_VERSION),
+        )
         monkeypatch.setattr(installation, "detect_channel", lambda: channel)
         lines = update_check._update_action_lines(NEWER_VERSION)
         # The command sits alone on the final line (indented) so it copies clean.

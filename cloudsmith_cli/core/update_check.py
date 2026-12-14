@@ -295,6 +295,8 @@ def fetch_update_manifests(
         logger.debug("New major version lookup failed", exc_info=True)
         cached = read_cached_state().get("new_major_version")
         new_major_version = cached if is_higher_major(cached) else None
+    else:
+        record_new_major(new_major_version)
     return manifest, new_major_version
 
 
