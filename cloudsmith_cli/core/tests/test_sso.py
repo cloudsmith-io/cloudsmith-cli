@@ -1,6 +1,7 @@
 """Tests for shared SAML session renewal."""
 
 from datetime import UTC, datetime
+from functools import wraps
 from unittest.mock import MagicMock, call, patch
 
 import httpretty
@@ -49,15 +50,23 @@ def test_named_profile_never_uses_host_only_tokens():
 
 
 @pytest.mark.parametrize("profile", [None, "work"])
-def test_profile_aware_reader_errors_propagate(profile):
+@pytest.mark.parametrize("decorated", [False, True])
+def test_profile_aware_reader_errors_propagate(profile, decorated):
+    calls = []
+
     def broken_reader(host, profile=None):
+        calls.append((host, profile))
         raise TypeError("broken reader")
+
+    if decorated:
+        broken_reader = wraps(lambda host: None)(broken_reader)
 
     with (
         patch("cloudsmith_cli.core.keyring.get_access_token", broken_reader),
         pytest.raises(TypeError, match="broken reader"),
     ):
         renew_sso_session(API_HOST, MagicMock(), profile=profile)
+    assert calls == [(API_HOST, profile)]
 
 
 def test_successful_renewal_stores_rotated_tokens():

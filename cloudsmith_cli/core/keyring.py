@@ -304,7 +304,7 @@ def read_sso_token(getter, api_host, profile):
         # that accepts profile must propagate without a second lookup.
         from inspect import signature
 
-        reader = signature(getter)
+        reader = signature(getter, follow_wrapped=False)
         try:
             reader.bind(api_host, profile=profile)
         except TypeError:
