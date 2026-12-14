@@ -233,6 +233,9 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pyinstaller --clean --noconfirm packaging/pyinstaller/cloudsmith.spec
+          binary=dist/cloudsmith/cloudsmith
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          uv run --no-sync python cloudsmith_cli/core/tests/test_tls.py "$binary"
           mkdir -p out
           case "${ART}" in
             *.zip) (cd dist && 7z a -bso0 "../out/${ART}" cloudsmith) ;;
@@ -259,6 +262,7 @@ jobs:
               python -m pip install --root-user-action=ignore "uv==${UV_VERSION}" >/dev/null
               uv sync --locked --no-dev --no-editable --group binary --extra all
               uv run --no-sync pyinstaller --clean --noconfirm packaging/pyinstaller/cloudsmith.spec
+              uv run --no-sync python cloudsmith_cli/core/tests/test_tls.py dist/cloudsmith/cloudsmith
               tar -czf "out/${ART}" -C dist cloudsmith
             '
 
@@ -285,6 +289,7 @@ jobs:
               dnf install -y gcc binutils file >/dev/null
               uv sync --locked --no-dev --no-editable --group binary --extra all --managed-python --python "${PYTHON_VERSION}"
               uv run --no-sync pyinstaller --clean --noconfirm packaging/pyinstaller/cloudsmith.spec
+              uv run --no-sync python cloudsmith_cli/core/tests/test_tls.py dist/cloudsmith/cloudsmith
               MAXV="$(
                 while IFS= read -r -d "" candidate; do
                   if file "${candidate}" | grep -q ELF; then
