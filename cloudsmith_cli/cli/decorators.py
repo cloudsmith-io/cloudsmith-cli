@@ -985,8 +985,8 @@ MCP_ALL_TOOLS_OPTION = click.option(
     is_flag=True,
     help=(
         "Enable every tool group and ignore mcp_allowed_tools and "
-        "mcp_allowed_tool_groups. Tools that change data or return credentials "
-        "also need --allow-destructive-tools"
+        "mcp_allowed_tool_groups. Tools that change data, return credentials or "
+        "expose verification tokens also need --allow-destructive-tools"
     ),
 )
 
@@ -996,8 +996,8 @@ MCP_ALLOW_DESTRUCTIVE_TOOLS_OPTION = click.option(
     default=False,
     is_flag=True,
     help=(
-        "Allow tools that change data or return credentials in the enabled tool "
-        "groups. Add --all-tools to enable every tool group"
+        "Allow tools that change data, return credentials or expose verification "
+        "tokens in the enabled groups. Add --all-tools to enable every tool group"
     ),
 )
 

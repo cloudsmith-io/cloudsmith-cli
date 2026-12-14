@@ -81,6 +81,13 @@ CREDENTIAL_GROUPS = {
     "user_tokens",
 }
 
+# Only the full v2 policy decision includes the nested verification JWT
+# (PolicyHuggingfaceEvalResult.verify_token). The list summary omits it.
+TOKEN_RETURNING_TOOLS = {
+    "workspaces_policies_simulate_list",
+    "workspaces_policies_decision_logs_v1_retrieve",
+}
+
 SERVER_NAME = "Cloudsmith MCP Server"
 
 # Environment variables that point at a CA bundle (file) or hashed CA directory.
@@ -414,7 +421,9 @@ class DynamicMCPServer:
         allowed_tool = tool.name in self.allowed_tools
 
         if not self.allow_destructive_tools and (
-            tool.is_destructive or CREDENTIAL_GROUPS.intersection(tool_groups)
+            tool.is_destructive
+            or CREDENTIAL_GROUPS.intersection(tool_groups)
+            or tool.name in TOKEN_RETURNING_TOOLS
         ):
             if allowed_tool or allowed_tool_group:
                 self.hidden_allowlisted_tools.append(tool.name)

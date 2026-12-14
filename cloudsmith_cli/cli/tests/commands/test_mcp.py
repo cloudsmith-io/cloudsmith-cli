@@ -385,7 +385,7 @@ WRITE_TOOLS = {
 }
 
 
-def _server_from_spec(spec: dict, **server_kwargs) -> DynamicMCPServer:
+def _server_from_spec(spec: dict, *, v2_spec=None, **server_kwargs) -> DynamicMCPServer:
     api_config = cloudsmith_api.Configuration()
     api_config.host = "https://api.cloudsmith.io"
     api_config.headers = {}
@@ -393,7 +393,7 @@ def _server_from_spec(spec: dict, **server_kwargs) -> DynamicMCPServer:
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         is_v2 = "/v2/" in str(request.url)
-        return httpx2.Response(200, json={"paths": {}} if is_v2 else spec)
+        return httpx2.Response(200, json=(v2_spec or {"paths": {}}) if is_v2 else spec)
 
     with (
         patch("cloudsmith_cli.core.mcp.server.create_ssl_context", return_value=True),
@@ -520,6 +520,46 @@ class TestMCPServerDynamicToolGeneration:
 
         assert set(server.tools) == expected_tools
         assert set(server.hidden_allowlisted_tools) == expected_hidden
+
+    def test_reads_returning_credentials_require_opt_in_across_both_specs(self):
+        # GET responses in the published v1 and v2 specs. A webhook's
+        # secret_header is a header name, and the decision list is a summary.
+        v1 = {
+            "entitlements_read",  # RepositoryToken.token
+            "orgs_services_list",  # Service.key
+            "repos_upstream_maven_read",  # MavenUpstream.auth_secret
+            "user_tokens_list",  # UserAuthenticationToken.key
+        }
+        # The full PolicyDecisionLog can contain a nested
+        # PolicyHuggingfaceEvalResult.verify_token.
+        v2 = {
+            "workspaces_policies_simulate_list",
+            "workspaces_policies_decision_logs_v1_retrieve",
+        }
+        safe = {"webhooks_list", "workspaces_policies_decision_logs_v1_list"}
+
+        def spec(names):
+            return {
+                "paths": {
+                    f"/{name}/": {"get": {"operationId": name}}
+                    for name in sorted(names)
+                }
+            }
+
+        def discover(**options):
+            return _server_from_spec(
+                spec(v1 | {"webhooks_list"}),
+                v2_spec=spec(v2 | {"workspaces_policies_decision_logs_v1_list"}),
+                **options,
+            )
+
+        assert set(discover(force_all_tools=True).tools) == safe
+        allowed = v1 | v2 | safe
+        restricted = discover(allowed_tools=allowed)
+        assert set(restricted.tools) == safe
+        assert set(restricted.hidden_allowlisted_tools) == v1 | v2
+        opted_in = discover(allowed_tools=allowed, allow_destructive_tools=True)
+        assert set(opted_in.tools) == allowed
 
     def test_destructive_opt_in_marks_write_tools_destructive(self):
         server = _server_from_spec(MUTATING_SPEC, allow_destructive_tools=True)
