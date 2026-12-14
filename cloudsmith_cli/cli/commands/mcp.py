@@ -97,9 +97,7 @@ def list_tools(
     ):
         tools = mcp_server.list_tools()
 
-    warn_hidden_tools(
-        mcp_server, "run `cloudsmith mcp list_tools --allow-destructive-tools`"
-    )
+    warn_hidden_tools(mcp_server)
 
     if not use_stderr:
         click.secho("OK", fg="green", err=use_stderr)
@@ -138,9 +136,7 @@ def list_groups(
     ):
         groups = mcp_server.list_groups()
 
-    warn_hidden_tools(
-        mcp_server, "run `cloudsmith mcp list_groups --allow-destructive-tools`"
-    )
+    warn_hidden_tools(mcp_server)
 
     if not use_stderr:
         click.secho("OK", fg="green", err=use_stderr)
@@ -153,7 +149,10 @@ def list_groups(
     print_groups(groups)
 
 
-def warn_hidden_tools(mcp_server: server.DynamicMCPServer, fix: str) -> None:
+def warn_hidden_tools(
+    mcp_server: server.DynamicMCPServer,
+    fix: str = "repeat the same command with `--allow-destructive-tools`, keeping your other options",
+) -> None:
     """Warn on stderr about allowlisted tools that need --allow-destructive-tools."""
     hidden = mcp_server.hidden_allowlisted_tools
     if not hidden:

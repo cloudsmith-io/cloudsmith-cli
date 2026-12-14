@@ -319,11 +319,11 @@ class TestMCPHiddenToolsWarning:
             ),
             (
                 list_tools,
-                "Fix: run `cloudsmith mcp list_tools --allow-destructive-tools`",
+                "Fix: repeat the same command with `--allow-destructive-tools`, keeping your other options",
             ),
             (
                 list_groups,
-                "Fix: run `cloudsmith mcp list_groups --allow-destructive-tools`",
+                "Fix: repeat the same command with `--allow-destructive-tools`, keeping your other options",
             ),
         ],
     )
