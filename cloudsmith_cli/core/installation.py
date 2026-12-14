@@ -244,11 +244,19 @@ def upgrade_instruction(channel):
     )
 
 
-def upgrade_guidance(channel, new_major_version=None):
+def upgrade_guidance(channel, new_major_version=None, *, global_checked=False):
     """Return package-manager guidance and the command, if available."""
     if channel == CHANNEL_HOMEBREW and new_major_version:
         return (
             f"Homebrew only offers the newer major release ({new_major_version}).",
+            None,
+        )
+    if channel == CHANNEL_HOMEBREW and not global_checked:
+        return (
+            (
+                "Could not check the latest major version. Homebrew may upgrade "
+                "across major versions. Run `cloudsmith update` again later."
+            ),
             None,
         )
     command = upgrade_instruction(channel)

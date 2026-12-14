@@ -127,24 +127,26 @@ def update(ctx, opts, assume_yes):
         )
 
     session = opts.session
-    manifest, new_major = _fetch_manifest(opts, session, target)
+    manifest, new_major, global_checked = _fetch_manifest(opts, session, target)
     latest = manifest["version"]
 
     # Stamp both timestamps regardless of the outcome: the user has just run an
     # explicit check, so the background notice's daily re-nag is disarmed.
-    update_check.record_checked_and_notified(latest, new_major_version=new_major)
+    update_check.record_checked_and_notified(
+        latest, new_major_version=new_major, global_checked=global_checked
+    )
 
     data = {"current_version": current, "latest_version": latest, "channel": channel}
     if new_major:
         data["new_major_version"] = new_major
 
-    _update_in_major(opts, session, manifest, data, assume_yes)
+    _update_in_major(opts, session, manifest, data, assume_yes, global_checked)
     if new_major and not utils.should_use_stderr(opts):
         click.echo("\n".join(update_check.new_major_lines(new_major)))
         update_check.record_notified(new_major_version=new_major)
 
 
-def _update_in_major(opts, session, manifest, data, assume_yes):
+def _update_in_major(opts, session, manifest, data, assume_yes, global_checked):
     """Update the CLI in the running major version, or tell how to update it."""
     current = data["current_version"]
     latest = data["latest_version"]
@@ -163,7 +165,9 @@ def _update_in_major(opts, session, manifest, data, assume_yes):
         return
 
     if channel != installation.CHANNEL_STANDALONE:
-        intro, instruction = installation.upgrade_guidance(channel, new_major)
+        intro, instruction = installation.upgrade_guidance(
+            channel, new_major, global_checked=global_checked
+        )
         changelog = installation.changelog_url(latest)
         if instruction:
             data["upgrade_command"] = instruction

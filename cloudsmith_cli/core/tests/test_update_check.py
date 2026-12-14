@@ -405,7 +405,9 @@ class TestStatePersistence:
             last_notified_at=2.0,
             latest_version=OLDER_VERSION,
         )
-        update_check.record_checked_and_notified(NEWER_VERSION, now=NOW)
+        update_check.record_checked_and_notified(
+            NEWER_VERSION, now=NOW, global_checked=True
+        )
         state = _read_state(state_path)
         assert state["last_checked_at"] == NOW
         assert state["last_notified_at"] == NOW
@@ -414,7 +416,9 @@ class TestStatePersistence:
     def test_record_checked_and_notified_disarms_notice(self, state_path):
         # After an explicit check the background notice must stay silent:
         # last_notified_at is not < last_checked_at.
-        update_check.record_checked_and_notified(NEWER_VERSION, now=NOW)
+        update_check.record_checked_and_notified(
+            NEWER_VERSION, now=NOW, global_checked=True
+        )
         assert update_check.should_notify() is False
 
     def test_read_missing_file_returns_none(self, state_path):
@@ -622,14 +626,19 @@ class TestRunBackgroundCheck:
 @pytest.mark.parametrize("newest", ["", "invalid", None])
 def test_failed_global_lookup_preserves_explicit_update_major(state_path, newest):
     session = _FakeSession(version_str=NEWER_VERSION, newest_str=NEW_MAJOR)
-    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
     update_check.record_checked_and_notified(
-        manifest["version"], new_major_version=new_major
+        manifest["version"], new_major_version=new_major, global_checked=checked
     )
 
     session.newest = newest
     session.newest_fails = newest is None
-    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
+    assert checked is False
     assert manifest["version"] == NEWER_VERSION
     assert new_major == NEW_MAJOR
 
@@ -642,10 +651,13 @@ def test_explicit_update_clears_stale_major_after_successful_lookup(state_path):
         state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
     )
     session = _FakeSession(version_str=NEWER_VERSION)
-    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
+    assert checked is True
     assert new_major is None
     update_check.record_checked_and_notified(
-        manifest["version"], new_major_version=new_major
+        manifest["version"], new_major_version=new_major, global_checked=checked
     )
     assert update_check.read_cached_state()["new_major_version"] is None
 
@@ -731,7 +743,7 @@ class TestUpdateActionLines:
             lambda: semver.VersionInfo.parse(CURRENT_VERSION),
         )
         monkeypatch.setattr(installation, "detect_channel", lambda: channel)
-        lines = update_check._update_action_lines(NEWER_VERSION)
+        lines = update_check._update_action_lines(NEWER_VERSION, global_checked=True)
         # The command sits alone on the final line (indented) so it copies clean.
         assert lines[0] == "To update, run:"
         assert lines[-1] == f"  {command}"
@@ -777,6 +789,26 @@ class TestFinishAndNotify:
         assert "new version" in err.lower()
         assert NEWER_VERSION in err
         assert _read_state(state_path)["last_notified_at"] == NOW + 1
+
+    def test_failed_global_check_withholds_homebrew_command(
+        self, state_path, capsys, monkeypatch
+    ):
+        from cloudsmith_cli.core import installation
+
+        monkeypatch.setattr(
+            installation, "detect_channel", lambda: installation.CHANNEL_HOMEBREW
+        )
+        update_check.record_new_major(None)
+        session = _FakeSession(version_str=NEWER_VERSION, newest_fails=True)
+        _, new_major, checked = update_check.fetch_update_manifests(
+            session, "macos-arm64"
+        )
+        assert new_major is None and checked is False
+        update_check.run_background_check(session, now=NOW)
+        update_check._finish_and_notify(None, self._Opts(), "list", now=NOW + 1)
+        err = capsys.readouterr().err
+        assert "Could not check the latest major version" in err
+        assert "brew upgrade" not in err
 
     def test_new_major_is_suggested_not_installed(self, state_path, capsys):
         from cloudsmith_cli.core import installation

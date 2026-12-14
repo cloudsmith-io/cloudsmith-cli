@@ -5,7 +5,7 @@ State lives in a small JSON file for each major version, with two timestamps,
 the last-seen version, a higher major version, if one exists, and the major
 version that a notice last reported:
 ``{last_checked_at, last_notified_at, latest_version, new_major_version,
-notified_major}``.
+global_checked, notified_major}``.
 
 Two rhythms run off it, deliberately decoupled:
 
@@ -145,12 +145,20 @@ def record_check(latest_version: str, now: float | None = None) -> None:
     cache-confirmed newer version re-arms the daily check without a fetch.
     """
     now = time.time() if now is None else now
-    _write_state({"last_checked_at": now, "latest_version": latest_version})
+    # The background thread may exit before the second lookup completes.
+    # Do not let an earlier successful check enable an unbounded upgrade.
+    _write_state(
+        {
+            "last_checked_at": now,
+            "latest_version": latest_version,
+            "global_checked": False,
+        }
+    )
 
 
 def record_new_major(new_major_version: str | None) -> None:
     """Record the higher major version that a check found, or None."""
-    _write_state({"new_major_version": new_major_version})
+    _write_state({"new_major_version": new_major_version, "global_checked": True})
 
 
 def record_notified(
@@ -171,6 +179,7 @@ def record_checked_and_notified(
     latest_version: str,
     now: float | None = None,
     *,
+    global_checked: bool,
     new_major_version: str | None = None,
 ) -> None:
     """Record both timestamps and both release channels in a single write.
@@ -188,6 +197,7 @@ def record_checked_and_notified(
             "last_notified_at": now,
             "latest_version": latest_version,
             "new_major_version": new_major_version,
+            "global_checked": global_checked,
         }
     )
 
@@ -287,8 +297,8 @@ def fetch_new_major_version(session: "requests.Session", target: str) -> str | N
 
 def fetch_update_manifests(
     session: "requests.Session", target: str
-) -> tuple[dict[str, str], str | None]:
-    """Return the newest manifest of the running major, and a higher major version.
+) -> tuple[dict[str, str], str | None, bool]:
+    """Return the scoped manifest, any newer major and whether the global check succeeded.
 
     A failure to read the higher major version does not stop the update. The
     result is then the higher major version of the last check.
@@ -302,7 +312,8 @@ def fetch_update_manifests(
         logger.debug("New major version lookup failed", exc_info=True)
         cached = read_cached_state().get("new_major_version")
         new_major_version = cached if is_higher_major(cached) else None
-    return manifest, new_major_version
+        return manifest, new_major_version, False
+    return manifest, new_major_version, True
 
 
 def run_background_check(session: "requests.Session", now: float | None = None) -> None:
@@ -472,7 +483,10 @@ def notice_suppressed(
 
 
 def _update_action_lines(
-    latest_version: str, new_major_version: str | None = None
+    latest_version: str,
+    new_major_version: str | None = None,
+    *,
+    global_checked: bool = False,
 ) -> list[str]:
     """Return the "how to update" lines for the current install channel.
 
@@ -492,7 +506,9 @@ def _update_action_lines(
             "Download the build and replace your install:",
             f"  {installation.release_url(latest_version)}",
         ]
-    intro, command = installation.upgrade_guidance(channel, new_major_version)
+    intro, command = installation.upgrade_guidance(
+        channel, new_major_version, global_checked=global_checked
+    )
     return [intro, f"  {command}"] if command else [intro]
 
 
@@ -517,6 +533,8 @@ def print_update_notice(
     latest_version: str | None,
     new_major_version: str | None = None,
     report_new_major: bool = False,
+    *,
+    global_checked: bool = False,
 ) -> None:
     """Print the "an update is available" notice on stderr."""
     import click
@@ -531,7 +549,9 @@ def print_update_notice(
                 f"{version.get_version()} -> {latest_version}."
             ),
             f"See what's changed: {installation.changelog_url(latest_version)}",
-            *_update_action_lines(latest_version, new_major_version),
+            *_update_action_lines(
+                latest_version, new_major_version, global_checked=global_checked
+            ),
         ]
     if report_new_major:
         lines += new_major_lines(new_major_version)
@@ -579,7 +599,10 @@ def _finish_and_notify(
     new_major_version = state.get("new_major_version")
     report_new_major = new_major_unreported(state)
     print_update_notice(
-        state.get("latest_version"), new_major_version, report_new_major
+        state.get("latest_version"),
+        new_major_version,
+        report_new_major,
+        global_checked=state.get("global_checked") is True,
     )
     record_notified(now, new_major_version if report_new_major else None)
 

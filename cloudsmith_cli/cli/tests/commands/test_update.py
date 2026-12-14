@@ -35,6 +35,7 @@ def invoke_update(
     manifest=None,
     self_update_supported=True,
     new_major=None,
+    global_checked=True,
 ):
     """Invoke the update command with all external effects mocked."""
     manifest = manifest or _manifest(latest)
@@ -61,7 +62,7 @@ def invoke_update(
         stack.enter_context(
             patch(
                 f"{_MOD}.update_check.fetch_update_manifests",
-                return_value=(manifest, new_major),
+                return_value=(manifest, new_major, global_checked),
             )
         )
         record = stack.enter_context(
@@ -84,7 +85,9 @@ class TestUpToDate:
         )
         assert result.exit_code == 0
         assert "up to date" in result.output
-        record.assert_called_once_with(CURRENT, new_major_version=None)
+        record.assert_called_once_with(
+            CURRENT, new_major_version=None, global_checked=True
+        )
         self_update.assert_not_called()
 
     def test_up_to_date_json(self, runner):
@@ -108,7 +111,9 @@ class TestPackageManagerChannel:
         assert result.exit_code == 0
         assert 'pip install --upgrade "cloudsmith-cli<2"' in result.output
         assert installation.changelog_url(NEWER) in result.output
-        record.assert_called_once_with(NEWER, new_major_version=None)
+        record.assert_called_once_with(
+            NEWER, new_major_version=None, global_checked=True
+        )
         self_update.assert_not_called()
 
     @pytest.mark.windows
@@ -143,7 +148,9 @@ class TestNewMajor:
         suggestion = f"Cloudsmith CLI {NEW_MAJOR} is available"
         assert result.output.index(status) < result.output.index(suggestion)
         assert "up to date" not in result.output
-        record.assert_called_once_with(CURRENT, new_major_version=NEW_MAJOR)
+        record.assert_called_once_with(
+            CURRENT, new_major_version=NEW_MAJOR, global_checked=True
+        )
         record.notified.assert_called_once_with(new_major_version=NEW_MAJOR)
         self_update.assert_not_called()
 
@@ -160,6 +167,27 @@ class TestNewMajor:
         )
         assert "brew upgrade" not in result.output
 
+    @pytest.mark.parametrize("as_json", [True, False])
+    def test_homebrew_withholds_command_when_global_check_fails(self, runner, as_json):
+        result, record, _ = invoke_update(
+            runner,
+            channel=installation.CHANNEL_HOMEBREW,
+            latest=NEWER,
+            global_checked=False,
+            args=["-F", "json"] if as_json else [],
+        )
+        assert result.exit_code == 0, result.output
+        record.assert_called_once_with(
+            NEWER, new_major_version=None, global_checked=False
+        )
+        if as_json:
+            data = json.loads(result.output)["data"]
+            assert data["latest_version"] == NEWER
+            assert "upgrade_command" not in data
+        else:
+            assert "Could not check the latest major version" in result.output
+            assert "brew upgrade" not in result.output
+
     def test_homebrew_json_omits_cross_major_command(self, runner):
         result, record, self_update = invoke_update(
             runner,
@@ -172,7 +200,9 @@ class TestNewMajor:
         assert payload["latest_version"] == NEWER
         assert payload["new_major_version"] == NEW_MAJOR
         assert "upgrade_command" not in payload
-        record.assert_called_once_with(NEWER, new_major_version=NEW_MAJOR)
+        record.assert_called_once_with(
+            NEWER, new_major_version=NEW_MAJOR, global_checked=True
+        )
         record.notified.assert_not_called()
         self_update.assert_not_called()
 
@@ -187,7 +217,9 @@ class TestStandaloneSelfUpdate:
         )
         assert result.exit_code == 0
         assert f"now at version {NEWER}" in result.output
-        record.assert_called_once_with(NEWER, new_major_version=None)
+        record.assert_called_once_with(
+            NEWER, new_major_version=None, global_checked=True
+        )
         self_update.assert_called_once()
 
     def test_prompt_declined(self, runner):
@@ -220,7 +252,7 @@ class TestStandaloneSelfUpdate:
             stack.enter_context(
                 patch(
                     f"{_MOD}.update_check.fetch_update_manifests",
-                    return_value=(manifest, None),
+                    return_value=(manifest, None, True),
                 )
             )
             stack.enter_context(
@@ -267,7 +299,7 @@ class TestStandaloneSelfUpdate:
             stack.enter_context(
                 patch(
                     f"{_MOD}.update_check.fetch_update_manifests",
-                    return_value=(manifest, "3.0.0"),
+                    return_value=(manifest, "3.0.0", True),
                 )
             )
             stack.enter_context(
@@ -333,7 +365,9 @@ class TestChecksRegardlessOfState:
         _result, record, _su = invoke_update(
             runner, channel=installation.CHANNEL_PIP, latest=CURRENT
         )
-        record.assert_called_once_with(CURRENT, new_major_version=None)
+        record.assert_called_once_with(
+            CURRENT, new_major_version=None, global_checked=True
+        )
 
     def test_standalone_without_target_errors(self, runner):
         result, _record, self_update = invoke_update(
@@ -371,7 +405,7 @@ class TestChecksRegardlessOfState:
             fetch = stack.enter_context(
                 patch(
                     f"{_MOD}.update_check.fetch_update_manifests",
-                    return_value=(_manifest(NEWER), None),
+                    return_value=(_manifest(NEWER), None, True),
                 )
             )
             result = runner.invoke(update, [], catch_exceptions=False)
@@ -396,7 +430,7 @@ def test_ssl_settings_reach_the_session(runner):
         stack.enter_context(
             patch(
                 f"{_MOD}.update_check.fetch_update_manifests",
-                return_value=(_manifest(CURRENT), None),
+                return_value=(_manifest(CURRENT), None, True),
             )
         )
         result = runner.invoke(
