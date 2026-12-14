@@ -619,14 +619,21 @@ class TestRunBackgroundCheck:
         assert update_check.VERSION_PROBE_TARGET in session.url
 
 
-def test_explicit_update_caches_new_major_for_failed_lookup(state_path):
+@pytest.mark.parametrize("newest", ["", "invalid", None])
+def test_failed_global_lookup_preserves_explicit_update_major(state_path, newest):
     session = _FakeSession(version_str=NEWER_VERSION, newest_str=NEW_MAJOR)
-    update_check.fetch_update_manifests(session, "macos-arm64")
+    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    update_check.record_checked_and_notified(
+        manifest["version"], new_major_version=new_major
+    )
 
-    session.newest_fails = True
+    session.newest = newest
+    session.newest_fails = newest is None
     manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
     assert manifest["version"] == NEWER_VERSION
     assert new_major == NEW_MAJOR
+
+    update_check.run_background_check(session)
     assert update_check.read_cached_state()["new_major_version"] == NEW_MAJOR
 
 
@@ -635,8 +642,11 @@ def test_explicit_update_clears_stale_major_after_successful_lookup(state_path):
         state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
     )
     session = _FakeSession(version_str=NEWER_VERSION)
-    _, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
+    manifest, new_major = update_check.fetch_update_manifests(session, "macos-arm64")
     assert new_major is None
+    update_check.record_checked_and_notified(
+        manifest["version"], new_major_version=new_major
+    )
     assert update_check.read_cached_state()["new_major_version"] is None
 
 

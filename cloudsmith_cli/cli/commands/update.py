@@ -132,7 +132,7 @@ def update(ctx, opts, assume_yes):
 
     # Stamp both timestamps regardless of the outcome: the user has just run an
     # explicit check, so the background notice's daily re-nag is disarmed.
-    update_check.record_checked_and_notified(latest)
+    update_check.record_checked_and_notified(latest, new_major_version=new_major)
 
     data = {"current_version": current, "latest_version": latest, "channel": channel}
     if new_major:

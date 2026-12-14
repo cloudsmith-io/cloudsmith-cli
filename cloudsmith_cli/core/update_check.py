@@ -167,8 +167,13 @@ def record_notified(
     _write_state(state)
 
 
-def record_checked_and_notified(latest_version: str, now: float | None = None) -> None:
-    """Stamp both timestamps and the latest version in a single write.
+def record_checked_and_notified(
+    latest_version: str,
+    now: float | None = None,
+    *,
+    new_major_version: str | None = None,
+) -> None:
+    """Record both timestamps and both release channels in a single write.
 
     Used by the ``update`` command, which performs its own check on every run
     regardless of the cache. Advancing ``last_notified_at`` alongside
@@ -182,6 +187,7 @@ def record_checked_and_notified(latest_version: str, now: float | None = None) -
             "last_checked_at": now,
             "last_notified_at": now,
             "latest_version": latest_version,
+            "new_major_version": new_major_version,
         }
     )
 
@@ -220,7 +226,7 @@ def fetch_latest_manifest(
 
     ``session`` is the shared requests session (so proxy/CA/user-agent settings
     apply and redirects are followed). Raises ``requests.RequestException`` on
-    network failure and ``ValueError`` if the manifest has no ``version``.
+    network failure and ``ValueError`` if the manifest lacks a valid ``version``.
     With ``major``, the manifest is the highest release of that major version.
     """
     url = manifest_url(target, major)
@@ -229,7 +235,8 @@ def fetch_latest_manifest(
     manifest = parse_manifest(response.text)
     if "version" not in manifest:
         raise ValueError(f"no version field in manifest from {url}")
-    if major is not None and version.parse_version(manifest["version"]).major != major:
+    release = version.parse_version(manifest["version"])
+    if major is not None and release.major != major:
         raise ValueError(
             f"expected a {major}.x release from {url}, got {manifest['version']}"
         )
@@ -295,8 +302,6 @@ def fetch_update_manifests(
         logger.debug("New major version lookup failed", exc_info=True)
         cached = read_cached_state().get("new_major_version")
         new_major_version = cached if is_higher_major(cached) else None
-    else:
-        record_new_major(new_major_version)
     return manifest, new_major_version
 
 

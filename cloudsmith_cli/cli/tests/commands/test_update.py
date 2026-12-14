@@ -84,7 +84,7 @@ class TestUpToDate:
         )
         assert result.exit_code == 0
         assert "up to date" in result.output
-        record.assert_called_once_with(CURRENT)
+        record.assert_called_once_with(CURRENT, new_major_version=None)
         self_update.assert_not_called()
 
     def test_up_to_date_json(self, runner):
@@ -108,7 +108,7 @@ class TestPackageManagerChannel:
         assert result.exit_code == 0
         assert 'pip install --upgrade "cloudsmith-cli<2"' in result.output
         assert installation.changelog_url(NEWER) in result.output
-        record.assert_called_once_with(NEWER)
+        record.assert_called_once_with(NEWER, new_major_version=None)
         self_update.assert_not_called()
 
     @pytest.mark.windows
@@ -143,7 +143,7 @@ class TestNewMajor:
         suggestion = f"Cloudsmith CLI {NEW_MAJOR} is available"
         assert result.output.index(status) < result.output.index(suggestion)
         assert "up to date" not in result.output
-        record.assert_called_once_with(CURRENT)
+        record.assert_called_once_with(CURRENT, new_major_version=NEW_MAJOR)
         record.notified.assert_called_once_with(new_major_version=NEW_MAJOR)
         self_update.assert_not_called()
 
@@ -172,6 +172,7 @@ class TestNewMajor:
         assert payload["latest_version"] == NEWER
         assert payload["new_major_version"] == NEW_MAJOR
         assert "upgrade_command" not in payload
+        record.assert_called_once_with(NEWER, new_major_version=NEW_MAJOR)
         record.notified.assert_not_called()
         self_update.assert_not_called()
 
@@ -186,7 +187,7 @@ class TestStandaloneSelfUpdate:
         )
         assert result.exit_code == 0
         assert f"now at version {NEWER}" in result.output
-        record.assert_called_once_with(NEWER)
+        record.assert_called_once_with(NEWER, new_major_version=None)
         self_update.assert_called_once()
 
     def test_prompt_declined(self, runner):
@@ -332,7 +333,7 @@ class TestChecksRegardlessOfState:
         _result, record, _su = invoke_update(
             runner, channel=installation.CHANNEL_PIP, latest=CURRENT
         )
-        record.assert_called_once_with(CURRENT)
+        record.assert_called_once_with(CURRENT, new_major_version=None)
 
     def test_standalone_without_target_errors(self, runner):
         result, _record, self_update = invoke_update(
