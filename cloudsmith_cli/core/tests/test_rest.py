@@ -474,6 +474,25 @@ class TestSSLSystemTrustStore:
         proxy_context = conn.proxy_config.ssl_context
         assert isinstance(proxy_context, truststore.SSLContext) is uses_truststore
 
+    @pytest.mark.windows
+    @pytest.mark.parametrize("trusted", [True, False])
+    def test_http_forwarding_verifies_https_proxy(self, tls_server, trusted):
+        proxy, ca_bundle = tls_server
+        with create_requests_session(
+            ssl_system_trust_store=True, proxy=proxy, retries=0
+        ) as session:
+            session.trust_env = False
+            # The loopback server answers the forwarded GET directly.
+            url = "http://127.0.0.1:1/"
+            if trusted:
+                response = session.get(url, verify=ca_bundle, timeout=10)
+                assert response.json()["detail"] == "local TLS test"
+            else:
+                with pytest.raises(
+                    requests.exceptions.ProxyError, match="SSLCertVerificationError"
+                ):
+                    session.get(url, timeout=10)
+
     def test_https_proxy_with_a_bad_ca_bundle_raises_a_requests_error(self, tmp_path):
         bad_bundle = tmp_path / "bad.pem"
         bad_bundle.write_text("not a certificate\n")
