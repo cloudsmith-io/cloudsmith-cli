@@ -308,4 +308,5 @@ def test_cli_install_shows_the_next_steps(home):
     )
 
     assert result.exit_code == 0, result.output
-    assert "yarn plugin runtime" in result.output
+    assert "yarn plugin runtime" in result.stdout
+    assert "Warning: The Yarn credential helper is in early access." in result.stderr

@@ -45,7 +45,7 @@ from cloudsmith_cli.credential_helpers.yarn.installer import YarnInstaller
 
 from ....core.session import create_requests_session
 from ....credential_helpers.docker.installer import DockerInstaller
-from ... import utils
+from ... import early_access, utils
 from ...decorators import (
     common_api_auth_options,
     common_cli_config_options,
@@ -304,6 +304,7 @@ def _terraform_workspace_next_steps(helper_args: tuple[str, ...]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("install", cls=TrackedCommand)
 @click.argument("helper")
 @click.option(
@@ -518,6 +519,7 @@ def install_cmd(
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("uninstall", cls=TrackedCommand)
 @click.argument("helper")
 @click.option(
