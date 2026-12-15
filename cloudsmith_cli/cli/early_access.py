@@ -62,6 +62,12 @@ class _Value:
     def spelling(self):
         return f"{_spelling(self.param)} {self.expected}"
 
+    def matches(self, parsed) -> bool:
+        """Click nests tuples when a multiple option also takes several values."""
+        if isinstance(parsed, tuple):
+            return any(self.matches(item) for item in parsed)
+        return parsed == self.expected
+
 
 def value(parameter: str, expected: str, *, what: str | None = None):
     """Mark one choice of an option or argument by its Click parameter name."""
@@ -153,9 +159,8 @@ def warn_for_command(ctx: click.Context) -> None:
     current = ctx
     while current is not None:
         for choice in getattr(current.command, "early_access_values", ()):
-            if (
-                choice.param in current.command.get_params(current)
-                and current.params.get(choice.param.name) == choice.expected
+            if choice.param in current.command.get_params(current) and choice.matches(
+                current.params.get(choice.param.name)
             ):
                 warn(choice.what, ctx=ctx)
         for param in current.command.params:

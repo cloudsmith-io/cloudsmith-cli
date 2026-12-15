@@ -352,3 +352,32 @@ def test_marked_value_of_closed_option_is_silent(cli, monkeypatch):
     monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.33")
     assert "[EARLY ACCESS] --layout wide" in invoke(cli, "render", "--help").stdout
     assert "`--layout wide` is in early access" in invoke(cli, "render").stderr
+
+
+def test_marked_value_matches_repeated_options_and_variadic_arguments(cli):
+    @early_access.value("layout", "wide")
+    @early_access.value("kinds", "raw")
+    @cli.command()
+    @click.option("--layout", multiple=True)
+    @click.argument("kinds", nargs=-1)
+    def render(layout, kinds):
+        pass
+
+    options = ("--layout", "standard", "--layout", "wide", "--layout", "wide")
+    assert invoke(cli, "render", "--layout", "wider", "straw").stderr == ""
+    assert invoke(cli, "render", *options, "summary", "raw", "raw").stderr == (
+        "Warning: `KINDS raw` is in early access.\n"
+        "Warning: `--layout wide` is in early access.\n"
+    )
+    assert invoke(cli, "-F", "json", "render", *options, "raw").stderr == ""
+
+
+def test_marked_value_matches_a_repeated_pair(cli):
+    @early_access.value("pair", "wide")
+    @cli.command()
+    @click.option("--pair", multiple=True, nargs=2)
+    def render(pair):
+        pass
+
+    result = invoke(cli, "render", "--pair", "a", "standard", "--pair", "b", "wide")
+    assert result.stderr == "Warning: `--pair wide` is in early access.\n"
