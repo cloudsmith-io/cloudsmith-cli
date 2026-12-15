@@ -306,6 +306,7 @@ def _terraform_workspace_next_steps(helper_args: tuple[str, ...]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "nuget", what="The NuGet credential provider")
 @early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("install", cls=TrackedCommand)
 @click.argument("helper")
@@ -525,6 +526,7 @@ def install_cmd(
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "nuget", what="The NuGet credential provider")
 @early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("uninstall", cls=TrackedCommand)
 @click.argument("helper")

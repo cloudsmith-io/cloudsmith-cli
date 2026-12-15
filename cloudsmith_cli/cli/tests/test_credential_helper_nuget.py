@@ -151,6 +151,7 @@ def _run_cli(runner, args, *messages, command=nuget, encoding="utf-8") -> list[d
         patch.object(PluginSession, "_send", feed.record(PluginSession._send)),
     ):
         result = runner.invoke(command, args=args, input=stdin, catch_exceptions=False)
+    assert "is in early access" not in result.stderr
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
@@ -843,6 +844,7 @@ def test_install_command_keeps_install_time_settings(runner, bin_dir):
     )
 
     assert result.exit_code == 0, result.output
+    assert "Warning: The NuGet credential provider is in early access." in result.stderr
     assert (bin_dir / LAUNCHER).read_text() == (
         "#!/usr/bin/env sh\nexport CLOUDSMITH_WORKSPACE=acme\n"
         'exec cloudsmith credential-helper nuget -- "$@"\n'
