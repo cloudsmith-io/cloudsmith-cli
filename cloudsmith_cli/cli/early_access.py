@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import click
 from click.core import ParameterSource
 
-from . import deprecation
+from . import deprecation, utils
 
 LABEL = "[EARLY ACCESS]"
 _DEFER_WARNING = "_cloudsmith_defer_early_access_warning"
@@ -24,7 +24,7 @@ def mark(*, what: str | None = None):
 
     def decorator(command):
         if not isinstance(command, EarlyAccessCommand):
-            raise TypeError("Apply @mark above a Cloudsmith command or group decorator")
+            raise TypeError("Apply @mark above a command or group decorator")
         command.early_access = _Mark(what)
         return command
 
@@ -107,7 +107,7 @@ def value(parameter: str, expected: str, *, what: str | None = None):
 
     def decorator(command):
         if not isinstance(command, EarlyAccessCommand):
-            raise TypeError("Apply @value above the command or group decorator")
+            raise TypeError("Apply @value above a command or group decorator")
         param = next((p for p in command.params if p.name == parameter), None)
         if param is None:
             raise ValueError(f"No parameter {parameter!r} on {command.name}")
@@ -173,7 +173,7 @@ def warn_for_command(ctx: click.Context) -> None:
         _is_help(ctx)
         or getattr(ctx.command, "machine_readable", False)
         or ctx.params.get("json") is True  # authenticate --json
-        or deprecation.json_output_requested(ctx)
+        or utils.json_output_requested(ctx)
     ):
         return
 
