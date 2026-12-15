@@ -26,7 +26,6 @@ jobs:
       id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
-      early-access: ${{ steps.early-access.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,18 +57,6 @@ jobs:
           test "${GITHUB_REF_NAME}" = "v${SCM_VERSION}"
           echo "version=${SCM_VERSION}" >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/uv-sync
-        with:
-          args: --no-dev
-
-      - id: early-access
-        name: Check early access deadlines
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          CLOUDSMITH_FEATURE_VERSION: ${{ steps.version.outputs.version }}
-        run: uv run --no-sync python .github/scripts/check_early_access.py
-
   binaries:
     name: Binaries
     needs: validate
@@ -93,6 +80,8 @@ jobs:
 
   python-distributions:
     needs: validate
+    outputs:
+      early-access: ${{ steps.early-access.outputs.manifest }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -122,6 +111,14 @@ jobs:
         uses: ./.github/actions/uv-sync
         with:
           args: --group release
+
+      - id: early-access
+        name: Check early access deadlines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CLOUDSMITH_FEATURE_VERSION: ${{ needs.validate.outputs.version }}
+        run: uv run --no-sync python .github/scripts/check_early_access.py
 
       - name: Build and validate once
         env:
@@ -264,7 +261,7 @@ jobs:
 
       - name: Stage verified assets on a draft release
         env:
-          EARLY_ACCESS: ${{ needs.validate.outputs.early-access }}
+          EARLY_ACCESS: ${{ needs.python-distributions.outputs.early-access }}
         run: |
           set -euo pipefail
           test -n "${EARLY_ACCESS}"
