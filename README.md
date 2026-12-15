@@ -570,6 +570,10 @@ To downgrade failures to a warning (the package is still uploaded, and a copy-pa
    ```
 
 
+## MCP server
+
+Start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`.
+
 ## Telemetry
 
 The CLI sends two kinds of data to Cloudsmith, to help us fix errors and improve the CLI:

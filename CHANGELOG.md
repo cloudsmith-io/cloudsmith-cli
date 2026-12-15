@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- You can now start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`, so it can be listed in MCP registries that use `uvx`.
+
 ### Fixed
 
 - `cloudsmith push` now sends the full file again when it retries an upload after a server error. It also sends the full file again after a 307 or 308 redirect from the upload host. Before, the second request sent an empty body and the upload failed with a read timeout or stopped responding.
