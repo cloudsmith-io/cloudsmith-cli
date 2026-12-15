@@ -381,3 +381,30 @@ def test_marked_value_matches_a_repeated_pair(cli):
 
     result = invoke(cli, "render", "--pair", "a", "standard", "--pair", "b", "wide")
     assert result.stderr == "Warning: `--pair wide` is in early access.\n"
+
+
+@pytest.mark.parametrize(
+    "kind, expected, other, matching",
+    [
+        (int, "42", "4", "042"),
+        (float, "1.5", "2.5", "1.50"),
+        (bool, "true", "no", "yes"),
+        (
+            click.Choice(["Small", "Wide"], case_sensitive=False),
+            "wide",
+            "small",
+            "WIDE",
+        ),
+        (click.Choice([1, 2]), "2", "1", "2"),
+    ],
+)
+def test_selected_value_uses_click_conversion(cli, kind, expected, other, matching):
+    @early_access.value("size", expected)
+    @cli.command()
+    @click.option("--size", type=kind, multiple=True)
+    def report(size):
+        pass
+
+    assert invoke(cli, "report", "--size", other).stderr == ""
+    result = invoke(cli, "report", "--size", other, "--size", matching)
+    assert result.stderr == f"Warning: `--size {expected}` is in early access.\n"

@@ -62,11 +62,30 @@ class _Value:
     def spelling(self):
         return f"{_spelling(self.param)} {self.expected}"
 
-    def matches(self, parsed) -> bool:
-        """Click nests tuples when a multiple option also takes several values."""
-        if isinstance(parsed, tuple):
-            return any(self.matches(item) for item in parsed)
-        return parsed == self.expected
+    def matches(self, ctx: click.Context) -> bool:
+        """Compare like types without opening files or running user callbacks."""
+        kind = self.param.type
+        expected: object = self.expected
+        if isinstance(
+            kind,
+            (
+                click.Choice,
+                click.types.IntParamType,
+                click.types.FloatParamType,
+                click.types.BoolParamType,
+                click.types.UUIDParameterType,
+                click.DateTime,
+            ),
+        ):
+            expected = kind.convert(self.expected, self.param, ctx)
+
+        def contains(parsed):
+            # Click nests tuples when a multiple option takes several values.
+            if isinstance(parsed, tuple):
+                return any(contains(item) for item in parsed)
+            return parsed == expected
+
+        return contains(ctx.params.get(self.param.name))
 
 
 def value(parameter: str, expected: str, *, what: str | None = None):
@@ -160,7 +179,7 @@ def warn_for_command(ctx: click.Context) -> None:
     while current is not None:
         for choice in getattr(current.command, "early_access_values", ()):
             if choice.param in current.command.get_params(current) and choice.matches(
-                current.params.get(choice.param.name)
+                current
             ):
                 warn(choice.what, ctx=ctx)
         for param in current.command.params:
