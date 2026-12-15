@@ -408,3 +408,26 @@ def test_selected_value_uses_click_conversion(cli, kind, expected, other, matchi
     assert invoke(cli, "report", "--size", other).stderr == ""
     result = invoke(cli, "report", "--size", other, "--size", matching)
     assert result.stderr == f"Warning: `--size {expected}` is in early access.\n"
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_mixed_tuple_converts_the_mark_for_each_position(cli, repeat):
+    @early_access.value("pair", "42")
+    @early_access.value("pair", "wide")
+    @cli.command()
+    @click.option(
+        "--pair",
+        type=(click.Choice(["Small", "Wide"], case_sensitive=False), int),
+        multiple=repeat,
+    )
+    def render(pair):
+        pass
+
+    prefix = ("--pair", "Small", "1") if repeat else ()
+    assert invoke(cli, "render", "--pair", "Small", "1").stderr == ""
+    assert invoke(cli, "render", *prefix, "--pair", "Small", "042").stderr == (
+        "Warning: `--pair 42` is in early access.\n"
+    )
+    assert invoke(cli, "render", *prefix, "--pair", "WIDE", "1").stderr == (
+        "Warning: `--pair wide` is in early access.\n"
+    )

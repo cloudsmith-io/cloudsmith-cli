@@ -64,7 +64,29 @@ class _Value:
 
     def matches(self, ctx: click.Context) -> bool:
         """Compare like types without opening files or running user callbacks."""
+        parsed = ctx.params.get(self.param.name)
+        if parsed is None:
+            return False
+        if self.param.multiple:
+            return any(self._matches_one(item, ctx) for item in parsed)
+        return self._matches_one(parsed, ctx)
+
+    def _matches_one(self, parsed, ctx: click.Context) -> bool:
         kind = self.param.type
+        if isinstance(kind, click.Tuple):
+            # A string may only be valid for one position of a mixed tuple.
+            for part, item in zip(kind.types, parsed, strict=True):
+                try:
+                    if self._matches_scalar(part, item, ctx):
+                        return True
+                except click.BadParameter:
+                    continue
+            return False
+        if isinstance(parsed, tuple):
+            return any(self._matches_scalar(kind, item, ctx) for item in parsed)
+        return self._matches_scalar(kind, parsed, ctx)
+
+    def _matches_scalar(self, kind, parsed, ctx: click.Context) -> bool:
         expected: object = self.expected
         if isinstance(
             kind,
@@ -78,14 +100,7 @@ class _Value:
             ),
         ):
             expected = kind.convert(self.expected, self.param, ctx)
-
-        def contains(parsed):
-            # Click nests tuples when a multiple option takes several values.
-            if isinstance(parsed, tuple):
-                return any(contains(item) for item in parsed)
-            return parsed == expected
-
-        return contains(ctx.params.get(self.param.name))
+        return parsed == expected
 
 
 def value(parameter: str, expected: str, *, what: str | None = None):
