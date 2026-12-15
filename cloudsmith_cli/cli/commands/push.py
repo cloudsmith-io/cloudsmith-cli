@@ -1144,7 +1144,7 @@ def create_push_handlers():
         has_additional_params = len(kwargs) > 0
 
         help_text = f"""
-            Push/upload a new {key.capitalize()} package upstream.
+            Push/upload a new {key.capitalize()} package to a repository.
             """
 
         if has_additional_params:

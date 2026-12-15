@@ -333,3 +333,11 @@ def test_push_non_skills_format_rejects_directory(runner, tmp_path):
     assert result.exit_code == 2, result.output
     assert "is a directory" in result.output
     assert "--compress" not in result.output
+
+
+def test_push_skills_help_says_it_uploads_to_a_repository(runner):
+    result = runner.invoke(main, ["push", "skills", "--help"], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    assert "package to a repository" in result.output
+    assert "upstream" not in result.output.split("Options:")[0]
