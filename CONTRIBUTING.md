@@ -51,32 +51,27 @@ A build between two tags reports a development version of the previous release (
 
 ## Early access
 
-Add an entry to `EARLY_ACCESS` in `cloudsmith_cli/cli/early_access.py` for each feature.
-
-```python
-EARLY_ACCESS: list[EarlyAccess] = [
-    EarlyAccess(id="example", what="`cloudsmith example`"),
-    EarlyAccess(id="fast", what="`--fast`"),
-]
-```
-
-In the command module, reference the entry by its ID.
+Put `@early_access.mark()` above a command or group decorator. A group mark covers all descendants. Replace `@click.option` with `@early_access.option` for one flag or option. To mark only one choice, use `@early_access.value` with the Click parameter name and the selected string.
 
 ```python
 from cloudsmith_cli.cli import early_access
 
-@early_access.mark("example")  # above the command or group decorator
+@early_access.mark()
 @main.command()
 def example(): ...
 
+@early_access.value("layout", "wide")
 @main.command()
-@early_access.option("--fast", feature="fast", is_flag=True, help="Skip slow checks.")
-def check(fast): ...
+@early_access.option("--fast", is_flag=True, help="Skip slow checks.")
+@click.option("--layout", type=click.Choice(["standard", "wide"]))
+def report(fast, layout): ...
 ```
 
-The decorators add `[EARLY ACCESS]` to help and warn on use. A group mark covers all its commands. An option warns only when supplied. If a feature is selected by an argument, call `early_access.warn("id")` in the command when that argument is used. Record the feature under **Added** in `CHANGELOG.md` and use that release date to track the [six-month limit](./VERSIONING.md#early-access).
+The decorators label help and warn once per feature. The warning uses the canonical command path or option spelling. Pass `what="Report export"` to override the displayed name. For commands that always write JSON or speak a protocol, set `machine_readable=True` on their command decorator.
 
-For commands that always write JSON or speak a protocol, set `machine_readable=True` on the command decorator to keep early access warnings out of the protocol.
+Record the feature under **Added** in `CHANGELOG.md`. Each tagged release attaches an automatically generated `early-access.json` mapping each declaration to its first release tag. The release workflow checks GitHub publication dates and blocks a release on or after the [six-month deadline](./VERSIONING.md#early-access) in UTC. A closed feature gate postpones tracking until the feature ships. Aliases and warning text do not affect the date. Renaming a command path, option or choice starts a new entry.
+
+Decide before tagging the release. To graduate a feature, delete its mark or value decorator, or change `early_access.option` back to `click.option` and remove any `what` override. Otherwise remove the feature. Update the changelog in either case.
 
 ## Releasing
 

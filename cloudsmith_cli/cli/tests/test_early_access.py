@@ -8,38 +8,20 @@ from click.testing import CliRunner
 from .. import deprecation, early_access
 from ..command import AliasGroup
 from ..decorators import common_cli_output_options
-from ..feature_gate import FEATURE_VERSION_ENVVAR, gate
+from ..feature_gate import FEATURE_VERSION_ENVVAR, gate, gate_option
 from ..usage_capture import TrackedGroup
 
-EXAMPLE = early_access.EarlyAccess(id="example", what="`cloudsmith example`")
-FLAG = early_access.EarlyAccess(id="flag", what="`--preview`")
 WARNING = "Warning: `cloudsmith example` is in early access.\n"
 
 
-def test_registry_has_unique_ids_and_complete_entries():
-    entries = early_access.EARLY_ACCESS
-    assert len({entry.id for entry in entries}) == len(entries)
-    for entry in entries:
-        assert entry.id and entry.what
-        assert early_access.get(entry.id) is entry
-
-
-@pytest.mark.parametrize("lookup", [early_access.mark, early_access.warn])
-def test_unknown_feature_fails(lookup):
-    with pytest.raises(KeyError, match="missing"):
-        lookup("missing")
-
-
 @pytest.fixture
-def cli(monkeypatch, telemetry_config_dir):
-    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE, FLAG])
-
+def cli(telemetry_config_dir):
     @click.group(cls=AliasGroup)
     @common_cli_output_options
     def root(opts):
         pass
 
-    @early_access.mark("example")
+    @early_access.mark()
     @root.group(cls=AliasGroup, help="Try a feature.", short_help="Try it.")
     def example():
         pass
@@ -54,14 +36,14 @@ def cli(monkeypatch, telemetry_config_dir):
         """Run this example."""
         click.echo(opts.output)
 
-    @early_access.mark("example")
+    @early_access.mark()
     @root.command(aliases=["demo"], help="Explicit command help.")
     def direct():
-        early_access.warn("example")
+        early_access.warn("`cloudsmith direct`")
         click.echo("done")
 
     @root.command()
-    @early_access.option("--preview", feature="flag", is_flag=True, help="Try it.")
+    @early_access.option("--preview", is_flag=True, help="Try it.")
     @common_cli_output_options
     def stable(opts, preview):
         click.echo(opts.output)
@@ -96,7 +78,7 @@ def test_mark_warns_once_per_run_even_via_alias(cli):
     for name in ("direct", "demo"):
         result = invoke(cli, name, env={deprecation.SUPPRESS_ENVVAR: "1"})
         assert result.stdout == "done\n"
-        assert result.stderr == WARNING
+        assert result.stderr == "Warning: `cloudsmith direct` is in early access.\n"
 
 
 def test_group_mark_covers_descendants_only(cli):
@@ -107,17 +89,14 @@ def test_group_mark_covers_descendants_only(cli):
     assert invoke(cli, "stable").stderr == ""
 
 
-def test_child_mark_takes_precedence_over_the_group(cli, monkeypatch):
-    child = early_access.EarlyAccess(id="child", what="`cloudsmith example child`")
-    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE, FLAG, child])
-
-    @early_access.mark("child")
+def test_child_mark_takes_precedence_over_the_group(cli):
+    @early_access.mark()
     @cli.commands["example"].command(name="child")
     def child_command():
         pass
 
     result = invoke(cli, "example", "child")
-    assert result.stderr == WARNING.replace(EXAMPLE.what, child.what)
+    assert result.stderr == "Warning: `cloudsmith example child` is in early access.\n"
 
 
 @pytest.mark.parametrize("output", ["json", "pretty_json"])
@@ -148,7 +127,7 @@ def test_option_help_and_warning(cli):
 
 def test_group_option_waits_for_the_leaf_output_format(cli):
     @cli.group(cls=AliasGroup)
-    @early_access.option("--preview", feature="flag", is_flag=True)
+    @early_access.option("--preview", is_flag=True)
     def group(preview):
         pass
 
@@ -167,7 +146,7 @@ def test_group_option_waits_for_the_leaf_output_format(cli):
 
 def test_gate_keeps_marked_command_hidden_until_release(cli, monkeypatch):
     @gate(since="1.33")
-    @early_access.mark("example")
+    @early_access.mark()
     @cli.command()
     def upcoming():
         """Upcoming command."""
@@ -176,12 +155,12 @@ def test_gate_keeps_marked_command_hidden_until_release(cli, monkeypatch):
     assert "upcoming" not in invoke(cli, "--help").stdout
     monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.33")
     assert "[EARLY ACCESS] Upcoming command." in invoke(cli, "--help").stdout
-    assert invoke(cli, "upcoming").stderr == WARNING
+    assert invoke(cli, "upcoming").stderr == WARNING.replace("example", "upcoming")
 
 
 def test_mark_requires_a_command(cli):
     with pytest.raises(TypeError, match="above"):
-        early_access.mark("example")(lambda: None)
+        early_access.mark()(lambda: None)
 
 
 def test_completion_is_silent(cli):
@@ -200,14 +179,14 @@ def test_completion_is_silent(cli):
 
 @pytest.mark.parametrize("name", sorted(deprecation.CREDENTIAL_HELPER_RUNTIMES))
 def test_package_manager_commands_are_silent(cli, name):
-    @early_access.mark("example")
+    @early_access.mark()
     @cli.group(name="credential-helper", cls=TrackedGroup)
     def helper():
         pass
 
     @helper.command(name=name)
     def runtime():
-        early_access.warn("flag")
+        early_access.warn("Protocol")
         click.echo("protocol")
 
     result = invoke(cli, "credential-helper", name)
@@ -221,7 +200,7 @@ def test_group_mark_labels_inherited_command_rows(cli):
 
 
 def test_forwarded_command_does_not_warn_under_another_name(cli):
-    @early_access.mark("example")
+    @early_access.mark()
     @cli.command()
     @common_cli_output_options
     def target(opts):
@@ -233,7 +212,7 @@ def test_forwarded_command_does_not_warn_under_another_name(cli):
         ctx.forward(target)
 
     assert invoke(cli, "source").stderr == ""
-    assert invoke(cli, "target").stderr == WARNING
+    assert invoke(cli, "target").stderr == WARNING.replace("example", "target")
 
 
 @pytest.mark.parametrize("path", [("domains", "list"), ("mcp", "start")])
@@ -242,8 +221,8 @@ def test_machine_readable_commands_are_quiet(path, monkeypatch):
 
     group = main.get_command(click.Context(main), path[0])
     command = group.commands[path[1]]
-    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE])
-    monkeypatch.setattr(group, "early_access", EXAMPLE)
+    monkeypatch.setattr(group, "early_access", None)
+    early_access.mark()(group)
     monkeypatch.setattr(group, "callback", None)
     monkeypatch.setattr(command, "callback", lambda **kwargs: click.echo("{}"))
     result = invoke(group, path[1])
@@ -252,13 +231,13 @@ def test_machine_readable_commands_are_quiet(path, monkeypatch):
 
 
 def test_legacy_json_flag_is_quiet(cli):
-    @early_access.mark("example")
+    @early_access.mark()
     @cli.command()
     @click.option("--json", is_flag=True)
     def report(json):
         click.echo("{}" if json else "done")
 
-    assert invoke(cli, "report").stderr == WARNING
+    assert invoke(cli, "report").stderr == WARNING.replace("example", "report")
     assert invoke(cli, "report", "--json").stderr == ""
 
 
@@ -267,18 +246,19 @@ def test_group_value_warning_waits_for_selected_command(cli):
     @click.option("--layout")
     def group(layout):
         if layout == "wide":
-            early_access.warn("example")
+            early_access.warn("`--layout wide`")
 
     @group.command()
     @common_cli_output_options
     def run(opts):
         click.echo(opts.output)
 
+    expected = "Warning: `--layout wide` is in early access.\n"
     path = ("group", "--layout", "wide", "run")
-    assert invoke(cli, *path).stderr == WARNING
+    assert invoke(cli, *path).stderr == expected
     assert invoke(cli, *path, "--help").stderr == ""
     assert invoke(cli, *path, "-F", "json").stderr == ""
-    assert invoke(cli, "-F", "json", *path, "-F", "pretty").stderr == WARNING
+    assert invoke(cli, "-F", "json", *path, "-F", "pretty").stderr == expected
     assert invoke(cli, "group", "run").stderr == ""
 
 
@@ -286,8 +266,89 @@ def test_group_value_warning_waits_for_selected_command(cli):
 def test_marked_root_help_is_quiet(args, monkeypatch, telemetry_config_dir):
     from ..commands.main import main
 
-    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE])
-    monkeypatch.setattr(main, "early_access", EXAMPLE)
+    monkeypatch.setattr(main, "early_access", None)
+    early_access.mark()(main)
     result = invoke(main, *args, env={"CI": "1"})
     assert "[EARLY ACCESS]" in result.stdout
-    assert WARNING not in result.stderr
+    assert "is in early access" not in result.stderr
+
+
+def test_canonical_paths_distinguish_repeated_names_and_ignore_aliases(cli):
+    for name in ("tags", "domains"):
+
+        @cli.group(name=name, cls=AliasGroup, aliases=[name[:2]])
+        def parent():
+            pass
+
+        @early_access.mark()
+        @parent.command(name="list", aliases=["ls"])
+        def list_items():
+            pass
+
+        result = invoke(cli, name[:2], "ls")
+        assert (
+            result.stderr == f"Warning: `cloudsmith {name} list` is in early access.\n"
+        )
+
+
+def test_option_prefers_long_spelling_even_when_default_is_supplied(cli):
+    @cli.command()
+    @early_access.option("-n", "--limit", type=int, default=10)
+    def report(limit):
+        click.echo(limit)
+
+    assert invoke(cli, "report").stderr == ""
+    for spelling in ("-n", "--limit"):
+        assert invoke(cli, "report", spelling, "10").stderr == (
+            "Warning: `--limit` is in early access.\n"
+        )
+
+
+def test_shared_warning_name_is_optional_and_deduplicated(cli):
+    @early_access.mark(what="Report export")
+    @cli.command()
+    @early_access.option("--pdf", what="Report export", is_flag=True)
+    def export(pdf):
+        pass
+
+    assert invoke(cli, "export", "--pdf").stderr == (
+        "Warning: Report export is in early access.\n"
+    )
+
+
+def test_mark_one_option_value_and_one_argument_value(cli):
+    @early_access.value("layout", "wide")
+    @early_access.value("kind", "raw", what="Raw reports")
+    @cli.command()
+    @click.option("--layout", type=click.Choice(["wide", "standard"]))
+    @click.argument("kind", type=click.Choice(["raw", "summary"]))
+    def render(layout, kind):
+        click.echo(kind)
+
+    help_text = invoke(cli, "render", "--help").stdout
+    assert "[EARLY ACCESS] --layout wide" in help_text
+    assert "[EARLY ACCESS] KIND raw" in help_text
+    assert invoke(cli, "render", "--layout", "standard", "summary").stderr == ""
+    assert invoke(cli, "render", "--layout", "wide", "summary").stderr == (
+        "Warning: `--layout wide` is in early access.\n"
+    )
+    assert invoke(cli, "render", "raw").stderr == (
+        "Warning: Raw reports is in early access.\n"
+    )
+    with pytest.raises(ValueError, match="unknown"):
+        early_access.value("unknown", "raw")(render)
+
+
+def test_marked_value_of_closed_option_is_silent(cli, monkeypatch):
+    @early_access.value("layout", "wide")
+    @cli.command()
+    @gate_option("--layout", since="1.33", default="wide")
+    def render(layout):
+        click.echo(layout)
+
+    monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.32")
+    assert "[EARLY ACCESS]" not in invoke(cli, "render", "--help").stdout
+    assert invoke(cli, "render").stderr == ""
+    monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.33")
+    assert "[EARLY ACCESS] --layout wide" in invoke(cli, "render", "--help").stdout
+    assert "`--layout wide` is in early access" in invoke(cli, "render").stderr

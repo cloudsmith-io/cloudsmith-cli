@@ -26,6 +26,7 @@ jobs:
       id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      early-access: ${{ steps.early-access.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +57,18 @@ jobs:
           [[ "${SCM_VERSION}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           test "${GITHUB_REF_NAME}" = "v${SCM_VERSION}"
           echo "version=${SCM_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/uv-sync
+        with:
+          args: --no-dev
+
+      - id: early-access
+        name: Check early access deadlines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CLOUDSMITH_FEATURE_VERSION: ${{ steps.version.outputs.version }}
+        run: uv run --no-sync python .github/scripts/check_early_access.py
 
   binaries:
     name: Binaries
@@ -250,9 +263,13 @@ jobs:
         run: bash source/.github/scripts/verify-provenance.sh
 
       - name: Stage verified assets on a draft release
+        env:
+          EARLY_ACCESS: ${{ needs.validate.outputs.early-access }}
         run: |
           set -euo pipefail
-          ASSETS=("proof/attestation.json")
+          test -n "${EARLY_ACCESS}"
+          printf '%s\n' "${EARLY_ACCESS}" > early-access.json
+          ASSETS=(early-access.json "proof/attestation.json")
           SUM_ARCHIVES=()
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
@@ -661,6 +678,7 @@ jobs:
             esac
           done
           EXPECTED+=("SHA256SUMS")
+          EXPECTED+=("early-access.json")
           EXPECTED+=("cloudsmith-cli-release-key.asc")
           EXPECTED+=("cloudsmith_cli-${VERSION}.tar.gz")
           EXPECTED+=("cloudsmith_cli-${VERSION}-py3-none-any.whl")

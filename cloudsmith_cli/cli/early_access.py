@@ -13,61 +13,79 @@ _DEFER_WARNING = "_cloudsmith_defer_early_access_warning"
 _PENDING_WARNINGS = "_cloudsmith_pending_early_access_warnings"
 
 
-@dataclass(frozen=True, kw_only=True)
-class EarlyAccess:
-    """A feature ID and the name to display in its warning."""
+@dataclass(frozen=True)
+class _Mark:
+    """An explicit command mark, optionally overriding the inferred name."""
 
-    id: str
-    what: str
-
-
-EARLY_ACCESS: list[EarlyAccess] = []
+    what: str | None
 
 
-def get(feature_id: str) -> EarlyAccess:
-    """Look up a feature, failing on a misspelled id even in help text."""
-    for entry in EARLY_ACCESS:
-        if entry.id == feature_id:
-            return entry
-    raise KeyError(f"No early access feature with id {feature_id!r}")
-
-
-def mark(feature_id: str):
+def mark(*, what: str | None = None):
     """Mark a Click command or group, above its command decorator."""
-    entry = get(feature_id)
 
     def decorator(command):
         if not isinstance(command, EarlyAccessCommand):
             raise TypeError("Apply @mark above a Cloudsmith command or group decorator")
-        command.early_access = entry
+        command.early_access = _Mark(what)
         return command
 
     return decorator
 
 
 class EarlyAccessOption(click.Option):
-    """An option whose help and warning refer to the same entry."""
+    """Label an option in help and use its long spelling in the warning."""
 
-    def __init__(self, *args, entry: EarlyAccess, help=None, **kwargs):
+    def __init__(self, *args, what=None, help=None, **kwargs):
         super().__init__(*args, help=f"{LABEL} {help or ''}".rstrip(), **kwargs)
-        self.entry = entry
+        self.spelling = _spelling(self)
+        self.what = what or f"`{self.spelling}`"
 
 
-def option(*param_decls, feature: str, **attrs):
+def option(*param_decls, what: str | None = None, **attrs):
     """Like click.option, with an early access label and a warning on use."""
-    return click.option(
-        *param_decls, cls=EarlyAccessOption, entry=get(feature), **attrs
-    )
+    return click.option(*param_decls, cls=EarlyAccessOption, what=what, **attrs)
 
 
-def warn(feature_id: str, ctx: click.Context | None = None) -> None:
-    """Warn once when a command or option uses this feature."""
-    entry = get(feature_id)
+def _spelling(param: click.Parameter) -> str:
+    if isinstance(param, click.Option):
+        return next((opt for opt in param.opts if opt.startswith("--")), param.opts[0])
+    return param.human_readable_name
+
+
+@dataclass(frozen=True)
+class _Value:
+    param: click.Parameter
+    expected: str
+    what: str
+
+    @property
+    def spelling(self):
+        return f"{_spelling(self.param)} {self.expected}"
+
+
+def value(parameter: str, expected: str, *, what: str | None = None):
+    """Mark one choice of an option or argument by its Click parameter name."""
+
+    def decorator(command):
+        if not isinstance(command, EarlyAccessCommand):
+            raise TypeError("Apply @value above the command or group decorator")
+        param = next((p for p in command.params if p.name == parameter), None)
+        if param is None:
+            raise ValueError(f"No parameter {parameter!r} on {command.name}")
+        choice = _Value(param, expected, what or f"`{_spelling(param)} {expected}`")
+        command.early_access_values += (choice,)
+        return command
+
+    return decorator
+
+
+def warn(what: str, ctx: click.Context | None = None) -> None:
+    """Warn once for a feature, for example a particular argument value."""
     ctx = ctx or click.get_current_context(silent=True)
     if ctx is not None and ctx.invoked_subcommand is not None:
         # A group callback may select a feature by value. Its child can
         # still request help or override the group's output format.
-        ctx.meta.setdefault(_PENDING_WARNINGS, []).append(feature_id)
+        ctx.meta.setdefault(_PENDING_WARNINGS, []).append(what)
         return
     # Some commands always emit a protocol document. Authenticate also
     # accepts the legacy --json flag independently of -F.
@@ -79,7 +97,7 @@ def warn(feature_id: str, ctx: click.Context | None = None) -> None:
         return
     if deprecation.json_output_requested(ctx):
         return
-    deprecation.warn_once(f"Warning: {entry.what} is in early access.", ctx=ctx)
+    deprecation.warn_once(f"Warning: {what} is in early access.", ctx=ctx)
 
 
 def _is_help(ctx: click.Context) -> bool:
@@ -95,14 +113,21 @@ def _is_help(ctx: click.Context) -> bool:
     )
 
 
-def _command_entry(ctx: click.Context | None) -> EarlyAccess | None:
+def _command_mark(ctx: click.Context | None) -> tuple[click.Context, _Mark] | None:
     """The nearest mark wins, including one on an enclosing group."""
     while ctx is not None:
         entry = getattr(ctx.command, "early_access", None)
         if entry is not None:
-            return entry
+            return ctx, entry
         ctx = ctx.parent
     return None
+
+
+def _command_path(ctx: click.Context) -> str:
+    """Use declared names, never aliases, abbreviated spellings or argument values."""
+    if ctx.parent is None:
+        return "cloudsmith"
+    return f"{_command_path(ctx.parent)} {ctx.command.name}"
 
 
 def defer_warning(callback):
@@ -119,27 +144,34 @@ def warn_for_command(ctx: click.Context) -> None:
     # wrapper. Only warn for the command the user selected.
     if ctx.parent is not None and ctx.parent.invoked_subcommand is None:
         return
-    for feature_id in ctx.meta.pop(_PENDING_WARNINGS, ()):
-        warn(feature_id, ctx=ctx)
-    entry = _command_entry(ctx)
-    if entry is not None:
-        warn(entry.id, ctx=ctx)
+    for what in ctx.meta.pop(_PENDING_WARNINGS, ()):
+        warn(what, ctx=ctx)
+    if marked := _command_mark(ctx):
+        owner, entry = marked
+        warn(entry.what or f"`{_command_path(owner)}`", ctx=ctx)
 
     current = ctx
     while current is not None:
+        for choice in getattr(current.command, "early_access_values", ()):
+            if (
+                choice.param in current.command.get_params(current)
+                and current.params.get(choice.param.name) == choice.expected
+            ):
+                warn(choice.what, ctx=ctx)
         for param in current.command.params:
             if not isinstance(param, EarlyAccessOption):
                 continue
             source = current.get_parameter_source(param.name)
             if source not in (None, ParameterSource.DEFAULT):
-                warn(param.entry.id, ctx=ctx)
+                warn(param.what, ctx=ctx)
         current = current.parent
 
 
 class EarlyAccessCommand(click.Command):
     """Label help and warn when the final command runs."""
 
-    early_access: EarlyAccess | None = None
+    early_access: _Mark | None = None
+    early_access_values: tuple[_Value, ...] = ()
 
     def __init__(self, *args, machine_readable=False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -158,14 +190,20 @@ class EarlyAccessCommand(click.Command):
         parent = click.get_current_context(silent=True)
         if parent is not None and not isinstance(parent.command, click.Group):
             parent = parent.parent
-        if self.early_access is None and _command_entry(parent) is None:
+        if self.early_access is None and _command_mark(parent) is None:
             return super().get_short_help_str(limit)
         text = super().get_short_help_str(limit - len(LABEL) - 1)
         return f"{LABEL} {text}".rstrip()
 
     def format_help_text(self, ctx, formatter):
-        if _command_entry(ctx) is not None:
+        if _command_mark(ctx) is not None:
             formatter.write_paragraph()
             with formatter.indentation():
                 formatter.write_text(LABEL)
         super().format_help_text(ctx, formatter)
+        for choice in self.early_access_values:
+            if choice.param not in self.get_params(ctx):
+                continue
+            formatter.write_paragraph()
+            with formatter.indentation():
+                formatter.write_text(f"{LABEL} {choice.spelling}")

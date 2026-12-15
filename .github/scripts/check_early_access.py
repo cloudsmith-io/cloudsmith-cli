@@ -1,0 +1,114 @@
+# Copyright 2026 Cloudsmith Ltd
+"""Block a release when a marked feature reaches six calendar months."""
+
+import calendar
+import json
+import os
+import re
+import subprocess
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import click
+
+from cloudsmith_cli.cli import early_access
+from cloudsmith_cli.cli.commands.main import main
+
+
+def features(command, path="cloudsmith", parent=None):
+    """Walk visible Click declarations once, independent of aliases and wording."""
+    ctx = click.Context(command, parent=parent, info_name=command.name)
+    if command.early_access:
+        yield path
+    for param in command.params:
+        if isinstance(param, early_access.EarlyAccessOption):
+            yield f"{path} {param.spelling}"
+    for choice in command.early_access_values:
+        if choice.param in command.get_params(ctx):
+            yield f"{path} {choice.spelling}"
+    if isinstance(command, click.Group):
+        for name in command.list_commands(ctx):
+            child = command.get_command(ctx, name)
+            if child is not None and child.name == name and not child.hidden:
+                yield from features(child, f"{path} {name}", ctx)
+
+
+def deadline(start: date) -> date:
+    """Clamp to the last day when the target month is shorter."""
+    year, month = divmod(start.month - 1 + 6, 12)
+    last = calendar.monthrange(start.year + year, month + 1)[1]
+    return date(start.year + year, month + 1, min(start.day, last))
+
+
+def manifest(active, previous, published, tag, today):
+    """Keep the original tag for each feature that is still in early access."""
+    result = {}
+    expired = []
+    for name in sorted(active):
+        first = previous.get(name, tag)
+        result[name] = first
+        if first == tag:
+            continue
+        if first not in published:
+            raise SystemExit(f"Cannot verify the first release of {name}: {first}")
+        due = deadline(published[first])
+        if today >= due:
+            expired.append(f"{name} (first shipped in {first}, decision due {due})")
+    if expired:
+        raise SystemExit(
+            "Graduate or remove these early access features before releasing:\n"
+            + "\n".join(expired)
+        )
+    return result
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True)
+
+
+def history(tag):
+    """Use published releases on this branch, excluding drafts and other lines."""
+    rows = output(
+        "gh",
+        "api",
+        "--paginate",
+        "repos/{owner}/{repo}/releases?per_page=100",
+        "--jq",
+        ".[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at] | @tsv",
+    )
+    published = {}
+    for line in rows.splitlines():
+        name, timestamp = line.split("\t")
+        if re.fullmatch(r"v\d+\.\d+\.\d+", name):
+            published[name] = datetime.fromisoformat(timestamp).astimezone(UTC).date()
+
+    tags = output("git", "tag", "--merged", "HEAD", "--sort=-version:refname", "v*")
+    for previous in tags.splitlines():
+        if previous == tag or previous not in published:
+            continue
+        # Releases before this check existed have no manifest. For later
+        # releases a missing asset must fail the check, never reset the clock.
+        if not output(
+            "git",
+            "ls-tree",
+            "--name-only",
+            previous,
+            "--",
+            ".github/scripts/check_early_access.py",
+        ):
+            break
+        data = output(
+            "gh", "release", "download", previous, "-p", "early-access.json", "-O", "-"
+        )
+        return json.loads(data), published
+    return {}, published
+
+
+if __name__ == "__main__":
+    release = os.environ["GITHUB_REF_NAME"]
+    active = set(features(main))
+    previous, published = history(release) if active else ({}, {})
+    report = manifest(active, previous, published, release, datetime.now(UTC).date())
+    print(json.dumps(report, indent=2))
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
+        print(f"manifest={json.dumps(report)}", file=outputs)
