@@ -1,4 +1,5 @@
 import json
+from importlib.metadata import distribution
 from unittest.mock import patch
 
 import pytest
@@ -10,6 +11,20 @@ from ...commands.main import main
 
 
 class TestMainCommand:
+    @pytest.mark.parametrize("name", ["cloudsmith", "cloudsmith-cli"])
+    def test_installed_console_script(self, name):
+        """Both names in the installed package run the same CLI."""
+        scripts = distribution("cloudsmith-cli").entry_points.select(
+            group="console_scripts"
+        )
+        assert scripts[name].load() is main
+
+    @pytest.mark.parametrize("name", ["cloudsmith-cli", "cloudsmith-cli.exe"])
+    def test_package_alias_shows_cloudsmith_in_usage(self, runner, name):
+        result = runner.invoke(main, ["mcp", "--help"], prog_name=name)
+        assert result.exit_code == 0
+        assert result.output.startswith("Usage: cloudsmith mcp ")
+
     @pytest.mark.parametrize("option", ["-V", "--version"])
     def test_main_version(self, runner, option):
         """Test the output of `cloudsmith --version`."""
@@ -186,7 +201,7 @@ class TestMainUpdateNotice:
         result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "9.9.9" in result.output
-        assert installation.RELEASES_LATEST_URL in result.output
+        assert "releases/tag/v9.9.9" in result.output
         assert "cloudsmith update" not in result.output
 
     def test_notice_prints_package_manager_command(
@@ -203,7 +218,7 @@ class TestMainUpdateNotice:
         result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "9.9.9" in result.output
-        assert "pip install --upgrade cloudsmith-cli" in result.output
+        assert 'pip install --upgrade "cloudsmith-cli<2"' in result.output
         assert "cloudsmith update" not in result.output
 
     def test_no_check_update_flag_suppresses(self, runner, state_file):

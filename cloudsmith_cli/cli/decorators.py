@@ -449,6 +449,19 @@ def common_cli_list_options(f):
     return wrapper
 
 
+def _api_key_from_source(ctx, source):
+    """Find the nearest API key Click parsed from this source.
+
+    A group can supply --api-key before the subcommand. Also, ctx.forward
+    copies values but not their sources (e.g. list repos to repositories get).
+    """
+    while ctx is not None:
+        if ctx.get_parameter_source("api_key") == source:
+            return ctx.params["api_key"]
+        ctx = ctx.parent
+    return None
+
+
 def common_api_auth_options(f):
     """Add common API authentication options to commands."""
 
@@ -464,19 +477,9 @@ def common_api_auth_options(f):
     def wrapper(ctx, *args, **kwargs):
         # pylint: disable=missing-docstring
         opts = config.get_or_create_options(ctx)
-        api_key = kwargs.pop("api_key")
-
-        source = ctx.get_parameter_source("api_key")
-        api_key_nonempty = api_key and api_key.strip()
-        if source == ParameterSource.COMMANDLINE and api_key_nonempty:
-            opts.api_key_from_flag = api_key
-            opts.api_key_from_env = None
-        elif source == ParameterSource.ENVIRONMENT and api_key_nonempty:
-            opts.api_key_from_flag = None
-            opts.api_key_from_env = api_key
-        else:
-            opts.api_key_from_flag = None
-            opts.api_key_from_env = None
+        kwargs.pop("api_key")
+        opts.api_key_from_flag = _api_key_from_source(ctx, ParameterSource.COMMANDLINE)
+        opts.api_key_from_env = _api_key_from_source(ctx, ParameterSource.ENVIRONMENT)
 
         kwargs["opts"] = opts
         return ctx.invoke(f, *args, **kwargs)
