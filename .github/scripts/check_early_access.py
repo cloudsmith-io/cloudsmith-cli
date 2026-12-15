@@ -62,6 +62,14 @@ def manifest(active, previous, published, tag, today):
     return result
 
 
+def next_deadline(report, published, tag):
+    """Expire the check at the first deadline, including during approval waits."""
+    return min(
+        (deadline(published[first]) for first in report.values() if first != tag),
+        default=date.max,
+    )
+
+
 def output(*args):
     return subprocess.check_output(args, text=True)
 
@@ -141,3 +149,4 @@ if __name__ == "__main__":
     print(json.dumps(report, indent=2))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
         print(f"manifest={json.dumps(report)}", file=outputs)
+        print(f"deadline={next_deadline(report, published, release)}", file=outputs)

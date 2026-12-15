@@ -86,6 +86,7 @@ jobs:
     needs: validate
     outputs:
       early-access: ${{ steps.early-access.outputs.manifest }}
+      deadline: ${{ steps.early-access.outputs.deadline }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -356,6 +357,20 @@ jobs:
           set -euo pipefail
           cloudsmith whoami
 
+      # Approvals or queued jobs can cross the earliest deadline. Check
+      # immediately before each publisher, including after PyPI approval.
+      - &check-deadline
+        name: Ensure early access validation is still current
+        env:
+          DEADLINE: ${{ needs.python-distributions.outputs.deadline }}
+        run: |
+          set -euo pipefail
+          today=$(date -u +%F)
+          if [[ ! "$DEADLINE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || ! "$today" < "$DEADLINE" ]]; then
+            echo "Early access validation expired or missing (deadline: $DEADLINE). Re-run release validation."
+            exit 1
+          fi
+
       - name: Publish binaries and Python distributions
         run: |
           set -euo pipefail
@@ -513,13 +528,15 @@ jobs:
           name: python-distributions
           path: dist
 
+      - *check-deadline
+
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
           skip-existing: true
 
   publish-containers:
-    needs: [validate, stage-github]
+    needs: [validate, stage-github, python-distributions]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -579,6 +596,8 @@ jobs:
             | docker login \
               -u "${DOCKERHUB_USER}" \
               --password-stdin
+
+      - *check-deadline
 
       - name: Build once and push the same image to both registries
         run: |
@@ -652,6 +671,7 @@ jobs:
       - stage-github
       - publish-cloudsmith
       - publish-pypi
+      - python-distributions
       - publish-containers
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -695,6 +715,8 @@ jobs:
             exit 1
           fi
           echo "All ${#EXPECTED[@]} expected assets present."
+
+      - *check-deadline
 
       - name: Publish the fully replicated draft release
         run: |

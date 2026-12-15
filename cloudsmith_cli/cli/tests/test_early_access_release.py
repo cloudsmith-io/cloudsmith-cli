@@ -139,3 +139,11 @@ def test_merged_lines_keep_the_earliest_publication_and_drop_graduated_features(
         "patch",
         "major",
     )
+
+
+def test_approval_expires_at_earliest_deadline(check):
+    published = {"v1.0.0": date(2026, 1, 31), "v1.1.0": date(2026, 2, 1)}
+    report = {"recent": "v1.1.0", "older": "v1.0.0", "new": "v1.2.0"}
+    assert check.next_deadline(report, published, "v1.2.0") == date(2026, 7, 31)
+    assert check.next_deadline({"new": "v1.2.0"}, {}, "v1.2.0") == date.max
+    assert check.next_deadline({}, {}, "v1.2.0") == date.max
