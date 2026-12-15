@@ -120,6 +120,20 @@ def test_uninstall_removes_the_files_and_directories_that_install_created(home):
     assert not any(home.iterdir())
 
 
+def test_uninstall_keeps_a_linked_yarnrc(home, tmp_path):
+    """A dotfile manager links ~/.yarnrc.yml, so uninstall empties the target and keeps the link."""
+    target = tmp_path / "dotfiles" / "yarnrc.yml"
+    target.parent.mkdir()
+    target.write_text("")
+    (home / ".yarnrc.yml").symlink_to(target)
+    YarnInstaller().install()
+
+    YarnInstaller().uninstall()
+
+    assert (home / ".yarnrc.yml").is_symlink()
+    assert target.read_text() == ""
+
+
 def test_uninstall_removes_a_hand_written_entry_and_keeps_other_plugins(home):
     """The whole item goes, and the plugins key stays while it has an item."""
     rc_file = home / ".yarnrc.yml"

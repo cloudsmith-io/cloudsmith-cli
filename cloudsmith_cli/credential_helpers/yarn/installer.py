@@ -64,8 +64,8 @@ def _write(path: Path, text: str) -> None:
 
 
 def _write_or_remove(path: Path, text: str) -> None:
-    """Write *text* to *path*, or remove *path* when *text* is empty."""
-    if text.strip():
+    """Write *text* to *path*, or remove *path* when *text* is empty and *path* is not a link."""
+    if text.strip() or path.is_symlink():
         _write(path, text)
     else:
         path.unlink()
