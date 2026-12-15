@@ -98,7 +98,8 @@ def test_history_uses_previous_published_ancestor(check, monkeypatch):
     output = Mock(
         side_effect=[
             "v2.0.0\t2026-03-01T10:00:00Z\nv1.0.0\t2026-01-31T12:00:00Z\n",
-            "v1.1.0\nv1.0.1\nv1.0.0\n",
+            "v1.1.0 head\nv1.0.1 draft\nv1.0.0 tag commit\n",
+            "commit\n",
             ".github/scripts/check_early_access.py\n",
             '{"cloudsmith reports": "v1.0.0"}',
         ]
@@ -108,3 +109,33 @@ def test_history_uses_previous_published_ancestor(check, monkeypatch):
     assert previous == {"cloudsmith reports": "v1.0.0"}
     assert dates["v1.0.0"] == date(2026, 1, 31)
     assert "v1.0.0" in output.call_args.args
+
+
+def test_merged_lines_keep_the_earliest_publication_and_drop_graduated_features(
+    check, monkeypatch
+):
+    script = ".github/scripts/check_early_access.py\n"
+    output = Mock(
+        side_effect=[
+            "v2.0.0\t2026-03-01T10:00:00Z\nv1.41.0\t2026-01-31T12:00:00Z\nv1.40.0\t2026-01-01T12:00:00Z\n",
+            "v1.40.0 ancestor\nv1.41.0 patch\nv2.0.0 tag major\n",
+            "patch\nmajor\n",
+            script,
+            '{"only-on-patch": "v1.41.0", "shared": "v1.41.0"}',
+            script,
+            '{"shared": "v2.0.0"}',
+        ]
+    )
+    monkeypatch.setattr(check, "output", output)
+    previous, dates = check.history("v2.1.0")
+    assert previous == {"only-on-patch": "v1.41.0", "shared": "v1.41.0"}
+    with pytest.raises(SystemExit, match="only-on-patch"):
+        check.manifest({"only-on-patch"}, previous, dates, "v2.1.0", date(2026, 8, 1))
+    assert output.call_args_list[2].args == (
+        "git",
+        "merge-base",
+        "--independent",
+        "ancestor",
+        "patch",
+        "major",
+    )

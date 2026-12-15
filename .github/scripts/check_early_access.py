@@ -66,8 +66,35 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
+def previous_releases(tag, published):
+    """Find the last published commits on all lines that merged into HEAD."""
+    tags = output(
+        "git",
+        "tag",
+        "--merged",
+        "HEAD",
+        "--format=%(refname:strip=2) %(objectname) %(*objectname)",
+        "v*",
+    )
+    commits = {}
+    for line in tags.splitlines():
+        # The last field is the peeled commit for annotated tags, or the
+        # object itself for lightweight tags.
+        name, *objects = line.split()
+        if name != tag and name in published:
+            commits[name] = objects[-1]
+    if not commits:
+        return
+    # Drop ancestors of another release. A feature absent from a newer
+    # inventory on the same line has already graduated or been removed.
+    tips = set(output("git", "merge-base", "--independent", *commits.values()).split())
+    for name, commit in commits.items():
+        if commit in tips:
+            yield name
+
+
 def history(tag):
-    """Use published releases on this branch, excluding drafts and other lines."""
+    """Reconcile the earliest first release across merged release lines."""
     rows = output(
         "gh",
         "api",
@@ -82,10 +109,8 @@ def history(tag):
         if re.fullmatch(r"v\d+\.\d+\.\d+", name):
             published[name] = datetime.fromisoformat(timestamp).astimezone(UTC).date()
 
-    tags = output("git", "tag", "--merged", "HEAD", "--sort=-version:refname", "v*")
-    for previous in tags.splitlines():
-        if previous == tag or previous not in published:
-            continue
+    combined = {}
+    for previous in previous_releases(tag, published):
         # Releases before this check existed have no manifest. For later
         # releases a missing asset must fail the check, never reset the clock.
         if not output(
@@ -96,12 +121,16 @@ def history(tag):
             "--",
             ".github/scripts/check_early_access.py",
         ):
-            break
+            continue
         data = output(
             "gh", "release", "download", previous, "-p", "early-access.json", "-O", "-"
         )
-        return json.loads(data), published
-    return {}, published
+        for name, first in json.loads(data).items():
+            if first not in published:
+                raise SystemExit(f"Cannot verify the first release of {name}: {first}")
+            if name not in combined or published[first] < published[combined[name]]:
+                combined[name] = first
+    return combined, published
 
 
 if __name__ == "__main__":
