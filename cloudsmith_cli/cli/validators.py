@@ -144,8 +144,10 @@ def validate_url(name: str, url: str | None) -> None:
     try:
         parse_url(url)
     except ValueError as error:
+        # A malformed URL cannot be reliably parsed to remove secrets.
+        display = "" if any(c in url for c in "@?#") else f' "{url}"'
         raise click.UsageError(
-            f'{name} "{url}" is not a valid URL. Check the host and the port.'
+            f"{name}{display} is not a valid URL. Check the host and the port."
         ) from error
 
 

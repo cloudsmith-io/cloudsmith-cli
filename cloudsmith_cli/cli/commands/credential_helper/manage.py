@@ -47,7 +47,7 @@ from ....credential_helpers.docker.installer import (
     DockerInstaller,
     HelperScopeConflict,
 )
-from ... import deprecation, utils
+from ... import deprecation, utils, validators
 from ...decorators import (
     common_api_auth_options,
     common_cli_config_options,
@@ -177,7 +177,9 @@ def _terraform_helper_args(ctx, opts, repo: str | None = None) -> tuple[str, ...
 
 def _url_has_credentials(url: str) -> bool:
     """Return True if the URL carries a username or password."""
-    parsed = urlsplit("//" + url.split("://", 1)[-1].lstrip("/"))
+    # Only a leading scheme introduces the authority. A path can contain ://.
+    authority = validators.API_HOST_SCHEME_RE.sub("", url.strip()).lstrip("/")
+    parsed = urlsplit("//" + authority)
     return parsed.username is not None or parsed.password is not None
 
 
