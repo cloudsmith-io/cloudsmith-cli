@@ -147,6 +147,7 @@ if __name__ == "__main__":
     previous, published = history(release) if active else ({}, {})
     report = manifest(active, previous, published, release, datetime.now(UTC).date())
     print(json.dumps(report, indent=2))
+    inventory = Path(os.environ["RUNNER_TEMP"], "early-access.json")
+    inventory.write_text(json.dumps(report) + "\n", encoding="utf-8")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
-        print(f"manifest={json.dumps(report)}", file=outputs)
         print(f"deadline={next_deadline(report, published, release)}", file=outputs)

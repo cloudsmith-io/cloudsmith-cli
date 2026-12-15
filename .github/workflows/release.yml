@@ -85,7 +85,6 @@ jobs:
   python-distributions:
     needs: validate
     outputs:
-      early-access: ${{ steps.early-access.outputs.manifest }}
       deadline: ${{ steps.early-access.outputs.deadline }}
     runs-on: ubuntu-24.04
     permissions:
@@ -124,6 +123,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
           CLOUDSMITH_FEATURE_VERSION: ${{ needs.validate.outputs.version }}
         run: uv run --no-sync python .github/scripts/check_early_access.py
+
+      # The runner drops a job output that contains a secret value, such as
+      # the workspace name. Pass the inventory as an artifact.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: early-access
+          path: ${{ runner.temp }}/early-access.json
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Build and validate once
         env:
@@ -254,6 +262,11 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: early-access
+          path: early-access
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: provenance
           path: proof
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -265,13 +278,10 @@ jobs:
         run: bash source/.github/scripts/verify-provenance.sh
 
       - name: Stage verified assets on a draft release
-        env:
-          EARLY_ACCESS: ${{ needs.python-distributions.outputs.early-access }}
         run: |
           set -euo pipefail
-          test -n "${EARLY_ACCESS}"
-          printf '%s\n' "${EARLY_ACCESS}" > early-access.json
-          ASSETS=(early-access.json "proof/attestation.json")
+          test -s early-access/early-access.json
+          ASSETS=(early-access/early-access.json "proof/attestation.json")
           SUM_ARCHIVES=()
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
