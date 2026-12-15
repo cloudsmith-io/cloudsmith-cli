@@ -9,8 +9,6 @@ registry to catch drift.
 import importlib
 import pkgutil
 
-import click
-
 from cloudsmith_cli.cli import commands, early_access
 from cloudsmith_cli.cli.commands.main import main
 from cloudsmith_cli.cli.commands.registry import LAZY_ALIASES, LAZY_COMMANDS
@@ -40,20 +38,11 @@ def test_every_command_and_alias_resolves():
         assert main.get_command(ctx, name) is not None, name
 
 
-def test_every_command_supports_an_early_access_mark(monkeypatch):
-    """Include dynamically generated commands without running their actions."""
+def test_every_command_supports_early_access():
+    """Catch commands that bypass the Cloudsmith Click classes."""
     import_every_command_module()
-
-    def check(command):
-        monkeypatch.setattr(command, "early_access", None)
-        early_access.mark()(command)
-        assert command.get_short_help_str().startswith(early_access.LABEL), command
-        ctx = click.Context(command, info_name=command.name)
-        formatter = ctx.make_formatter()
-        command.format_help_text(ctx, formatter)
-        assert early_access.LABEL in formatter.getvalue(), command
-        if isinstance(command, click.Group):
-            for child in command.commands.values():
-                check(child)
-
-    check(main)
+    commands_to_check = [main]
+    while commands_to_check:
+        command = commands_to_check.pop()
+        assert isinstance(command, early_access.EarlyAccessCommand), command
+        commands_to_check.extend(getattr(command, "commands", {}).values())

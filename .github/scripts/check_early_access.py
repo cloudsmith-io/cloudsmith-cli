@@ -23,9 +23,8 @@ def features(command, path="cloudsmith", parent=None):
     for param in command.params:
         if isinstance(param, early_access.EarlyAccessOption):
             yield f"{path} {param.spelling}"
-    for choice in command.early_access_values:
-        if choice.param in command.get_params(ctx):
-            yield f"{path} {choice.spelling}"
+    for choice in early_access.active_values(ctx):
+        yield f"{path} {choice.spelling}"
     if isinstance(command, click.Group):
         for name in command.list_commands(ctx):
             child = command.get_command(ctx, name)
@@ -44,14 +43,14 @@ def manifest(active, previous, published, tag, today):
     """Keep the original tag for each feature that is still in early access."""
     result = {}
     expired = []
+    earliest = date.max
     for name in sorted(active):
         first = previous.get(name, tag)
         result[name] = first
         if first == tag:
             continue
-        if first not in published:
-            raise SystemExit(f"Cannot verify the first release of {name}: {first}")
         due = deadline(published[first])
+        earliest = min(earliest, due)
         if today >= due:
             expired.append(f"{name} (first shipped in {first}, decision due {due})")
     if expired:
@@ -59,15 +58,7 @@ def manifest(active, previous, published, tag, today):
             "Graduate or remove these early access features before releasing:\n"
             + "\n".join(expired)
         )
-    return result
-
-
-def next_deadline(report, published, tag):
-    """Expire the check at the first deadline, including during approval waits."""
-    return min(
-        (deadline(published[first]) for first in report.values() if first != tag),
-        default=date.max,
-    )
+    return result, earliest
 
 
 def output(*args):
@@ -145,9 +136,11 @@ if __name__ == "__main__":
     release = os.environ["GITHUB_REF_NAME"]
     active = set(features(main))
     previous, published = history(release) if active else ({}, {})
-    report = manifest(active, previous, published, release, datetime.now(UTC).date())
+    report, earliest = manifest(
+        active, previous, published, release, datetime.now(UTC).date()
+    )
     print(json.dumps(report, indent=2))
     inventory = Path(os.environ["RUNNER_TEMP"], "early-access.json")
     inventory.write_text(json.dumps(report) + "\n", encoding="utf-8")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
-        print(f"deadline={next_deadline(report, published, release)}", file=outputs)
+        print(f"deadline={earliest}", file=outputs)

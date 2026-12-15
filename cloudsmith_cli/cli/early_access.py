@@ -10,7 +10,6 @@ from . import deprecation
 
 LABEL = "[EARLY ACCESS]"
 _DEFER_WARNING = "_cloudsmith_defer_early_access_warning"
-_PENDING_WARNINGS = "_cloudsmith_pending_early_access_warnings"
 
 
 @dataclass(frozen=True)
@@ -119,25 +118,11 @@ def value(parameter: str, expected: str, *, what: str | None = None):
     return decorator
 
 
-def warn(what: str, ctx: click.Context | None = None) -> None:
-    """Warn once for a feature, for example a particular argument value."""
-    ctx = ctx or click.get_current_context(silent=True)
-    if ctx is not None and ctx.invoked_subcommand is not None:
-        # A group callback may select a feature by value. Its child can
-        # still request help or override the group's output format.
-        ctx.meta.setdefault(_PENDING_WARNINGS, []).append(what)
-        return
-    # Some commands always emit a protocol document. Authenticate also
-    # accepts the legacy --json flag independently of -F.
-    if ctx is not None and (
-        _is_help(ctx)
-        or getattr(ctx.command, "machine_readable", False)
-        or ctx.params.get("json") is True
-    ):
-        return
-    if deprecation.json_output_requested(ctx):
-        return
-    deprecation.warn_once(f"Warning: {what} is in early access.", ctx=ctx)
+def active_values(ctx: click.Context):
+    """Keep closed feature gates out of help, warnings and release checks."""
+    for choice in getattr(ctx.command, "early_access_values", ()):
+        if choice.param in ctx.command.get_params(ctx):
+            yield choice
 
 
 def _is_help(ctx: click.Context) -> bool:
@@ -153,12 +138,12 @@ def _is_help(ctx: click.Context) -> bool:
     )
 
 
-def _command_mark(ctx: click.Context | None) -> tuple[click.Context, _Mark] | None:
+def _command_mark(ctx: click.Context | None) -> str | None:
     """The nearest mark wins, including one on an enclosing group."""
     while ctx is not None:
         entry = getattr(ctx.command, "early_access", None)
         if entry is not None:
-            return ctx, entry
+            return entry.what or f"`{_command_path(ctx)}`"
         ctx = ctx.parent
     return None
 
@@ -184,25 +169,30 @@ def warn_for_command(ctx: click.Context) -> None:
     # wrapper. Only warn for the command the user selected.
     if ctx.parent is not None and ctx.parent.invoked_subcommand is None:
         return
-    for what in ctx.meta.pop(_PENDING_WARNINGS, ()):
-        warn(what, ctx=ctx)
-    if marked := _command_mark(ctx):
-        owner, entry = marked
-        warn(entry.what or f"`{_command_path(owner)}`", ctx=ctx)
+    if (
+        _is_help(ctx)
+        or getattr(ctx.command, "machine_readable", False)
+        or ctx.params.get("json") is True  # authenticate --json
+        or deprecation.json_output_requested(ctx)
+    ):
+        return
+
+    def warn(what):
+        deprecation.warn_once(f"Warning: {what} is in early access.", ctx=ctx)
+
+    if subject := _command_mark(ctx):
+        warn(subject)
 
     current = ctx
     while current is not None:
-        for choice in getattr(current.command, "early_access_values", ()):
-            if choice.param in current.command.get_params(current) and choice.matches(
-                current
-            ):
-                warn(choice.what, ctx=ctx)
+        for choice in active_values(current):
+            if choice.matches(current):
+                warn(choice.what)
         for param in current.command.params:
-            if not isinstance(param, EarlyAccessOption):
-                continue
-            source = current.get_parameter_source(param.name)
-            if source not in (None, ParameterSource.DEFAULT):
-                warn(param.what, ctx=ctx)
+            if isinstance(param, EarlyAccessOption):
+                source = current.get_parameter_source(param.name)
+                if source not in (None, ParameterSource.DEFAULT):
+                    warn(param.what)
         current = current.parent
 
 
@@ -240,9 +230,7 @@ class EarlyAccessCommand(click.Command):
             with formatter.indentation():
                 formatter.write_text(LABEL)
         super().format_help_text(ctx, formatter)
-        for choice in self.early_access_values:
-            if choice.param not in self.get_params(ctx):
-                continue
+        for choice in active_values(ctx):
             formatter.write_paragraph()
             with formatter.indentation():
                 formatter.write_text(f"{LABEL} {choice.spelling}")
