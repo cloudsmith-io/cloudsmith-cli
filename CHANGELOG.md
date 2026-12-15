@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- Large multipart uploads now release the completed response and part bytes before reading the next part, avoiding overlap between consecutive request bodies.
 - `cloudsmith update` now updates within the installed major version. It reports newer majors separately, with release notes and a `new_major_version` field in JSON output. The background notice announces each newer major once.
 - Upgrade instructions for pip, pipx, uv, conda, Docker and Windows standalone builds target the installed major. For Homebrew, the CLI omits the upgrade command if it finds a newer major or cannot check the latest major version.
 - The netrc file is now a credential source of the CLI. The CLI uses the password of the entry for the API host, or of the `default` entry, as the API key, and sends it to every Cloudsmith host that the command calls. For example, with `machine api.cloudsmith.io login token password <API key>`, the CLI also sends the key to `upload.cloudsmith.io`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. (#699)
