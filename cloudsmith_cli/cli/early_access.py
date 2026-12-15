@@ -10,6 +10,7 @@ from . import deprecation
 
 LABEL = "[EARLY ACCESS]"
 _DEFER_WARNING = "_cloudsmith_defer_early_access_warning"
+_PENDING_WARNINGS = "_cloudsmith_pending_early_access_warnings"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -64,16 +65,35 @@ def warn(feature_id: str, ctx: click.Context | None = None) -> None:
     """Warn once when a command or option uses this feature."""
     entry = get(feature_id)
     ctx = ctx or click.get_current_context(silent=True)
+    if ctx is not None and ctx.invoked_subcommand is not None:
+        # A group callback may select a feature by value. Its child can
+        # still request help or override the group's output format.
+        ctx.meta.setdefault(_PENDING_WARNINGS, []).append(feature_id)
+        return
     # Some commands always emit a protocol document. Authenticate also
     # accepts the legacy --json flag independently of -F.
     if ctx is not None and (
-        getattr(ctx.command, "machine_readable", False)
+        _is_help(ctx)
+        or getattr(ctx.command, "machine_readable", False)
         or ctx.params.get("json") is True
     ):
         return
     if deprecation.json_output_requested(ctx):
         return
     deprecation.warn_once(f"Warning: {entry.what} is in early access.", ctx=ctx)
+
+
+def _is_help(ctx: click.Context) -> bool:
+    """Bare cloudsmith and cloudsmith help render help from their callbacks."""
+    from .commands.main import main
+
+    if ctx.command is main:
+        return not ctx.params.get("version")
+    return (
+        ctx.parent is not None
+        and ctx.parent.command is main
+        and ctx.command.name == "help"
+    )
 
 
 def _command_entry(ctx: click.Context | None) -> EarlyAccess | None:
@@ -100,6 +120,8 @@ def warn_for_command(ctx: click.Context) -> None:
     # wrapper. Only warn for the command the user selected.
     if ctx.parent is not None and ctx.parent.invoked_subcommand is None:
         return
+    for feature_id in ctx.meta.pop(_PENDING_WARNINGS, ()):
+        warn(feature_id, ctx=ctx)
     entry = _command_entry(ctx)
     if entry is not None:
         warn(entry.id, ctx=ctx)

@@ -264,3 +264,34 @@ def test_legacy_json_flag_is_quiet(cli):
 
     assert invoke(cli, "report").stderr == WARNING
     assert invoke(cli, "report", "--json").stderr == ""
+
+
+def test_group_value_warning_waits_for_selected_command(cli):
+    @cli.group(cls=AliasGroup)
+    @click.option("--layout")
+    def group(layout):
+        if layout == "wide":
+            early_access.warn("example")
+
+    @group.command()
+    @common_cli_output_options
+    def run(opts):
+        click.echo(opts.output)
+
+    path = ("group", "--layout", "wide", "run")
+    assert invoke(cli, *path).stderr == WARNING
+    assert invoke(cli, *path, "--help").stderr == ""
+    assert invoke(cli, *path, "-F", "json").stderr == ""
+    assert invoke(cli, "-F", "json", *path, "-F", "pretty").stderr == WARNING
+    assert invoke(cli, "group", "run").stderr == ""
+
+
+@pytest.mark.parametrize("args", [(), ("help",), ("--help",)])
+def test_marked_root_help_is_quiet(args, monkeypatch, telemetry_config_dir):
+    from ..commands.main import main
+
+    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE])
+    monkeypatch.setattr(main, "early_access", EXAMPLE)
+    result = invoke(main, *args, env={"CI": "1"})
+    assert "[EARLY ACCESS]" in result.stdout
+    assert WARNING not in result.stderr
