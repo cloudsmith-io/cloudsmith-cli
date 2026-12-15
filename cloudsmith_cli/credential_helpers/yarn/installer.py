@@ -283,6 +283,13 @@ class YarnInstaller:
         settings = _settings(text, rc_file)
         new_text = text
         if not _loads(settings, Path.home()):
+            if plugin_file.exists():
+                raise ConfigFileConflict(
+                    f"{rc_file} does not load {plugin_file}, so the command did not "
+                    "install it. Another Yarn project can load the file by its path, "
+                    "so the command does not replace it. Move or remove the file, and "
+                    "then run the command again."
+                )
             new_text = _with_entry(text)
             _check_edit(
                 settings,
@@ -318,28 +325,22 @@ class YarnInstaller:
         plugin_file = Path.home() / PLUGIN_PATH
         text = _read(rc_file)
         settings = _settings(text, rc_file)
-        loads = _loads(settings, Path.home())
-        if not loads and not plugin_file.exists():
+        # A plugin file that ~/.yarnrc.yml does not load can belong to another project.
+        if not _loads(settings, Path.home()):
             return [f"{rc_file} does not load {PLUGIN_NAME} (nothing to remove)"]
         verb = "would remove" if dry_run else "removed"
-        actions = []
-        if loads:
-            new_text = _without_entry(text)
-            _check_edit(
-                settings,
-                new_text,
-                [
-                    item
-                    for item in _plugins(settings)
-                    if not _is_ours(item, Path.home())
-                ],
-                f"The command cannot remove the plugin from {rc_file} safely. Remove "
-                f"`{PLUGIN_PATH}` from the plugins in the file, and then run the "
-                "command again.",
-            )
-            actions.append(f"{verb} {PLUGIN_PATH} from the plugins in {rc_file}")
-            if not dry_run:
-                _write_or_remove(rc_file, new_text)
+        new_text = _without_entry(text)
+        _check_edit(
+            settings,
+            new_text,
+            [item for item in _plugins(settings) if not _is_ours(item, Path.home())],
+            f"The command cannot remove the plugin from {rc_file} safely. Remove "
+            f"`{PLUGIN_PATH}` from the plugins in the file, and then run the "
+            "command again.",
+        )
+        actions = [f"{verb} {PLUGIN_PATH} from the plugins in {rc_file}"]
+        if not dry_run:
+            _write_or_remove(rc_file, new_text)
         if plugin_file.exists():
             actions.append(f"{verb} {plugin_file}")
             if not dry_run:

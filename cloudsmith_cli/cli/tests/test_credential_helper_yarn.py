@@ -179,6 +179,20 @@ def test_an_entry_in_another_form_changes_nothing(home, rc_text):
     assert (home / PLUGIN_PATH).exists()
 
 
+def test_install_and_uninstall_leave_a_plugin_file_that_they_did_not_install(home):
+    """A project can load the file by its path, so the command changes it only when ~/.yarnrc.yml loads it."""
+    plugin_file = home / PLUGIN_PATH
+    plugin_file.parent.mkdir(parents=True)
+    plugin_file.write_bytes(b"hand-installed")
+
+    assert "(nothing to remove)" in YarnInstaller().uninstall()[0]
+    with pytest.raises(ConfigFileConflict, match=f"{PLUGIN_NAME}.cjs"):
+        YarnInstaller().install()
+
+    assert plugin_file.read_bytes() == b"hand-installed"
+    assert not (home / ".yarnrc.yml").exists()
+
+
 def test_install_and_uninstall_keep_an_item_with_a_lone_dash(home):
     rc_file = home / ".yarnrc.yml"
     rc_file.write_text("plugins:\n  -\n    path: other.cjs\n")
