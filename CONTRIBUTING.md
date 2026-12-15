@@ -51,12 +51,12 @@ A build between two tags reports a development version of the previous release (
 
 ## Early access
 
-Add an entry to `EARLY_ACCESS` in `cloudsmith_cli/cli/early_access.py` for each feature. Set `since` to the first release that makes the feature available.
+Add an entry to `EARLY_ACCESS` in `cloudsmith_cli/cli/early_access.py` for each feature.
 
 ```python
 EARLY_ACCESS: list[EarlyAccess] = [
-    EarlyAccess(id="example", what="`cloudsmith example`", since="1.33.0"),
-    EarlyAccess(id="fast", what="`--fast`", since="1.33.0"),
+    EarlyAccess(id="example", what="`cloudsmith example`"),
+    EarlyAccess(id="fast", what="`--fast`"),
 ]
 ```
 
@@ -74,7 +74,7 @@ def example(): ...
 def check(fast): ...
 ```
 
-The decorators add `[EARLY ACCESS]` to help and warn on use. A group mark covers all its commands. An option warns only when supplied. If a feature is selected by an argument, call `early_access.warn("id")` in the command when that argument is used. Record the feature under **Added** in `CHANGELOG.md` and follow the [six-month limit](./VERSIONING.md#early-access).
+The decorators add `[EARLY ACCESS]` to help and warn on use. A group mark covers all its commands. An option warns only when supplied. If a feature is selected by an argument, call `early_access.warn("id")` in the command when that argument is used. Record the feature under **Added** in `CHANGELOG.md` and use that release date to track the [six-month limit](./VERSIONING.md#early-access).
 
 For commands that always write JSON or speak a protocol, set `machine_readable=True` on the command decorator to keep early access warnings out of the protocol.
 

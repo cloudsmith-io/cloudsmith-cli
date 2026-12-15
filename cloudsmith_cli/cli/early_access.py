@@ -15,11 +15,10 @@ _PENDING_WARNINGS = "_cloudsmith_pending_early_access_warnings"
 
 @dataclass(frozen=True, kw_only=True)
 class EarlyAccess:
-    """A feature, how to name it in a warning and its first release."""
+    """A feature ID and the name to display in its warning."""
 
     id: str
     what: str
-    since: str
 
 
 EARLY_ACCESS: list[EarlyAccess] = []

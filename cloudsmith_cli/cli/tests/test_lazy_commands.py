@@ -43,7 +43,7 @@ def test_every_command_and_alias_resolves():
 def test_every_command_supports_an_early_access_mark(monkeypatch):
     """Include dynamically generated commands without running their actions."""
     import_every_command_module()
-    entry = early_access.EarlyAccess(id="test", what="Example", since="1.33.0")
+    entry = early_access.EarlyAccess(id="test", what="Example")
     monkeypatch.setattr(
         early_access, "EARLY_ACCESS", [*early_access.EARLY_ACCESS, entry]
     )

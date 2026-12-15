@@ -11,10 +11,8 @@ from ..decorators import common_cli_output_options
 from ..feature_gate import FEATURE_VERSION_ENVVAR, gate
 from ..usage_capture import TrackedGroup
 
-EXAMPLE = early_access.EarlyAccess(
-    id="example", what="`cloudsmith example`", since="1.33.0"
-)
-FLAG = early_access.EarlyAccess(id="flag", what="`--preview`", since="1.33.0")
+EXAMPLE = early_access.EarlyAccess(id="example", what="`cloudsmith example`")
+FLAG = early_access.EarlyAccess(id="flag", what="`--preview`")
 WARNING = "Warning: `cloudsmith example` is in early access.\n"
 
 
@@ -22,7 +20,7 @@ def test_registry_has_unique_ids_and_complete_entries():
     entries = early_access.EARLY_ACCESS
     assert len({entry.id for entry in entries}) == len(entries)
     for entry in entries:
-        assert entry.id and entry.what and entry.since
+        assert entry.id and entry.what
         assert early_access.get(entry.id) is entry
 
 
@@ -110,9 +108,7 @@ def test_group_mark_covers_descendants_only(cli):
 
 
 def test_child_mark_takes_precedence_over_the_group(cli, monkeypatch):
-    child = early_access.EarlyAccess(
-        id="child", what="`cloudsmith example child`", since="1.34.0"
-    )
+    child = early_access.EarlyAccess(id="child", what="`cloudsmith example child`")
     monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE, FLAG, child])
 
     @early_access.mark("child")
