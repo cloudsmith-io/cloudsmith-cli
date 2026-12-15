@@ -110,7 +110,15 @@ def test_wrong_type_is_dropped():
 
 
 @pytest.mark.parametrize(
-    "name", ["flags", "flags_typed", "envvars", "aliases_used", "config_keys"]
+    "name",
+    [
+        "flags",
+        "flags_typed",
+        "envvars",
+        "aliases_used",
+        "prefixes_typed",
+        "config_keys",
+    ],
 )
 @pytest.mark.parametrize("bad", ["--page-size", None, ["ok", 3], {"a": 1}, 7])
 def test_malformed_name_lists_are_dropped_not_split(name, bad):
@@ -120,15 +128,21 @@ def test_malformed_name_lists_are_dropped_not_split(name, bad):
     assert name not in props
 
 
-def test_name_lists_are_deduplicated_and_sorted_but_aliases_keep_order():
+def test_name_lists_are_deduplicated_and_sorted_but_aliases_and_prefixes_keep_order():
     props = _build(
         _facts(
             flags=("page_size", "output_format", "page_size"),
             aliases_used=["ls", "repos"],
+            prefixes_typed=["lis", "rep", "lis"],
         )
     )["properties"]
     assert props["flags"] == ["output_format", "page_size"]
     assert props["aliases_used"] == ["ls", "repos"]
+    assert props["prefixes_typed"] == ["lis", "rep", "lis"]
+
+
+def test_prefixes_typed_is_empty_without_a_prefix():
+    assert _build(_facts())["properties"]["prefixes_typed"] == []
 
 
 def test_config_keys_are_deduplicated_and_sorted():
