@@ -698,3 +698,18 @@ def test_a_command_keeps_an_empty_profile_of_the_parent(telemetry_config_dir):
     )
 
     assert result.output == "'' None\n"
+
+
+def test_profile_change_after_repeated_load_drops_parent_credentials(
+    telemetry_config_dir,
+):
+    """A group that inherits the root profile must not make its key permanent."""
+    (telemetry_config_dir / "credentials.ini").write_text(
+        "[profile:a]\napi_key=dummy-key\n[profile:b]\n"
+    )
+    opts = Options()
+    opts.load_files(None, None, "a")
+    opts.load_files(None, None, "a")
+    assert opts.api_key == "dummy-key"
+    opts.load_files(None, None, "b")
+    assert opts.api_key is None

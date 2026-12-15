@@ -492,7 +492,8 @@ class Options:  # pylint: disable=too-many-public-methods
         super().__init__(*args, **kwargs)
         self.opts = {}
         self.config_keys_in_effect = {}
-        self._files_loaded = None
+        self._before_files = {}
+        self._loading_files = False
         for k, v in kwargs.items():
             setattr(self, k, v)
 
@@ -512,21 +513,16 @@ class Options:  # pylint: disable=too-many-public-methods
         return CredentialsReader
 
     def load_files(self, config_file, creds_file, profile):
-        """Load config.ini and credentials.ini for *profile*.
-
-        A command can name other files or another profile than its parent. The
-        values of the earlier files then go, so they cannot fill a gap.
-        """
-        loaded = (config_file, creds_file, profile)
-        if self._files_loaded and self._files_loaded[0] != loaded:
-            _, opts_before, self.config_keys_in_effect, opts_after = self._files_loaded
-            for name, value in opts_after.items():
-                if self.opts.get(name) is value and opts_before.get(name) is not value:
-                    self.opts[name] = opts_before.get(name)
-        before = dict(self.opts), dict(self.config_keys_in_effect)
-        self.load_config_file(config_file, profile=profile)
-        self.load_creds_file(creds_file, profile=profile)
-        self._files_loaded = (loaded, *before, dict(self.opts))
+        """Reload both files without inheriting settings from a previous profile."""
+        self.opts.update(self._before_files)
+        self._before_files.clear()
+        self.config_keys_in_effect.clear()
+        self._loading_files = True
+        try:
+            self.load_config_file(config_file, profile=profile)
+            self.load_creds_file(creds_file, profile=profile)
+        finally:
+            self._loading_files = False
 
     def load_config_file(self, path, profile=None):
         """Load the standard config file."""
@@ -982,6 +978,12 @@ class Options:  # pylint: disable=too-many-public-methods
             except AttributeError:
                 pass
 
+        # Remember the value before [default] and [profile:...] wrote it.
+        # An explicit override after the load belongs to the command.
+        if self._loading_files:
+            self._before_files.setdefault(name, self.opts.get(name))
+        else:
+            self._before_files.pop(name, None)
         self.opts[name] = value
 
 

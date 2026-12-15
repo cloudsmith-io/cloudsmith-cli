@@ -614,7 +614,7 @@ def uninstall_cmd(
     alias_workspace = deprecation.pop_alias_options(
         ctx, workspace_aliases, deprecation.WORKSPACE_ALIASES
     )
-    if helper != "docker" and (workspace or alias_workspace):
+    if helper != "docker" and (workspace is not None or alias_workspace is not None):
         raise click.UsageError("--workspace applies only to docker.", ctx)
     uninstall_kwargs = {
         "bin_dir": bin_dir,
@@ -626,7 +626,9 @@ def uninstall_cmd(
     # or CLOUDSMITH_WORKSPACE can still remove the unscoped helper.
     if helper == "docker":
         uninstall_kwargs["profile"] = _profile_flag(ctx)
-        uninstall_kwargs["workspace"] = workspace or alias_workspace
+        uninstall_kwargs["workspace"] = (
+            workspace if workspace is not None else alias_workspace
+        )
     try:
         actions = installer.uninstall(**uninstall_kwargs)
     except (

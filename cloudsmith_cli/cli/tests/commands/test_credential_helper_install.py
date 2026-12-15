@@ -834,6 +834,32 @@ def test_docker_refuses_a_helper_name_that_another_directory_on_path_uses(
         installer.uninstall(bin_dir=str(other_dir), workspace="acme")
 
 
+def test_docker_refuses_unverified_mappings_outside_path(tmp_path, monkeypatch):
+    """Docker Desktop can see a launcher that is missing from this shell's PATH."""
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(tmp_path / "first"),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    config_path = docker_dir / "config.json"
+    original = config_path.read_bytes()
+    other = tmp_path / "other"
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.install(
+            bin_dir=str(other),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall(bin_dir=str(other), workspace="acme")
+    assert not other.exists()
+    assert config_path.read_bytes() == original
+
+
 def test_docker_ignores_a_shim_with_the_helper_name_on_path(tmp_path, monkeypatch):
     """A version manager shim has the name of the helper, but no scope."""
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
@@ -910,11 +936,15 @@ def test_docker_root_profile_flag_overrides_the_environment(
 
 
 @pytest.mark.parametrize("flag", ["-w", "--oidc-org"])
-def test_uninstall_of_another_helper_refuses_a_workspace(runner, flag):
+@pytest.mark.parametrize("value", ["acme", ""])
+def test_uninstall_of_another_helper_refuses_a_workspace(
+    runner, tmp_path, monkeypatch, flag, value
+):
     """Only a Docker helper has a Workspace scope, so the flag cannot select a setup."""
     from ....cli.commands.credential_helper.manage import uninstall_cmd
 
-    result = runner.invoke(uninstall_cmd, ["maven", flag, "acme"])
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    result = runner.invoke(uninstall_cmd, ["maven", "--dry-run", flag, value])
 
     assert result.exit_code == 2
     assert "--workspace applies only to docker." in result.output

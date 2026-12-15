@@ -122,10 +122,26 @@ def _check_scope_of_name(
     directory also owns the name.  A file on PATH that is not a launcher, such
     as a version manager shim, has no scope to compare.
     """
-    _check_scope(_launcher_path(target_dir, helper), scope)
+    target = _launcher_path(target_dir, helper)
+    _check_scope(target, scope)
     on_path = shutil.which(_launcher_name(helper))
     if on_path and _is_launcher(Path(on_path)):
         _check_scope(Path(on_path), scope)
+        return
+
+    # Docker Desktop can have a different PATH. A scoped mapping alone does
+    # not tell us whether the name belongs to a profile or a Workspace.
+    if (
+        not target.exists()
+        and helper != "cloudsmith"
+        and helper in _cred_helpers().values()
+    ):
+        raise HelperScopeConflict(
+            f"Cannot verify the profile or Workspace of {helper!r} in "
+            f"{_docker_config_path()}. Use --bin-dir to select the directory "
+            "of the existing launcher. If the launcher was deleted, remove its "
+            "stale credHelpers entries before reinstalling."
+        )
 
 
 def _is_launcher(path: Path) -> bool:
