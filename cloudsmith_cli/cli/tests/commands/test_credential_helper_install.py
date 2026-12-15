@@ -600,6 +600,70 @@ def test_docker_refuses_an_api_host_with_credentials(
     assert not bin_dir.exists()
 
 
+@pytest.mark.parametrize(
+    "flag,verify,strict",
+    [("-S", False, True), ("--without-ssl-verify-strict", True, False)],
+)
+def test_docker_domain_lookups_use_installed_tls_settings(
+    runner, tmp_path, monkeypatch, telemetry_config_dir, flag, verify, strict
+):
+    """Check both discovery and a cold-cache Docker get against the SDK config."""
+    import cloudsmith_api
+
+    from ....cli.config import OPTIONS
+    from ....core.api import workspaces
+    from ....credential_helpers import domains
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("CLOUDSMITH_API_KEY", "dummy-key")
+    monkeypatch.setattr(domains, "get_cache_path", lambda *_: tmp_path / "cache.json")
+    default = cloudsmith_api.Configuration()
+    lookups = []
+
+    def list_domains(workspace, *, credential):
+        config = cloudsmith_api.Configuration()
+        lookups.append(
+            (workspace, config.verify_ssl, getattr(config, "ssl_verify_strict", None))
+        )
+        return [
+            {
+                "domain_type": "NATIVE_DOCKER",
+                "domain_scope": "workspace",
+                "domain_name": "registry.example.com",
+            }
+        ]
+
+    monkeypatch.setattr(workspaces, "list_domains", list_domains)
+    bin_dir = tmp_path / "bin"
+    result = runner.invoke(
+        credential_helper,
+        [
+            "install",
+            "docker",
+            "--bin-dir",
+            str(bin_dir),
+            "-w",
+            "acme",
+            flag,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    # Docker invokes the launcher in a fresh process after the cache expires.
+    del OPTIONS.value
+    cloudsmith_api.Configuration.set_default(default)
+    (tmp_path / "cache.json").unlink()
+    launcher = next(bin_dir.iterdir())
+    settings = parse_launcher_env(launcher.read_text(encoding="utf-8"))
+    result = runner.invoke(
+        credential_helper,
+        ["docker", "get"],
+        input="registry.example.com\n",
+        env=settings,
+    )
+    assert result.exit_code == 0, result.output
+    assert lookups == [("acme", verify, strict)] * 2
+
+
 def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(
     tmp_path, monkeypatch
 ):

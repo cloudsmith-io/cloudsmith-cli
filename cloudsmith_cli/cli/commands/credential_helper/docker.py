@@ -71,6 +71,10 @@ def docker(opts, operation):
         credential=opts.credential,
         api_host=opts.api_host,
         org=opts.org,
+        tls={
+            "ssl_verify": opts.ssl_verify,
+            "ssl_verify_strict": opts.ssl_verify_strict,
+        },
     )
 
     if stdout is not None:

@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlparse
 
 from ..cli.config import get_default_config_path
@@ -286,6 +287,13 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         logger.debug("Failed to write cache %s: %s", cache_path, exc)
 
 
+class DomainTLS(TypedDict):
+    """TLS settings for a domain lookup that configures its own API client."""
+
+    ssl_verify: bool
+    ssl_verify_strict: bool
+
+
 def get_workspace_domains(
     workspace: str,
     *,
@@ -294,6 +302,7 @@ def get_workspace_domains(
     refresh: bool = False,
     strict: bool = False,
     configure_api: bool = True,
+    tls: DomainTLS | None = None,
 ) -> list[WorkspaceDomain]:
     """
     Fetch the domains that serve a Cloudsmith Workspace, most-preferred first.
@@ -314,10 +323,11 @@ def get_workspace_domains(
             missing permission or an unreachable API as "no domains". No
             failure is ever cached, so a strict lookup can still be served from
             the cache.
+        tls: Resolved verification settings to use when configuring the SDK.
         configure_api: When ``True`` (default), configure the SDK from
             ``api_host`` and ``credential``. Pass ``False`` when the caller has
             already done so, since the CLI's ``initialise_api`` also carries
-            proxy, TLS-verification, user-agent and header settings that this
+            proxy, user-agent and header settings that this
             narrower configuration would discard.
 
     Returns:
@@ -344,7 +354,7 @@ def get_workspace_domains(
     from ..core.api.workspaces import list_domains
 
     if configure_api:
-        initialise_api(host=api_host, credential=credential)
+        initialise_api(host=api_host, credential=credential, **(tls or {}))
 
     try:
         payload = list_domains(workspace, credential=credential)
@@ -369,6 +379,7 @@ def get_format_domains(
     api_host: str | None = None,
     refresh: bool = False,
     configure_api: bool = True,
+    tls: DomainTLS | None = None,
 ) -> list[str]:
     """
     Return the hostnames that serve a package format for a Workspace.
@@ -379,6 +390,7 @@ def get_format_domains(
         credential: Optional resolved credential for authentication
         api_host: Cloudsmith API host URL
         refresh: When ``True``, bypass the cache and fetch fresh data from the API.
+        tls: Resolved verification settings to use when configuring the SDK.
         configure_api: When ``True`` (default), configure the SDK from
             ``api_host`` and ``credential``. Pass ``False`` when the caller has
             already done so, for the reasons :func:`get_workspace_domains` gives.
@@ -393,6 +405,7 @@ def get_format_domains(
         api_host=api_host,
         refresh=refresh,
         configure_api=configure_api,
+        tls=tls,
     )
     return [
         domain.host for domain in domains if domain.backend_kind == int(backend_kind)

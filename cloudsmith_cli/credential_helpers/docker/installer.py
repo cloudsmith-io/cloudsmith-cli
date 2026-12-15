@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from ...core.cache_utils import merge_config_file
 from ..backends import BackendKind
 from ..common import path_warning
-from ..domains import get_format_domains
+from ..domains import DomainTLS, get_format_domains
 from ..launchers import (
     helper_command,
     is_on_path,
@@ -195,6 +195,7 @@ class DockerInstaller:
         org: str | None = None,
         credential: CredentialResult | None = None,
         api_host: str | None = None,
+        tls: DomainTLS | None = None,
         launcher_env: dict[str, str] | None = None,
         dry_run: bool = False,
     ) -> list[str]:
@@ -224,6 +225,8 @@ class DockerInstaller:
             Resolved credential used for custom-domain discovery.
         api_host:
             Cloudsmith API host URL override.
+        tls:
+            Resolved verification settings for custom-domain discovery.
         launcher_env:
             ``CLOUDSMITH_*`` settings that the launcher sets.  The profile and
             the Workspace in them name the helper.
@@ -270,6 +273,7 @@ class DockerInstaller:
                         credential=credential,
                         api_host=api_host,
                         refresh=refresh,
+                        tls=tls,
                     )
                 except Exception as exc:  # pylint: disable=broad-except
                     # Discovery is best-effort: never let it abort the install of

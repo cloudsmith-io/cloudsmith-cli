@@ -224,10 +224,9 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
     deprecated spelling is kept under the environment variable of the option
     that replaces it.
     """
-    contexts = []
-    while ctx is not None:
-        contexts.insert(0, ctx)
-        ctx = ctx.parent
+    contexts = [ctx]
+    while (parent := contexts[0].parent) is not None:
+        contexts.insert(0, parent)
 
     supplied = (ParameterSource.COMMANDLINE, ParameterSource.ENVIRONMENT)
     settings = {}
@@ -476,6 +475,11 @@ def install_cmd(
         helper_args = _terraform_helper_args(ctx, opts, repo)
         install_kwargs["helper_args"] = helper_args
 
+    if helper == "docker":
+        install_kwargs["tls"] = {
+            "ssl_verify": opts.ssl_verify,
+            "ssl_verify_strict": opts.ssl_verify_strict,
+        }
     if getattr(installer, "KEEPS_INSTALL_TIME_SETTINGS", False):
         install_kwargs["launcher_env"] = _launcher_settings_from_cli(ctx)
     install_kwargs.update(_progress_option(installer))

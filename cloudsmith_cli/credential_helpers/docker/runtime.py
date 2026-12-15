@@ -16,6 +16,7 @@ from typing import TextIO
 from ...core.credentials.models import CredentialResult
 from ..backends import BackendKind
 from ..common import REFUSAL_MESSAGE, is_cloudsmith_domain
+from ..domains import DomainTLS
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,14 @@ CREDENTIALS_NOT_FOUND_MESSAGE = "credentials not found in native keychain"
 MISSING_SERVER_URL_MESSAGE = "no credentials server URL"
 
 
-def get_credentials(server_url, credential=None, api_host=None, org=None):
+def get_credentials(
+    server_url,
+    credential=None,
+    api_host=None,
+    org=None,
+    *,
+    tls: DomainTLS | None = None,
+):
     """
     Get credentials for a Cloudsmith Docker registry.
 
@@ -36,6 +44,7 @@ def get_credentials(server_url, credential=None, api_host=None, org=None):
         server_url: The Docker registry server URL
         credential: Pre-resolved CredentialResult from the provider chain
         api_host: Cloudsmith API host URL
+        tls: Resolved verification settings for custom domain lookups
         org: Organisation slug whose custom domains to match against
 
     Returns:
@@ -50,6 +59,7 @@ def get_credentials(server_url, credential=None, api_host=None, org=None):
         api_host=api_host,
         backend_kind=BackendKind.DOCKER,
         org=org,
+        tls=tls,
     ):
         return None
 
@@ -61,6 +71,7 @@ def _execute_get(
     credential: CredentialResult | None,
     api_host: str | None,
     org: str | None,
+    tls: DomainTLS | None,
 ) -> tuple[int, str | None, str | None]:
     """Handle the 'get' operation of the Docker credential helper protocol."""
     try:
@@ -73,7 +84,7 @@ def _execute_get(
             )
 
         creds = get_credentials(
-            server_url, credential=credential, api_host=api_host, org=org
+            server_url, credential=credential, api_host=api_host, org=org, tls=tls
         )
         if creds is None:
             return (1, CREDENTIALS_NOT_FOUND_MESSAGE, REFUSAL_MESSAGE)
@@ -91,7 +102,13 @@ def _execute_get(
 
 
 def execute(
-    operation, stdin, credential=None, api_host=None, org=None
+    operation,
+    stdin,
+    credential=None,
+    api_host=None,
+    org=None,
+    *,
+    tls: DomainTLS | None = None,
 ) -> tuple[int, str | None, str | None]:
     """
     Execute a Docker credential helper protocol operation.
@@ -101,6 +118,7 @@ def execute(
         stdin: A file-like object to read the server URL from (for 'get')
         credential: Pre-resolved CredentialResult from the provider chain
         api_host: Cloudsmith API host URL
+        tls: Resolved verification settings for custom domain lookups
         org: Organisation slug whose custom domains to match against
 
     Returns:
@@ -120,7 +138,7 @@ def execute(
         return (0, "{}", None)
 
     if operation == "get":
-        return _execute_get(stdin, credential, api_host, org)
+        return _execute_get(stdin, credential, api_host, org, tls)
 
     return (
         1,
