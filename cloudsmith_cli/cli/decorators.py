@@ -271,8 +271,11 @@ def common_cli_config_options(f):
         opts = config.get_or_create_options(ctx)
         profile = kwargs.pop("profile")
         # A -P flag of a parent command overrides CLOUDSMITH_PROFILE.
-        if ctx.get_parameter_source("profile") != ParameterSource.COMMANDLINE:
-            profile = ctx.meta.get("profile") or profile
+        if (
+            ctx.get_parameter_source("profile") != ParameterSource.COMMANDLINE
+            and ctx.meta.get("profile") is not None
+        ):
+            profile = ctx.meta["profile"]
         config_file = kwargs.pop("config_file") or ctx.meta.get("config_file")
         creds_file = kwargs.pop("credentials_file") or ctx.meta.get("creds_file")
 
@@ -281,8 +284,7 @@ def common_cli_config_options(f):
         ctx.meta["config_file"] = config_file
         ctx.meta["creds_file"] = creds_file
 
-        opts.load_config_file(path=config_file, profile=profile)
-        opts.load_creds_file(path=creds_file, profile=profile)
+        opts.load_files(config_file, creds_file, profile)
         usage_capture.record_config(ctx)
         opts.api_key_from_file = opts.api_key
         _warn_deprecated_config_keys(ctx, opts)

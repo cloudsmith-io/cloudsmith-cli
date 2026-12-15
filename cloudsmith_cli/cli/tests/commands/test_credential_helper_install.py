@@ -744,6 +744,49 @@ def test_docker_conflict_command_removes_the_conflicting_launcher(
     assert not list(bin_dir.iterdir())
 
 
+def test_docker_refuses_a_helper_name_that_another_directory_on_path_uses(
+    tmp_path, monkeypatch
+):
+    """Docker finds a helper by its name on PATH, so the bin directory does not matter."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    path_dir, other_dir = tmp_path / "on-path", tmp_path / "other"
+    monkeypatch.setenv("PATH", str(path_dir))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(path_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+
+    with pytest.raises(HelperScopeConflict, match="on-path"):
+        installer.install(
+            bin_dir=str(other_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    with pytest.raises(HelperScopeConflict, match="on-path"):
+        installer.uninstall(bin_dir=str(other_dir), workspace="acme")
+
+
+def test_docker_ignores_a_shim_with_the_helper_name_on_path(tmp_path, monkeypatch):
+    """A version manager shim has the name of the helper, but no scope."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    shim_dir = tmp_path / "shims"
+    shim_dir.mkdir()
+    shim = shim_dir / "docker-credential-cloudsmith-acme"
+    shim.write_bytes(b"\xcf\xfa\xed\xfe")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(shim_dir))
+
+    DockerInstaller().install(
+        bin_dir=str(tmp_path / "bin"),
+        discover=False,
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+    )
+
+    assert (tmp_path / "bin" / "docker-credential-cloudsmith-acme").exists()
+
+
 def test_docker_conflict_command_uses_windows_quoting(tmp_path, monkeypatch):
     """cmd.exe reads only double quotes, and splits a command at an unquoted &."""
     monkeypatch.setattr(
@@ -798,6 +841,17 @@ def test_docker_root_profile_flag_overrides_the_environment(
     assert uninstalled.exit_code == 0, uninstalled.output
     assert launchers == ["docker-credential-cloudsmith-work-acme"]
     assert not list(bin_dir.iterdir())
+
+
+@pytest.mark.parametrize("flag", ["-w", "--oidc-org"])
+def test_uninstall_of_another_helper_refuses_a_workspace(runner, flag):
+    """Only a Docker helper has a Workspace scope, so the flag cannot select a setup."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    result = runner.invoke(uninstall_cmd, ["maven", flag, "acme"])
+
+    assert result.exit_code == 2
+    assert "--workspace applies only to docker." in result.output
 
 
 def test_docker_uninstall_accepts_the_oidc_org_alias(runner, tmp_path, monkeypatch):

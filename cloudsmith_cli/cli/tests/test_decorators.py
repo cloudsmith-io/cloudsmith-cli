@@ -14,6 +14,7 @@ from ...core.utils import get_data_path, read_file
 from ..commands.main import main
 from ..config import ConfigParam, ConfigSchema, Options
 from ..decorators import (
+    common_cli_config_options,
     common_cli_output_options,
     common_package_action_options,
     initialise_api,
@@ -636,3 +637,48 @@ def test_color_env_var_reaches_nested_commands(nested_output_commands):
     )
 
     assert lines[-1] == "leaf color=False output=pretty verbose=False"
+
+
+def _profile_commands():
+    """Return a group and a command that both take -P, as main and its commands do."""
+
+    @click.group()
+    @common_cli_config_options
+    def group(**_options):
+        pass
+
+    @group.command()
+    @common_cli_config_options
+    @click.pass_context
+    def child(ctx, opts):
+        click.echo(f"{ctx.meta['profile']!r} {opts.api_host}")
+
+    return group
+
+
+def test_a_command_profile_drops_the_settings_of_the_parent_profile(
+    telemetry_config_dir,
+):
+    """A key that only the profile of CLOUDSMITH_PROFILE sets does not stay."""
+    (telemetry_config_dir / "config.ini").write_text(
+        "[profile:a]\napi_host=https://a.example.com\n[profile:b]\n"
+    )
+
+    result = click.testing.CliRunner().invoke(
+        _profile_commands(), ["child", "-P", "b"], env={"CLOUDSMITH_PROFILE": "a"}
+    )
+
+    assert result.output == "'b' None\n"
+
+
+def test_a_command_keeps_an_empty_profile_of_the_parent(telemetry_config_dir):
+    """-P '' selects the default profile, also with CLOUDSMITH_PROFILE set."""
+    (telemetry_config_dir / "config.ini").write_text(
+        "[profile:work]\napi_host=https://work.example.com\n"
+    )
+
+    result = click.testing.CliRunner().invoke(
+        _profile_commands(), ["-P", "", "child"], env={"CLOUDSMITH_PROFILE": "work"}
+    )
+
+    assert result.output == "'' None\n"

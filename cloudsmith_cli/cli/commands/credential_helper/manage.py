@@ -608,6 +608,8 @@ def uninstall_cmd(
     alias_workspace = deprecation.pop_alias_options(
         ctx, workspace_aliases, deprecation.WORKSPACE_ALIASES
     )
+    if helper != "docker" and (workspace or alias_workspace):
+        raise click.UsageError("--workspace applies only to docker.", ctx)
     uninstall_kwargs = {
         "bin_dir": bin_dir,
         "dry_run": dry_run,

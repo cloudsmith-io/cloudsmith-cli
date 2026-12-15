@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -110,6 +111,29 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
             f" credential-helper uninstall docker{flags}"
             f" --bin-dir {_shell_quote(str(launcher_path.parent))}"
         )
+
+
+def _check_scope_of_name(
+    target_dir: Path, helper: str, scope: tuple[str | None, ...]
+) -> None:
+    """Raise :class:`HelperScopeConflict` if another scope uses the name *helper*.
+
+    Docker finds the helper by its name on PATH, so a launcher in another
+    directory also owns the name.  A file on PATH that is not a launcher, such
+    as a version manager shim, has no scope to compare.
+    """
+    _check_scope(_launcher_path(target_dir, helper), scope)
+    on_path = shutil.which(_launcher_name(helper))
+    if on_path and _is_launcher(Path(on_path)):
+        _check_scope(Path(on_path), scope)
+
+
+def _is_launcher(path: Path) -> bool:
+    """Return whether *path* is a launcher that runs the Docker helper of the CLI."""
+    try:
+        return " credential-helper docker" in path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
 
 
 def _cred_helpers() -> dict:
@@ -219,7 +243,7 @@ class DockerInstaller:
         scope = tuple(launcher_env.get(name) for name in _SCOPE_ENVVARS)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
-        _check_scope(_launcher_path(target_dir, helper), scope)
+        _check_scope_of_name(target_dir, helper, scope)
 
         actions: list[str] = []
 
@@ -390,7 +414,7 @@ class DockerInstaller:
         scope = (profile, workspace)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
-        _check_scope(_launcher_path(target_dir, helper), scope)
+        _check_scope_of_name(target_dir, helper, scope)
 
         def mutate(config: dict[str, object]) -> None:
             helpers = config.get("credHelpers")
