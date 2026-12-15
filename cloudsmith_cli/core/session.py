@@ -39,12 +39,23 @@ def get_default_proxy():
     return _default_proxy["url"]
 
 
+def _url_credentials_only(request):
+    """Apply the credentials in the request URL, and no other credentials."""
+    request.prepare_auth(None)
+    return request
+
+
 class ApiKeySafeSession(requests.Session):
     """A session that drops the API key on a redirect to another host."""
 
+    def __init__(self):
+        super().__init__()
+        # requests adds netrc credentials only to a session that has no auth.
+        self.auth = _url_credentials_only
+
     def rebuild_auth(self, prepared_request, response):
-        super().rebuild_auth(prepared_request, response)
         if self.should_strip_auth(response.request.url, prepared_request.url):
+            prepared_request.headers.pop("Authorization", None)
             prepared_request.headers.pop("X-Api-Key", None)
 
     def merge_environment_settings(self, url, proxies, stream, verify, cert):

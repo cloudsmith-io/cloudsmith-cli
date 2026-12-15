@@ -58,7 +58,7 @@ Most commands support `-F/--output-format {pretty,json,pretty_json}`. The patter
 ### Authentication
 
 Three auth paths feed `core.api.init.initialise_api`:
-1. `-k/--api-key` flag, `$CLOUDSMITH_API_KEY`, or `credentials.ini`.
+1. `-k/--api-key` flag, `$CLOUDSMITH_API_KEY`, `credentials.ini`, or the API host's entry in the netrc file (`core/credentials/providers/netrc_provider.py`). `ApiKeySafeSession` stops `requests` from reading the netrc file, so use it, or `create_requests_session`, for every session.
 2. SAML SSO via `cloudsmith auth` — opens IdP URL, runs a localhost callback webserver (`cli/webserver.py`, `cli/saml.py`), stores access/refresh tokens in the OS keyring (`core/keyring.py`).
 3. `logout` clears keyring entries and the credentials file but only warns about `$CLOUDSMITH_API_KEY` (env vars can't be unset from a child process).
 
