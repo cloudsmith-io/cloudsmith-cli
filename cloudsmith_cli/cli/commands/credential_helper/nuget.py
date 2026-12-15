@@ -66,15 +66,17 @@ def _resolve_credential(opts, non_interactive):
 @common_api_auth_options
 # NuGet gives the handshake a deadline, so a slow credential, such as an OIDC
 # exchange, resolves at the first credentials request.
-@initialise_api(defer_credentials=True)
+# The SDK's raw HTTP trace includes Authorization and X-Api-Key headers.
+# Keep CLI diagnostics on stderr without putting those headers in build logs.
+@initialise_api(defer_credentials=True, allow_http_debug=False)
 def nuget(opts, domains, no_discover, nuget_args):
     """
     NuGet credential provider for Cloudsmith feeds.
 
-    NuGet (dotnet, MSBuild, Visual Studio) runs this command through the
-    ``nuget-plugin-cloudsmith`` launcher that ``cloudsmith credential-helper
-    install nuget`` puts on PATH, passing ``-Plugin`` after ``--``.  It then
-    speaks the NuGet cross-platform plugin protocol on stdin/stdout.
+    Run ``cloudsmith credential-helper install nuget`` and put the launcher
+    directory on PATH. NuGet (dotnet, MSBuild, Visual Studio) then runs this
+    command through ``nuget-plugin-cloudsmith`` and speaks the NuGet plugin
+    protocol on stdin/stdout.
 
     Provides credentials for all Cloudsmith NuGet feeds: ``*.cloudsmith.io``,
     ``*.cloudsmith.com``, and any NuGet custom domains configured for the
@@ -96,7 +98,7 @@ def nuget(opts, domains, no_discover, nuget_args):
         CLOUDSMITH_WORKSPACE: Workspace slug (CLOUDSMITH_ORG is also accepted)
     """
     protocol_stdout = _utf8(sys.stdout, newline="\n")
-    # Other output, such as the HTTP trace of --debug, must not reach NuGet.
+    # Keep incidental output from credential providers off the protocol stream.
     sys.stdout = sys.stderr
     exit_code, stderr = execute(
         nuget_args,

@@ -391,6 +391,10 @@ def install_cmd(
     ``docker``, ``gradle``, ``maven``, ``nuget``, ``pnpm``, ``sbt``, ``terraform`` or
     ``yarn``.
 
+    NuGet 6.13+ (.NET SDK 9.0.200+, Visual Studio 17.13+) finds the provider
+    on PATH. Add the launcher directory to PATH in the shell or IDE that runs
+    NuGet. Use --workspace to discover custom feeds or --domain to name a host.
+
     Important for pnpm: The tokenHelper directive is only honored in the
     user-level ~/.npmrc file, not in a project-level .npmrc. This is a pnpm
     security restriction. The absolute path to the launcher is automatically

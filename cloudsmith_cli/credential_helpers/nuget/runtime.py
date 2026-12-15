@@ -48,7 +48,10 @@ _TIMESPAN = re.compile(r"(?:(\d+)\.)?(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 _END_OF_INPUT = object()
 
-_NOT_APPLICABLE_MESSAGE = "Not a Cloudsmith NuGet feed."
+# NuGet's SecurePluginCredentialProvider maps Error to ProviderNotApplicable.
+# NotFound means UserCanceled and causes a warning on non-interactive restores.
+_NOT_APPLICABLE = {"ResponseCode": "Error", "Message": "Not a Cloudsmith NuGet feed."}
+_NO_CREDENTIAL = {"ResponseCode": "Error", "Message": REFUSAL_MESSAGE}
 
 USAGE_MESSAGE = (
     "This is the Cloudsmith NuGet credential provider. NuGet runs it with "
@@ -67,9 +70,11 @@ def _feed_host(uri) -> str | None:
         return None
     try:
         parts = urlsplit(uri)
+        # urlsplit validates the port only when it is accessed.
+        _ = parts.port
     except ValueError:
         return None
-    if parts.scheme.lower() != "https":
+    if parts.scheme != "https" or any(c.isspace() for c in parts.netloc):
         return None
     return parts.hostname or None
 
@@ -197,7 +202,6 @@ class PluginSession:
         self.api_host = api_host
         self.workspace = workspace
         self.refresh_credential = refresh_credential
-        self._credential_resolved = credential is not None
         self.domains = frozenset(extract_hostname(domain) for domain in domains)
         self.discover = discover
         self.refused = False
@@ -250,21 +254,19 @@ class PluginSession:
             not (self.discover and self.workspace)
             and not is_supported_source(uri, domains=self.domains, discover=False)
         ):
-            return {"ResponseCode": "NotFound", "Message": _NOT_APPLICABLE_MESSAGE}
+            return _NOT_APPLICABLE
         if self.refresh_credential and (
-            payload.get("IsRetry") or not self._credential_resolved
+            payload.get("IsRetry") or self.credential is None
         ):
             # The first request resolves a credential that the caller did not give.
             # NuGet retries after the feed rejected the last credential, which
             # can have expired since the plugin started.
             self.credential = self.refresh_credential(
                 # A plugin must not prompt unless NuGet allows it.
-                non_interactive=payload.get("IsNonInteractive", True)
+                non_interactive=payload.get("IsNonInteractive") is not False
             )
-            # A failed resolution is not kept, so a later request tries again.
-            self._credential_resolved = self.credential is not None
-        # A failed custom-domain lookup matches no host, so NuGet gets
-        # NotFound and tries its other credential sources.
+        # A failed custom-domain lookup matches no host, so NuGet tries
+        # its other credential sources.
         if not is_supported_source(
             uri,
             credential=self.credential,
@@ -273,11 +275,10 @@ class PluginSession:
             domains=self.domains,
             discover=self.discover,
         ):
-            return {"ResponseCode": "NotFound", "Message": _NOT_APPLICABLE_MESSAGE}
+            return _NOT_APPLICABLE
 
         if not self.credential or not self.credential.api_key:
-            self.refused = True
-            return {"ResponseCode": "Error", "Message": REFUSAL_MESSAGE}
+            return _NO_CREDENTIAL
 
         return {
             "ResponseCode": "Success",
@@ -312,6 +313,10 @@ class PluginSession:
             with self._request_lock:
                 answer.payload = self.handle_request(method, payload)
                 answer.message_type = "Response"
+        except Exception as exc:
+            # At the worker boundary, report the Fault in-band. A traceback
+            # from threading.excepthook could put credentials in the build log.
+            logger.debug("NuGet request failed: %s", type(exc).__name__)
         finally:
             self._inbox.put(answer)
 
@@ -340,6 +345,9 @@ class PluginSession:
                 progress_due = time.monotonic() + interval
                 continue
             if item is answer:
+                # A cancelled request must not affect the session's exit code.
+                if answer.payload is _NO_CREDENTIAL:
+                    self.refused = True
                 self._send(request_id, answer.message_type, method, answer.payload)
                 return
             if _is_cancel(item, request_id):
@@ -359,7 +367,10 @@ class PluginSession:
                 if not line:
                     continue
                 try:
-                    self._inbox.put(json.loads(line))
+                    message = json.loads(line)
+                    self._inbox.put(message)
+                    if _ends_session(message):
+                        return
                 except ValueError as exc:
                     logger.debug("Ignoring malformed NuGet message: %s", exc)
         except (OSError, ValueError) as exc:

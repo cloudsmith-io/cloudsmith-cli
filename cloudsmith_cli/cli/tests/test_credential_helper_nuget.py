@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import collections
+import http.client
 import io
 import itertools
 import json
@@ -260,7 +261,7 @@ def test_plugin_claims_no_download_operations(credential):
     assert _responses(sent)["o"]["Payload"] == {"Claims": []}
 
 
-def test_plugin_lookup_failure_is_not_found(credential, tmp_path):
+def test_plugin_lookup_failure_declines_the_feed(credential, tmp_path):
     """A failed domain lookup declines the feed, so NuGet tries other sources."""
     with (
         patch(
@@ -276,7 +277,10 @@ def test_plugin_lookup_failure_is_not_found(credential, tmp_path):
             _credentials_request(CUSTOM_FEED), credential=credential, workspace="acme"
         )
     assert code == 0
-    assert _responses(sent)["c"]["Payload"]["ResponseCode"] == "NotFound"
+    assert _responses(sent)["c"]["Payload"] == {
+        "ResponseCode": "Error",
+        "Message": "Not a Cloudsmith NuGet feed.",
+    }
 
 
 def test_plugin_reports_missing_credentials_for_a_cloudsmith_feed():
@@ -446,7 +450,6 @@ def test_plugin_ends_the_session_while_a_request_runs(credential, after, error, 
     assert daemon == [True]
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_plugin_resolves_again_after_a_failed_resolution(credential):
     """A first failure does not stay, so a later request can get the credential."""
     resolve = Mock(side_effect=[None, credential])
@@ -456,6 +459,7 @@ def test_plugin_resolves_again_after_a_failed_resolution(credential):
     first = session.handle_request("GetAuthenticationCredentials", payload)
     second = session.handle_request("GetAuthenticationCredentials", payload)
 
+    assert first is not None and second is not None
     assert first["ResponseCode"] == "Error"
     assert second["Password"] == "k_abc"
 
@@ -466,8 +470,11 @@ def test_plugin_resolves_again_after_a_failed_resolution(credential):
         ("acme", False, CUSTOM_FEED),
         (None, True, CUSTOM_FEED),
         ("acme", True, CUSTOM_FEED.replace("https:", "http:")),
+        ("acme", True, "https://nuget.cloudsmith.io:invalid/feed"),
+        ("acme", True, "https://nuget.cloudsmith.io:65536/feed"),
+        ("acme", True, "https://bad host.cloudsmith.io/feed"),
     ],
-    ids=["no-discover", "no-workspace", "http"],
+    ids=["no-discover", "no-workspace", "http", "port", "port-range", "space"],
 )
 def test_plugin_declines_a_feed_it_cannot_match_before_it_resolves(
     credential, workspace, discover, uri
@@ -485,10 +492,16 @@ def test_plugin_declines_a_feed_it_cannot_match_before_it_resolves(
 
     response = session.handle_request("GetAuthenticationCredentials", payload)
 
-    assert response["ResponseCode"] == "NotFound"
+    # NuGet treats NotFound as UserCanceled and warns about --interactive.
+    assert response == {
+        "ResponseCode": "Error",
+        "Message": "Not a Cloudsmith NuGet feed.",
+    }
+    assert not session.refused
     assert not resolve.called
 
 
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 def test_plugin_faults_a_request_that_fails(credential):
     """A request that raises gets a Fault, so NuGet does not wait for it."""
     with patch(
@@ -532,6 +545,7 @@ def test_cli_speaks_the_plugin_protocol(runner):
     assert _responses(sent)["c"]["Payload"]["Password"] == "k_abc"
 
 
+@pytest.mark.windows
 def test_cli_reads_input_that_is_not_utf8(runner):
     """On Windows, NuGet writes to the plugin in the console code page."""
     proxy_login = _message("p", "SetCredentials", {"ProxyPassword": "\u00e9t\u00e9"})
@@ -581,7 +595,10 @@ def test_cli_writes_only_protocol_messages_to_stdout_with_debug(runner, extra_ar
     With --debug, http.client prints each API request with print().
     """
 
+    trace_levels = []
+
     def lookup_with_http_debug(*args, **kwargs):
+        trace_levels.append(http.client.HTTPConnection.debuglevel)
         print("send: b'GET /v2/workspaces/acme/domains/ HTTP/1.1'")
         return True
 
@@ -593,6 +610,8 @@ def test_cli_writes_only_protocol_messages_to_stdout_with_debug(runner, extra_ar
         sent = _run_cli(
             runner, [*args, "--", "-Plugin"], _credentials_request(), command=main
         )
+    # Raw HTTP traces would include the API key in NuGet build logs.
+    assert trace_levels == [0]
     assert _responses(sent)["c"]["Payload"]["Password"] == "k_abc"
 
 
@@ -747,6 +766,7 @@ def on_windows():
         yield
 
 
+@pytest.mark.windows
 @pytest.mark.usefixtures("on_windows")
 def test_installer_uses_a_bat_launcher_on_windows(bin_dir):
     """NuGet only discovers .exe and .bat plugins on Windows, not .cmd."""
@@ -769,12 +789,32 @@ def test_installer_uses_a_bat_launcher_on_windows(bin_dir):
 def test_installer_passes_explicit_domains_to_the_plugin(bin_dir):
     """NuGet sends every feed to the plugin, so the launcher names the hosts."""
     NuGetInstaller().install(
-        bin_dir=str(bin_dir), domains=("nuget.acme.com", "a b"), discover=False
+        bin_dir=str(bin_dir),
+        domains=("nuget.acme.com", "second.example"),
+        discover=False,
     )
     assert (
         "exec cloudsmith credential-helper nuget --domain nuget.acme.com "
-        "--domain 'a b' --no-discover -- \"$@\""
+        '--domain second.example --no-discover -- "$@"'
     ) in (bin_dir / LAUNCHER).read_text()
+
+
+def test_install_rejects_a_feed_url_containing_credentials(runner, bin_dir):
+    """The launcher is readable by other users. Only hostnames belong in it."""
+    result = runner.invoke(
+        install_cmd,
+        [
+            "nuget",
+            "--bin-dir",
+            str(bin_dir),
+            "--domain",
+            "https://user:secret@feed.example/v3",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "--domain" in result.output
+    assert "secret" not in result.output
+    assert not bin_dir.exists()
 
 
 def test_list_command_reports_the_launcher(runner, bin_dir, monkeypatch):

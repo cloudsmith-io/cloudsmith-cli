@@ -869,8 +869,7 @@ def resolve_credentials(f=None, *, defer=False):
             skip_keyring_refresh=is_auth_command,
         )
 
-        chain = CredentialProviderChain()
-        credential = None if defer else chain.resolve(context)
+        credential = None if defer else CredentialProviderChain().resolve(context)
 
         if context.keyring_refresh_failed and not is_auth_command:
             if credential:
@@ -898,7 +897,8 @@ def resolve_credentials(f=None, *, defer=False):
             click.secho(message, fg="yellow", err=True)
 
         opts.credential = credential
-        opts.credential_context = context
+        if defer:
+            opts.credential_context = context
         usage_capture.record_credential(ctx, credential)
 
         kwargs["opts"] = opts
@@ -907,10 +907,14 @@ def resolve_credentials(f=None, *, defer=False):
     return initialise_session(wrapper)
 
 
-def initialise_api(f=None, *, defer_credentials=False):
+def initialise_api(f=None, *, defer_credentials=False, allow_http_debug=True):
     """Initialise the Cloudsmith API for use. Depends on resolve_credentials."""
     if f is None:
-        return functools.partial(initialise_api, defer_credentials=defer_credentials)
+        return functools.partial(
+            initialise_api,
+            defer_credentials=defer_credentials,
+            allow_http_debug=allow_http_debug,
+        )
 
     @click.option(
         "-R",
@@ -968,7 +972,7 @@ def initialise_api(f=None, *, defer_credentials=False):
             utils.print_rate_limit_info(opts, rate_info)
 
         opts.api_config = _initialise_api(
-            debug=opts.debug,
+            debug=opts.debug and allow_http_debug,
             host=opts.api_host,
             credential=opts.credential,
             proxy=opts.proxy,

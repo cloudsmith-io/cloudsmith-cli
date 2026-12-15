@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from ..common import path_warning
 from ..launchers import (
+    UnsafeLauncherValue,
     helper_command,
     is_on_path,
     is_windows,
@@ -42,6 +43,13 @@ class NuGetInstaller:
         ``--`` stops the CLI from parsing NuGet's ``-Plugin`` argument as its
         own option.
         """
+        # A copied feed URL can contain a password or token. Never write it
+        # to a launcher or repeat it in an error.
+        for domain in domains:
+            if not domain or not all(c.isalnum() or c in ".-_" for c in domain):
+                raise UnsafeLauncherValue(
+                    "NuGet --domain expects a hostname, for example nuget.example.com."
+                )
         args = [f"--domain {launcher_arg('--domain', domain)}" for domain in domains]
         if not discover:
             args.append("--no-discover")
