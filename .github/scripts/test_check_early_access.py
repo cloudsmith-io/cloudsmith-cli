@@ -13,12 +13,11 @@ import pytest
 import yaml
 from freezegun import freeze_time
 
-from .. import early_access
-from ..command import AliasGroup
-from ..feature_gate import FEATURE_VERSION_ENVVAR, gate, gate_option
+from cloudsmith_cli.cli import early_access
+from cloudsmith_cli.cli.command import AliasGroup
+from cloudsmith_cli.cli.feature_gate import FEATURE_VERSION_ENVVAR, gate, gate_option
 
-GITHUB = Path(__file__).parents[3] / ".github"
-SCRIPT = GITHUB / "scripts/check_early_access.py"
+SCRIPT = Path(__file__).with_name("check_early_access.py")
 REPORTS = "cloudsmith reports"
 LIMIT = "cloudsmith reports show --limit"
 STYLE = "cloudsmith reports show --style wide"
@@ -122,7 +121,7 @@ def test_missing_history_only_allowed_before_check_existed(release):
 
 @pytest.fixture
 def workflow():
-    path = GITHUB / "workflows/release.yml"
+    path = SCRIPT.parents[1] / "workflows/release.yml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 

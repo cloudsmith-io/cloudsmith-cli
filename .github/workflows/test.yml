@@ -60,6 +60,10 @@ jobs:
           COVERAGE_ARGS: ${{ matrix.python-version == '3.12.16' && '--cov=cloudsmith_cli' || '' }}
         run: uv run pytest -m "not integration" ${COVERAGE_ARGS} --junitxml=./reports/pytest.xml
 
+      - name: Test the early access release check
+        if: strategy.job-index == 0
+        run: uv run --with pyyaml==6.0.3 python -m pytest .github/scripts/test_check_early_access.py
+
       - name: Upload test results
         if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
