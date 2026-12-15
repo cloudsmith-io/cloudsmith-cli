@@ -177,7 +177,7 @@ def _terraform_helper_args(ctx, opts, repo: str | None = None) -> tuple[str, ...
 
 def _url_has_credentials(url: str) -> bool:
     """Return True if the URL carries a username or password."""
-    parsed = urlsplit(url if "://" in url else f"//{url}")
+    parsed = urlsplit("//" + url.split("://", 1)[-1].lstrip("/"))
     return parsed.username is not None or parsed.password is not None
 
 
@@ -247,12 +247,13 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
     # Keep the profile that the install used to load the config files.
     if "CLOUDSMITH_PROFILE" in settings:
         settings["CLOUDSMITH_PROFILE"] = contexts[-1].meta["profile"]
-    if _url_has_credentials(settings.get("CLOUDSMITH_API_HOST", "")):
+    api_host = settings.get("CLOUDSMITH_API_HOST", "")
+    if _url_has_credentials(api_host) or "?" in api_host or "#" in api_host:
         raise click.ClickException(
-            "The API host contains credentials, and other users can read the "
-            "launcher. Set api_host in a profile of a config.ini file that only "
-            "you can read. Then install with -P <profile>, and without --api-host "
-            "and CLOUDSMITH_API_HOST."
+            "The API host contains credentials, a query or a fragment, and other "
+            "users can read the launcher. Set api_host in a profile of a config.ini "
+            "file that only you can read. Then install with -P <profile>, and "
+            "without --api-host and CLOUDSMITH_API_HOST."
         )
     return settings
 

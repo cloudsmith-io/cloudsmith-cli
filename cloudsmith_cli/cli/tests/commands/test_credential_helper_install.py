@@ -569,7 +569,17 @@ def test_docker_launcher_keeps_the_resolved_tls_setting(runner, tmp_path, monkey
     )
 
 
-def test_docker_refuses_an_api_host_with_credentials(runner, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "api_host",
+    [
+        "https://user:dummy-secret@api.example.com",
+        "//user:dummy-secret@api.example.com",
+        "https://api.example.com/?token=dummy-secret",
+    ],
+)
+def test_docker_refuses_an_api_host_with_credentials(
+    runner, tmp_path, monkeypatch, api_host
+):
     """Other users can read the launcher, so it never holds a password."""
     from ....cli.commands.credential_helper.manage import install_cmd
 
@@ -579,7 +589,7 @@ def test_docker_refuses_an_api_host_with_credentials(runner, tmp_path, monkeypat
     result = runner.invoke(
         install_cmd,
         ["docker", "--bin-dir", str(bin_dir), "--no-discover"],
-        env={"CLOUDSMITH_API_HOST": "https://user:dummy-secret@api.example.com"},
+        env={"CLOUDSMITH_API_HOST": api_host},
     )
 
     assert result.exit_code == 1
