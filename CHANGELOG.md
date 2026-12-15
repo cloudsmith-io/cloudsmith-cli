@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- You can now start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`, so it can be listed in MCP registries that use `uvx`.
+
 ### Changed
 
 - The netrc file is now a credential source of the CLI. The CLI uses the password of the entry for the API host, or of the `default` entry, as the API key, and sends it to every Cloudsmith host that the command calls. For example, with `machine api.cloudsmith.io login token password <API key>`, the CLI also sends the key to `upload.cloudsmith.io`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. (#699)
@@ -17,6 +21,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Fixed
 
 - `cloudsmith push` no longer fails with `Failed to upload file! (status: 404 - Not Found)` for a file of 100 MiB or more when the API key is only in the netrc file. (#699)
+- `cloudsmith push` now sends the full file again when it retries an upload after a server error. It also sends the full file again after a 307 or 308 redirect from the upload host. Before, the second request sent an empty body and the upload failed with a read timeout or stopped responding.
+- A `cloudsmith push` upload attempt now times out when the upload host sends or accepts no data for 120 seconds. The CLI then retries the upload. Before, a stalled upload host made the command wait forever. A slow upload that continues to move does not time out.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 
 ## [1.32.2] - 2026-12-04
