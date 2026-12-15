@@ -31,7 +31,7 @@ def release(monkeypatch, tmp_path):
 
     @gate(since="1.33")
     @early_access.mark(what="Published reports")
-    @root.group(cls=AliasGroup, aliases=["r"])
+    @root.group(cls=AliasGroup, aliases=["r"], hidden=True)
     def reports():
         pass
 
@@ -60,7 +60,7 @@ def release(monkeypatch, tmp_path):
     return run
 
 
-def test_new_features_and_closed_gates(release):
+def test_hidden_group_and_descendants_count_once_the_gate_opens(release):
     assert release(version="1.32") == ({}, "deadline=9999-12-31")
     assert release("", "", version="1.33") == (
         {REPORTS: "v2.1.0", LIMIT: "v2.1.0"},

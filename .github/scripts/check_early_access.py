@@ -16,7 +16,7 @@ from cloudsmith_cli.cli.commands.main import main
 
 
 def features(command, path="cloudsmith", parent=None):
-    """Walk visible Click declarations once, independent of aliases and wording."""
+    """Track callable features, including commands hidden from help."""
     ctx = click.Context(command, parent=parent, info_name=command.name)
     if command.early_access:
         yield path
@@ -28,7 +28,7 @@ def features(command, path="cloudsmith", parent=None):
     if isinstance(command, click.Group):
         for name in command.list_commands(ctx):
             child = command.get_command(ctx, name)
-            if child is not None and child.name == name and not child.hidden:
+            if child is not None and child.name == name:
                 yield from features(child, f"{path} {name}", ctx)
 
 
