@@ -63,6 +63,8 @@ class RunFacts:
     flags_typed: list[str] = field(default_factory=list)
     envvars: list[str] = field(default_factory=list)
     aliases_used: list[str] = field(default_factory=list)
+    #: Each command name reached by a unique prefix, cut to the typed length.
+    prefixes_typed: list[str] = field(default_factory=list)
     output_format: str | None = None
     outcome: str = "success"
     exit_code: int = 0
@@ -107,6 +109,11 @@ PROPERTIES = (
     Property("envvars", list, "configuration habits; login methods"),
     Property("config_keys", list, "configuration habits; renamed config keys in use"),
     Property("aliases_used", list, "command and flag use"),
+    Property(
+        "prefixes_typed",
+        list,
+        "command and flag use; shortened names that a new command makes ambiguous",
+    ),
     Property("output_format", str, "command and flag use; persona"),
     Property("outcome", str, "reliability and speed"),
     Property("exit_code", int, "reliability and speed"),
@@ -167,6 +174,7 @@ def _values(
         "envvars": _names(facts.envvars),
         "config_keys": _names(facts.config_keys),
         "aliases_used": _names(facts.aliases_used, ordered=True),
+        "prefixes_typed": _names(facts.prefixes_typed, ordered=True),
         "output_format": facts.output_format,
         "outcome": facts.outcome,
         "exit_code": facts.exit_code,
