@@ -689,6 +689,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pytest-cov" },
+    { name = "pyyaml" },
     { name = "ty" },
 ]
 release = [
@@ -746,6 +747,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pytest-cov" },
+    { name = "pyyaml" },
     { name = "ty" },
 ]
 release = [

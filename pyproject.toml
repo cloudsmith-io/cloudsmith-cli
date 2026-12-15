@@ -93,6 +93,7 @@ dev = [
     "pre-commit",
     "pylint",
     "pytest-cov",
+    "pyyaml",
     "freezegun",
     "ty",
     "httpretty",

@@ -2,12 +2,15 @@
 """Release validation uses publication dates and visible Click declarations."""
 
 import importlib.util
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from unittest.mock import Mock
 
 import click
 import pytest
+import yaml
 
 from .. import early_access
 from ..command import AliasGroup
@@ -147,3 +150,59 @@ def test_approval_expires_at_earliest_deadline(check):
     assert check.next_deadline(report, published, "v1.2.0") == date(2026, 7, 31)
     assert check.next_deadline({"new": "v1.2.0"}, {}, "v1.2.0") == date.max
     assert check.next_deadline({}, {}, "v1.2.0") == date.max
+
+
+@pytest.fixture
+def workflow():
+    path = Path(__file__).parents[3] / ".github/workflows/release.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_tagged_releases_queue_and_retry_after_one_approval(workflow):
+    queue = workflow["concurrency"]
+    assert "${{" not in queue["group"]
+    assert queue["queue"] == "max"
+    assert queue["cancel-in-progress"] is False
+
+    jobs = workflow["jobs"]
+    first = jobs["publish-pypi"]
+    assert first["environment"] == "release"
+    assert "python-distributions" in first["needs"]
+    assert first["steps"][-1]["uses"].startswith("pypa/gh-action-pypi-publish@")
+    assert first["steps"][-1]["with"]["skip-existing"] is True
+    # Failed downstream jobs can retry the same release after midnight.
+    for name in ("publish-cloudsmith", "publish-containers", "publish-github"):
+        assert "publish-pypi" in jobs[name]["needs"]
+        assert not any(
+            "DEADLINE" in step.get("env", {}) for step in jobs[name]["steps"]
+        )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The release runs on Ubuntu")
+@pytest.mark.parametrize(
+    "today, deadline, allowed",
+    [
+        ("2026-07-30", "2026-07-31", True),
+        ("2026-07-31", "2026-07-31", False),
+        ("2026-08-01", "2026-07-31", False),
+        ("2026-08-01", "", False),
+        ("2026-08-01", "9999-12-31", True),
+    ],
+)
+def test_deadline_after_approval(workflow, today, deadline, allowed, tmp_path):
+    step = workflow["jobs"]["publish-pypi"]["steps"][-2]
+    assert (
+        step["env"]["DEADLINE"] == "${{ needs.python-distributions.outputs.deadline }}"
+    )
+    # Run the actual pre-upload check with the runner's UTC date fixed.
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", 'date() { echo "$TODAY"; }\n' + step["run"]],
+        env={"TODAY": today, "DEADLINE": deadline},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (0 if allowed else 1), result.stderr
+    if not allowed:
+        assert "expired or missing" in result.stdout
