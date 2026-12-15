@@ -20,7 +20,7 @@ class CredentialProviderChain:
     """Evaluates credential providers in order, returning the first valid result.
 
     If no providers are given, uses the default chain:
-    CLIFlag → EnvVar → CredentialsFile → Keyring → OIDC.
+    CLIFlag → EnvVar → CredentialsFile → Netrc → Keyring → OIDC.
     """
 
     def __init__(self, providers: list[CredentialProvider] | None = None):
@@ -32,6 +32,7 @@ class CredentialProviderChain:
                 CredentialsFileProvider,
                 EnvVarProvider,
                 KeyringProvider,
+                NetrcProvider,
                 OidcProvider,
             )
 
@@ -39,6 +40,7 @@ class CredentialProviderChain:
                 CLIFlagProvider(),
                 EnvVarProvider(),
                 CredentialsFileProvider(),
+                NetrcProvider(),
                 KeyringProvider(),
                 OidcProvider(),
             ]
