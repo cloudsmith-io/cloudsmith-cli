@@ -84,7 +84,7 @@ $ git tag v<major>.<minor>.<patch>
 $ git push origin v<major>.<minor>.<patch>
 ```
 
-Pushing the tag starts the release workflow, which fails unless the built version equals the tag.
+Pushing the tag starts the release workflow, which fails unless the built version equals the tag. Tagged releases queue one at a time through publication so each run can read the previous early access inventory. A pending approval holds up later tags.
 
 Between tags, a build reports a development version such as `1.32.1.dev3+g1a2b3c4`. Reinstall (`uv sync`) after new commits or tags to refresh it.
 

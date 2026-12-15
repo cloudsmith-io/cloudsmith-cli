@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # A tag must see the previous release's published early-access.json before
+  # calculating its own. Queue distinct tags through publication so two runs
+  # cannot each claim to be the first release of the same feature.
+  group: cloudsmith-cli-tagged-releases
   cancel-in-progress: false
+  queue: max
 
 env:
   # Single source of truth for binary targets (also update the binaries.yml matrix).
