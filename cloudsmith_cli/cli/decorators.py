@@ -19,7 +19,7 @@ from ..core.credentials.oidc.detectors import (
     disabled_detectors_from_env,
     registered_detectors,
 )
-from . import config, deprecation, option_names, usage_capture, utils
+from . import config, deprecation, early_access, option_names, usage_capture, utils
 
 
 def _expired_saml_renewal_message(error):
@@ -388,10 +388,11 @@ def common_cli_output_options(f):
         )
         verbose = kwargs.pop("verbose")
         opts.verbose = _inherit_output_option(ctx, "verbose", lambda: verbose)
+        early_access.warn_for_command(ctx)
         kwargs["opts"] = opts
         return ctx.invoke(f, *args, **kwargs)
 
-    return wrapper
+    return early_access.defer_warning(wrapper)
 
 
 def common_cli_list_options(f):

@@ -49,6 +49,35 @@ The range is `since <= version < until` on major and minor only, and either boun
 
 A build between two tags reports a development version of the previous release (for example `1.32.1.dev3` after `v1.32.0`), so a feature gated `since="1.33"` stays hidden on `master` until you tag `v1.33.0`. To use or test it earlier, set `CLOUDSMITH_FEATURE_VERSION=1.33`. In tests, set the same variable and call `feature_gate.reset_cache()` if you patch the build version.
 
+## Early access
+
+Add an entry to `EARLY_ACCESS` in `cloudsmith_cli/cli/early_access.py` for each feature. Set `since` to the first release that makes the feature available.
+
+```python
+EARLY_ACCESS: list[EarlyAccess] = [
+    EarlyAccess(id="example", what="`cloudsmith example`", since="1.33.0"),
+    EarlyAccess(id="fast", what="`--fast`", since="1.33.0"),
+]
+```
+
+In the command module, reference the entry by its ID.
+
+```python
+from cloudsmith_cli.cli import early_access
+
+@early_access.mark("example")  # above the command or group decorator
+@main.command()
+def example(): ...
+
+@main.command()
+@early_access.option("--fast", feature="fast", is_flag=True, help="Skip slow checks.")
+def check(fast): ...
+```
+
+The decorators add `[EARLY ACCESS]` to help and warn on use. A group mark covers all its commands. An option warns only when supplied. If a feature is selected by an argument, call `early_access.warn("id")` in the command when that argument is used. Record the feature under **Added** in `CHANGELOG.md` and follow the [six-month limit](./VERSIONING.md#early-access).
+
+For commands that always write JSON or speak a protocol, set `machine_readable=True` on the command decorator to keep early access warnings out of the protocol.
+
 ## Releasing
 
 To make a new release for `cloudsmith-cli`:

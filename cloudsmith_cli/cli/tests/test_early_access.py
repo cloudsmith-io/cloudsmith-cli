@@ -1,0 +1,266 @@
+# Copyright 2026 Cloudsmith Ltd
+"""Early access help and warnings across Click groups, commands and options."""
+
+import click
+import pytest
+from click.testing import CliRunner
+
+from .. import deprecation, early_access
+from ..command import AliasGroup
+from ..decorators import common_cli_output_options
+from ..feature_gate import FEATURE_VERSION_ENVVAR, gate
+from ..usage_capture import TrackedGroup
+
+EXAMPLE = early_access.EarlyAccess(
+    id="example", what="`cloudsmith example`", since="1.33.0"
+)
+FLAG = early_access.EarlyAccess(id="flag", what="`--preview`", since="1.33.0")
+WARNING = "Warning: `cloudsmith example` is in early access.\n"
+
+
+def test_registry_has_unique_ids_and_complete_entries():
+    entries = early_access.EARLY_ACCESS
+    assert len({entry.id for entry in entries}) == len(entries)
+    for entry in entries:
+        assert entry.id and entry.what and entry.since
+        assert early_access.get(entry.id) is entry
+
+
+@pytest.mark.parametrize("lookup", [early_access.mark, early_access.warn])
+def test_unknown_feature_fails(lookup):
+    with pytest.raises(KeyError, match="missing"):
+        lookup("missing")
+
+
+@pytest.fixture
+def cli(monkeypatch, telemetry_config_dir):
+    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE, FLAG])
+
+    @click.group(cls=AliasGroup)
+    @common_cli_output_options
+    def root(opts):
+        pass
+
+    @early_access.mark("example")
+    @root.group(cls=AliasGroup, help="Try a feature.", short_help="Try it.")
+    def example():
+        pass
+
+    @example.group(cls=TrackedGroup, invoke_without_command=True)
+    def nested():
+        pass
+
+    @nested.command()
+    @common_cli_output_options
+    def run(opts):
+        """Run this example."""
+        click.echo(opts.output)
+
+    @early_access.mark("example")
+    @root.command(aliases=["demo"], help="Explicit command help.")
+    def direct():
+        early_access.warn("example")
+        click.echo("done")
+
+    @root.command()
+    @early_access.option("--preview", feature="flag", is_flag=True, help="Try it.")
+    @common_cli_output_options
+    def stable(opts, preview):
+        click.echo(opts.output)
+
+    return root
+
+
+def invoke(cli, *args, **kwargs):
+    result = CliRunner().invoke(cli, args, catch_exceptions=False, **kwargs)
+    assert result.exit_code == 0, result.output
+    return result
+
+
+def test_marked_commands_in_parent_help(cli):
+    result = invoke(cli, "--help")
+    assert "[EARLY ACCESS] Try it." in result.stdout
+    assert "[EARLY ACCESS] Explicit command help." in result.stdout
+    assert result.stdout.count("[EARLY ACCESS]") == 2
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "path", [("direct",), ("example",), ("example", "nested", "run")]
+)
+def test_help_is_labelled_without_warning(cli, path):
+    result = invoke(cli, *path, "--help")
+    assert result.stdout.split("Commands:")[0].count("[EARLY ACCESS]") == 1
+    assert result.stderr == ""
+
+
+def test_mark_warns_once_per_run_even_via_alias(cli):
+    for name in ("direct", "demo"):
+        result = invoke(cli, name, env={deprecation.SUPPRESS_ENVVAR: "1"})
+        assert result.stdout == "done\n"
+        assert result.stderr == WARNING
+
+
+def test_group_mark_covers_descendants_only(cli):
+    assert invoke(cli, "example", "nested").stderr == WARNING
+    result = invoke(cli, "example", "nested", "run")
+    assert result.stdout == "pretty\n"
+    assert result.stderr == WARNING
+    assert invoke(cli, "stable").stderr == ""
+
+
+def test_child_mark_takes_precedence_over_the_group(cli, monkeypatch):
+    child = early_access.EarlyAccess(
+        id="child", what="`cloudsmith example child`", since="1.34.0"
+    )
+    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE, FLAG, child])
+
+    @early_access.mark("child")
+    @cli.commands["example"].command(name="child")
+    def child_command():
+        pass
+
+    result = invoke(cli, "example", "child")
+    assert result.stderr == WARNING.replace(EXAMPLE.what, child.what)
+
+
+@pytest.mark.parametrize("output", ["json", "pretty_json"])
+def test_final_output_format_decides_whether_to_warn(cli, output):
+    path = ["example", "nested", "run"]
+    assert invoke(cli, *path, "-F", output).stderr == ""
+    assert invoke(cli, "-F", output, *path).stderr == ""
+    assert invoke(cli, "-F", output, *path, "-F", "pretty").stderr == WARNING
+    assert invoke(cli, "stable", "--preview", "-F", output).stderr == ""
+
+
+@pytest.mark.parametrize(
+    "path", [("example", "nested", "run"), ("stable", "--preview")]
+)
+@pytest.mark.parametrize("root,leaf", [("always", "never"), ("never", "always")])
+def test_leaf_color_controls_warnings(cli, path, root, leaf):
+    result = invoke(cli, "--color", root, *path, "--color", leaf, color=True)
+    assert "is in early access" in result.stderr
+    assert ("\x1b[" in result.stderr) == (leaf == "always")
+
+
+def test_option_help_and_warning(cli):
+    assert "[EARLY ACCESS] Try it." in invoke(cli, "stable", "--help").stdout
+    result = invoke(cli, "stable", "--preview")
+    assert result.stdout == "pretty\n"
+    assert result.stderr == WARNING.replace("`cloudsmith example`", "`--preview`")
+
+
+def test_group_option_waits_for_the_leaf_output_format(cli):
+    @cli.group(cls=AliasGroup)
+    @early_access.option("--preview", feature="flag", is_flag=True)
+    def group(preview):
+        pass
+
+    @group.command()
+    @common_cli_output_options
+    def run(opts):
+        pass
+
+    assert (
+        "`--preview` is in early access"
+        in invoke(cli, "group", "--preview", "run").stderr
+    )
+    assert invoke(cli, "group", "--preview", "run", "-F", "json").stderr == ""
+    assert invoke(cli, "group", "--preview", "run", "--help").stderr == ""
+
+
+def test_gate_keeps_marked_command_hidden_until_release(cli, monkeypatch):
+    @gate(since="1.33")
+    @early_access.mark("example")
+    @cli.command()
+    def upcoming():
+        """Upcoming command."""
+
+    monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.32")
+    assert "upcoming" not in invoke(cli, "--help").stdout
+    monkeypatch.setenv(FEATURE_VERSION_ENVVAR, "1.33")
+    assert "[EARLY ACCESS] Upcoming command." in invoke(cli, "--help").stdout
+    assert invoke(cli, "upcoming").stderr == WARNING
+
+
+def test_mark_requires_a_command(cli):
+    with pytest.raises(TypeError, match="above"):
+        early_access.mark("example")(lambda: None)
+
+
+def test_completion_is_silent(cli):
+    result = invoke(
+        cli,
+        env={
+            "_ROOT_COMPLETE": "bash_complete",
+            "COMP_WORDS": "root example nested run --",
+            "COMP_CWORD": "4",
+        },
+    )
+    assert "--output-format" in result.stdout
+    assert "Warning:" not in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("name", sorted(deprecation.CREDENTIAL_HELPER_RUNTIMES))
+def test_package_manager_commands_are_silent(cli, name):
+    @early_access.mark("example")
+    @cli.group(name="credential-helper", cls=TrackedGroup)
+    def helper():
+        pass
+
+    @helper.command(name=name)
+    def runtime():
+        early_access.warn("flag")
+        click.echo("protocol")
+
+    result = invoke(cli, "credential-helper", name)
+    assert result.stdout == "protocol\n"
+    assert result.stderr == ""
+
+
+def test_group_mark_labels_inherited_command_rows(cli):
+    result = invoke(cli, "example", "nested", "--help")
+    assert "[EARLY ACCESS] Run this example." in result.stdout
+
+
+def test_forwarded_command_does_not_warn_under_another_name(cli):
+    @early_access.mark("example")
+    @cli.command()
+    @common_cli_output_options
+    def target(opts):
+        click.echo("done")
+
+    @cli.command()
+    @click.pass_context
+    def source(ctx):
+        ctx.forward(target)
+
+    assert invoke(cli, "source").stderr == ""
+    assert invoke(cli, "target").stderr == WARNING
+
+
+@pytest.mark.parametrize("path", [("domains", "list"), ("mcp", "start")])
+def test_machine_readable_commands_are_quiet(path, monkeypatch):
+    from ..commands.main import main
+
+    group = main.get_command(click.Context(main), path[0])
+    command = group.commands[path[1]]
+    monkeypatch.setattr(early_access, "EARLY_ACCESS", [EXAMPLE])
+    monkeypatch.setattr(group, "early_access", EXAMPLE)
+    monkeypatch.setattr(group, "callback", None)
+    monkeypatch.setattr(command, "callback", lambda **kwargs: click.echo("{}"))
+    result = invoke(group, path[1])
+    assert result.stdout == "{}\n"
+    assert result.stderr == ""
+
+
+def test_legacy_json_flag_is_quiet(cli):
+    @early_access.mark("example")
+    @cli.command()
+    @click.option("--json", is_flag=True)
+    def report(json):
+        click.echo("{}" if json else "done")
+
+    assert invoke(cli, "report").stderr == WARNING
+    assert invoke(cli, "report", "--json").stderr == ""

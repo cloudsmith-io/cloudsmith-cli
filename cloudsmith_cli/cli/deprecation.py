@@ -121,7 +121,7 @@ def _given_output_format(ctx, args):
     return ctx.params["output_format"]
 
 
-def _json_output_requested(ctx, args=None):
+def json_output_requested(ctx, args=None):
     """Return True if the command prints JSON.
 
     As in `decorators.common_cli_output_options`, the nearest command that
@@ -145,7 +145,7 @@ def _suppressed(ctx, args=None):
     """Return True if deprecation warnings are turned off for this run."""
     if os.environ.get(SUPPRESS_ENVVAR, "").strip().lower() in _TRUTHY_ENV_VALUES:
         return True
-    return _json_output_requested(ctx, args)
+    return json_output_requested(ctx, args)
 
 
 def warn_message(
