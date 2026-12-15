@@ -170,20 +170,20 @@ def _terraform_helper_args(ctx, opts, repo: str | None = None) -> tuple[str, ...
         args.extend(["--credentials-file", creds_file])
     if opts.api_host:
         args.extend(["--api-host", opts.api_host])
-    if opts.proxy and not _proxy_has_credentials(opts.proxy):
+    if opts.proxy and not _url_has_credentials(opts.proxy):
         args.extend(["--proxy", opts.proxy])
     return tuple(args)
 
 
-def _proxy_has_credentials(proxy: str) -> bool:
-    """Return True if the proxy URL carries a username or password."""
-    parsed = urlsplit(proxy if "://" in proxy else f"//{proxy}")
+def _url_has_credentials(url: str) -> bool:
+    """Return True if the URL carries a username or password."""
+    parsed = urlsplit(url if "://" in url else f"//{url}")
     return parsed.username is not None or parsed.password is not None
 
 
 def _terraform_proxy_next_steps(opts) -> list[str]:
     """Return the post-install guidance when the proxy was not baked in."""
-    if not opts.proxy or not _proxy_has_credentials(opts.proxy):
+    if not opts.proxy or not _url_has_credentials(opts.proxy):
         return []
     return [
         (
@@ -247,6 +247,13 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
     # Keep the profile that the install used to load the config files.
     if "CLOUDSMITH_PROFILE" in settings:
         settings["CLOUDSMITH_PROFILE"] = contexts[-1].meta["profile"]
+    if _url_has_credentials(settings.get("CLOUDSMITH_API_HOST", "")):
+        raise click.ClickException(
+            "The API host contains credentials, and other users can read the "
+            "launcher. Set api_host in a profile of a config.ini file that only "
+            "you can read. Then install with -P <profile>, and without --api-host "
+            "and CLOUDSMITH_API_HOST."
+        )
     return settings
 
 

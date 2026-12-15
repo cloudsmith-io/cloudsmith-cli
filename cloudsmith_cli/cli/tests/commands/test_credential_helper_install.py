@@ -569,6 +569,25 @@ def test_docker_launcher_keeps_the_resolved_tls_setting(runner, tmp_path, monkey
     )
 
 
+def test_docker_refuses_an_api_host_with_credentials(runner, tmp_path, monkeypatch):
+    """Other users can read the launcher, so it never holds a password."""
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+
+    result = runner.invoke(
+        install_cmd,
+        ["docker", "--bin-dir", str(bin_dir), "--no-discover"],
+        env={"CLOUDSMITH_API_HOST": "https://user:dummy-secret@api.example.com"},
+    )
+
+    assert result.exit_code == 1
+    assert "config.ini" in result.output
+    assert "dummy-secret" not in result.output
+    assert not bin_dir.exists()
+
+
 def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(
     tmp_path, monkeypatch
 ):
