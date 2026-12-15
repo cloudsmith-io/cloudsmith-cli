@@ -199,6 +199,12 @@ class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup):
         ctx.showing_help = True
         return super().format_commands(ctx, formatter)
 
+    def make_context(self, info_name, args, parent=None, **extra):
+        """Show the documented name in usage without changing shell completion."""
+        if parent is None and info_name in ("cloudsmith-cli", "cloudsmith-cli.exe"):
+            info_name = "cloudsmith"
+        return super().make_context(info_name, args, parent=parent, **extra)
+
     def _main_shell_completion(self, ctx_args, prog_name, complete_var=None):
         """Mark shell completion runs so usage telemetry ignores them.
 
