@@ -280,12 +280,17 @@ def _validate_launcher_host(f):
 
 def _check_launcher_host(api_host: str) -> None:
     """Only allow API host URLs safe to persist in a readable launcher."""
-    if any(delimiter in api_host for delimiter in "@?#"):
+    if "?" in api_host or "#" in api_host:
         raise click.ClickException(
-            "The API host contains credentials, a query or a fragment, and other "
-            "users can read the launcher. Set api_host in a profile of a config.ini "
-            "file that only you can read. Then install with -P <profile>, and "
-            "without --api-host and CLOUDSMITH_API_HOST."
+            "Remove the query or fragment from the API host. The CLI needs a base "
+            "URL to append API paths. If the URL also contains credentials, keep "
+            "the cleaned base URL in a private config.ini profile."
+        )
+    if "@" in api_host:
+        raise click.ClickException(
+            "The API host contains credentials and other users can read the launcher. "
+            "Set api_host in a profile of a config.ini file that only you can read. "
+            "Then install with -P <profile>, without --api-host or CLOUDSMITH_API_HOST."
         )
 
 
@@ -616,6 +621,15 @@ def install_cmd(
     "directory.",
 )
 @click.option(
+    "--remove-stale-mappings",
+    cls=HelperOption,
+    helpers=("docker",),
+    is_flag=True,
+    help="Docker only: remove mappings for a missing scoped launcher. "
+    "Supply the original -P or -w flags and check --dry-run first. "
+    "This never deletes a launcher.",
+)
+@click.option(
     "-w",
     "--workspace",
     "workspace",
@@ -645,6 +659,10 @@ def uninstall_cmd(
     Workspace-only install with ``uninstall docker -w acme``. With neither flag,
     uninstall selects the unscoped helper regardless of the current environment.
     If you installed with --bin-dir, pass that directory again.
+
+    If a scoped launcher was deleted, use --remove-stale-mappings only after
+    checking that no other installation uses that helper name. The mapping
+    records the name alone, so the original scope cannot be verified.
 
     Examples:
 

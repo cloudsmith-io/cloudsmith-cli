@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- If a scoped Docker launcher was deleted, `cloudsmith credential-helper uninstall docker --remove-stale-mappings` can remove its leftover registry mappings. Supply the original profile or Workspace flags and preview the helper name with `--dry-run` first.
+
 - You can now start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`, so it can be listed in MCP registries that use `uvx`.
 
 ### Changed

@@ -37,6 +37,8 @@ from ..launchers import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ...core.credentials.models import CredentialResult
 
 logger = logging.getLogger(__name__)
@@ -184,48 +186,69 @@ def _helper_lock(helper: str, timeout: float):
 
 
 @contextmanager
+def _directory_lock(directory: Path, timeout: float):
+    """Lock the directory itself on Unix so shared installs leave no private lock."""
+    import time
+
+    from filelock import FileLock, lock_descriptor
+
+    if os.name == "nt":
+        # Windows uses the directory's inherited ACL for new files.
+        with FileLock(
+            directory / ".cloudsmith-docker.lock",
+            timeout=timeout,
+            preserve_lock_file=True,
+        ):
+            yield
+        return
+
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + timeout
+        while not lock_descriptor(fd, blocking=False):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Docker helper directory is busy: {directory}")
+            time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def _docker_locks(
     config_dir: Path,
     target_dir: Path,
     helper: str,
     *,
-    create: bool,
+    uninstall_changes_config: Callable[[], bool] | None = None,
     timeout: float = 10,
 ):
-    """Lock the name first, then the directories to be modified in sorted order.
-
-    Lock files stay alongside the files replaced by the installer so a rename
-    cannot invalidate a lock. Either file can outlive the other. Uninstall
-    needs no write access to the directory of a missing file.
-    """
-    from filelock import FileLock
-
+    """Lock the name first, then the directories to be modified in sorted order."""
     config_dir = config_dir.resolve()
     target_dir = target_dir.resolve()
-    paths = (config_dir / "config.json", _launcher_path(target_dir, helper))
+    launcher = _launcher_path(target_dir, helper)
+
     with ExitStack() as stack:
-        # Even users of separate bin and config directories can share a PATH.
+        # Even separate bin and config directories can share a PATH.
         stack.enter_context(_helper_lock(helper, timeout))
-        directories = {path.parent for path in paths if create or _entry_exists(path)}
+        directories = set()
+        if uninstall_changes_config is None or uninstall_changes_config():
+            directories.add(config_dir)
+        if uninstall_changes_config is None or _entry_exists(launcher):
+            directories.add(target_dir)
         for directory in sorted(directories):
-            if create:
+            if uninstall_changes_config is None:
                 directory.mkdir(
                     mode=0o700 if directory == config_dir else 0o755,
                     parents=True,
                     exist_ok=True,
                 )
-            stack.enter_context(
-                FileLock(
-                    directory / ".cloudsmith-docker.lock",
-                    timeout=timeout,
-                    mode=0o600,
-                    preserve_lock_file=True,
-                )
-            )
+            stack.enter_context(_directory_lock(directory, timeout))
 
-        # A file may have appeared while waiting for the other lock.
-        if any(
-            path.parent not in directories and _entry_exists(path) for path in paths
+        # A mapping or launcher may have appeared while waiting for the other lock.
+        if uninstall_changes_config is not None and (
+            (config_dir not in directories and uninstall_changes_config())
+            or (target_dir not in directories and _entry_exists(launcher))
         ):
             raise OSError("Docker helper files changed. Retry the uninstall.")
         yield config_dir in directories, target_dir in directories
@@ -392,10 +415,30 @@ def _check_scope_of_name(
         raise HelperScopeConflict(
             f"Cannot verify the profile or Workspace of {helper!r} in "
             f"{_docker_config_path()}. Use --bin-dir to select the directory "
-            "of the existing launcher. If the launcher was deleted, remove its "
-            "stale credHelpers entries before reinstalling."
+            "of the existing launcher. If it was deleted, preview cleanup with "
+            "uninstall docker --remove-stale-mappings --dry-run and the original "
+            "profile or Workspace flags."
         )
     return None
+
+
+def _check_missing_launcher(target_dir: Path, helper: str) -> None:
+    """Only permit explicit stale cleanup when no launcher can be found."""
+    if helper == "cloudsmith":
+        raise HelperScopeConflict(
+            "--remove-stale-mappings requires a profile or Workspace flag."
+        )
+    directories = {target_dir}
+    try:
+        directories.add(resolve_bin_dir())
+    except RuntimeError:
+        pass  # An explicit bin directory can be used without a home.
+    if any(
+        _entry_exists(_launcher_path(directory, helper)) for directory in directories
+    ) or shutil.which(_launcher_name(helper)):
+        raise HelperScopeConflict(
+            f"Found a launcher for {helper!r}. Use normal uninstall with its original scope."
+        )
 
 
 def _is_launcher(path: Path) -> bool:
@@ -660,7 +703,7 @@ class DockerInstaller:
             return actions + replaced
 
         # Discovery can take long enough for another install to claim the name.
-        with _docker_locks(config_path.parent, target_dir, helper, create=True):
+        with _docker_locks(config_path.parent, target_dir, helper):
             _check_scope_of_name(target_dir, helper, scope, installing=True)
             # Stage the executable beside its destination so Docker never reads a
             # partial launcher. Restore the previous one if config.json cannot be
@@ -710,6 +753,7 @@ class DockerInstaller:
         profile: str | None = None,
         workspace: str | None = None,
         dry_run: bool = False,
+        remove_stale_mappings: bool = False,
     ) -> list[str]:
         """Uninstall the Docker credential helper.
 
@@ -726,6 +770,8 @@ class DockerInstaller:
         profile, workspace:
             The settings of the install to remove.  Without them, the helper
             of an install without them is removed.
+        remove_stale_mappings:
+            Remove only mappings for a missing scoped helper.
         dry_run:
             When ``True``, return planned actions without writing any files.
 
@@ -753,7 +799,13 @@ class DockerInstaller:
         actions: list[str] = []
         launcher_path = _launcher_path(target_dir, helper)
 
+        def config_will_change():
+            return merge_config_file(config_path, mutate, dry_run=True)
+
         def active_launcher():
+            if remove_stale_mappings:
+                _check_missing_launcher(target_dir, helper)
+                return None
             return _check_scope_of_name(
                 target_dir,
                 helper,
@@ -774,10 +826,7 @@ class DockerInstaller:
             if active:
                 actions.append(f"would keep credHelpers entries for {active}")
                 return actions
-            would_change = config_path.exists() and merge_config_file(
-                config_path, mutate, dry_run=True
-            )
-            if would_change:
+            if config_will_change():
                 actions.append(
                     f"would remove credHelpers entries with value"
                     f" {helper!r} from {config_path}"
@@ -786,10 +835,12 @@ class DockerInstaller:
                 actions.append(f"no credHelpers entries to remove from {config_path}")
             return actions
 
-        with _docker_locks(config_path.parent, target_dir, helper, create=False) as (
-            config_locked,
-            bin_locked,
-        ):
+        with _docker_locks(
+            config_path.parent,
+            target_dir,
+            helper,
+            uninstall_changes_config=config_will_change,
+        ) as (config_locked, bin_locked):
             active = active_launcher()
             # Keep the launcher available until Docker stops referring to it.
             # If removal fails, uninstall can safely be retried.
@@ -799,7 +850,11 @@ class DockerInstaller:
                 and config_path.exists()
                 and merge_config_file(config_path, mutate)
             )
-            removed = bin_locked and remove_launcher(target_dir, launcher_name)
+            removed = (
+                not remove_stale_mappings
+                and bin_locked
+                and remove_launcher(target_dir, launcher_name)
+            )
         if removed:
             actions.append(f"removed launcher {launcher_path}")
         else:

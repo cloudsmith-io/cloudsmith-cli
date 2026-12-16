@@ -611,7 +611,10 @@ def test_docker_refuses_an_api_host_with_credentials(
         resolve.assert_not_called()
 
     assert result.exit_code == 1
-    assert "config.ini" in result.output
+    if "?" in api_host or "#" in api_host:
+        assert "Remove the query or fragment" in result.output
+    else:
+        assert "config.ini" in result.output
     assert "dummy-secret" not in result.output
     assert not bin_dir.exists()
 
@@ -1108,6 +1111,112 @@ def test_docker_uninstall_only_locks_the_remaining_file(tmp_path, monkeypatch, m
         read_only.chmod(0o755)
 
 
+@pytest.mark.windows
+def test_docker_uninstall_preserves_unrelated_read_only_config(tmp_path, monkeypatch):
+    docker = tmp_path / "docker"
+    docker.mkdir()
+    config = docker / "config.json"
+    original = b'{"credHelpers":{"other.example.com":"other-helper"}}'
+    config.write_bytes(original)
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    launcher = write_launcher(
+        bin_dir, "docker-credential-cloudsmith", "cloudsmith credential-helper docker"
+    )
+    docker.chmod(0o555)
+    try:
+        DockerInstaller().uninstall(bin_dir=str(bin_dir))
+        assert not launcher.exists()
+        assert list(docker.iterdir()) == [config]
+        assert config.read_bytes() == original
+    finally:
+        docker.chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX advisory directory lock")
+def test_shared_docker_bin_directory_uses_no_private_lock_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "config"))
+    shared = tmp_path / "bin"
+    shared.mkdir()
+    shared.chmod(0o775)
+    monkeypatch.setenv("PATH", str(shared))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(shared), discover=False)
+    assert [entry.name for entry in shared.iterdir()] == [
+        "docker-credential-cloudsmith"
+    ]
+    installer.uninstall(bin_dir=str(shared))
+    assert not list(shared.iterdir())
+
+
+@pytest.mark.windows
+def test_docker_remove_stale_mappings_requires_a_missing_scoped_launcher(
+    runner, tmp_path, monkeypatch
+):
+    """Cleanup previews and removes only the named mapping after the launcher was deleted."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    docker_dir = tmp_path / "docker"
+    docker_dir.mkdir()
+    config = docker_dir / "config.json"
+    original = {
+        "auths": {"example.org": {}},
+        "credHelpers": {"other.example.com": "cloudsmith-other"},
+    }
+    config.write_text(json.dumps(original))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    DockerInstaller().install(
+        bin_dir=str(bin_dir),
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        discover=False,
+    )
+    [launcher] = _bin_entries(bin_dir)
+    installed = config.read_bytes()
+
+    base = ["docker", "--bin-dir", str(bin_dir)]
+    flag = "--remove-stale-mappings"
+    scope = ["-w", "acme"]
+    for args in (
+        [*base, flag],
+        [*base, *scope, flag],
+        [*base, "-P", "acme", flag],
+        [*base, "--dry-run", *scope, flag],
+    ):
+        refused = runner.invoke(uninstall_cmd, args)
+        assert refused.exit_code == 1, refused.output
+        assert launcher.exists()
+        assert config.read_bytes() == installed
+
+    launcher.unlink()
+    refused = runner.invoke(uninstall_cmd, [*base, *scope])
+    assert refused.exit_code == 1
+    assert flag in refused.output
+    preview = runner.invoke(uninstall_cmd, [*base, *scope, flag, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert (
+        "would remove credHelpers entries with value 'cloudsmith-acme'"
+        in preview.output
+    )
+    assert config.read_bytes() == installed
+    removed = runner.invoke(uninstall_cmd, [*base, *scope, flag])
+    assert removed.exit_code == 0, removed.output
+    assert json.loads(config.read_text()) == original
+    assert not list(_bin_entries(bin_dir))
+
+
+def test_remove_stale_mappings_is_docker_only(runner):
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    result = runner.invoke(uninstall_cmd, ["cargo", "--remove-stale-mappings"])
+    assert result.exit_code == 2
+    assert "--remove-stale-mappings applies only to docker" in result.output
+
+
 def test_docker_uninstall_removes_a_launcher_with_an_empty_profile(
     tmp_path, monkeypatch
 ):
@@ -1290,6 +1399,8 @@ def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
     attempts = []
 
     def check_locked(*args, **kwargs):
+        if kwargs.get("dry_run"):
+            return merge(*args, **kwargs)
         process = subprocess.run(
             [
                 sys.executable,
@@ -1306,7 +1417,7 @@ for config, target, helper in [
     (base / "other-config", base / "other-bin", "cloudsmith-other"),
 ]:
     try:
-        with _docker_locks(config, target, helper, create=True, timeout=0):
+        with _docker_locks(config, target, helper, timeout=0):
             print("acquired")
     except TimeoutError:
         print("locked")
