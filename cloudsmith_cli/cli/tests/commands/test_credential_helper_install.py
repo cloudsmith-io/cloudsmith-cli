@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -851,6 +852,76 @@ def test_docker_sanitisation_keeps_nonempty_profiles_scoped(tmp_path, monkeypatc
     assert unscoped.read_bytes() == original
     installer.uninstall(bin_dir=str(bin_dir), profile="___")
     assert list(bin_dir.iterdir()) == [unscoped]
+
+
+def test_docker_rechecks_scope_after_domain_discovery(tmp_path, monkeypatch):
+    """A competing install can claim the name while this process waits for the API."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+
+    def discover(*args, **kwargs):
+        installer.install(
+            bin_dir=str(bin_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+        )
+        return ["other.example.com"]
+
+    monkeypatch.setattr(_INSTALLER_GET_FORMAT_DOMAINS, discover)
+    with pytest.raises(HelperScopeConflict, match="different profile"):
+        installer.install(
+            bin_dir=str(bin_dir),
+            org="acme",
+            credential=CredentialResult(api_key="dummy", source_name="test"),
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    [launcher] = bin_dir.iterdir()
+    assert parse_launcher_env(launcher.read_text()) == {"CLOUDSMITH_PROFILE": "acme"}
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"] == {installer.DEFAULT_HOST: "cloudsmith-acme"}
+
+
+def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
+    """Both operations hold the same process lock while committing Docker config."""
+    from ....credential_helpers.docker import installer as docker
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    merge = docker.merge_config_file
+    attempts = []
+
+    def check_locked(*args, **kwargs):
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+from cloudsmith_cli.credential_helpers.docker.installer import _docker_lock
+try:
+    with _docker_lock(timeout=0):
+        print("acquired")
+except TimeoutError:
+    print("locked")
+""",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        attempts.append(process.stdout.strip())
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(docker, "merge_config_file", check_locked)
+    installer = DockerInstaller()
+    installer.install(discover=False)
+    installer.uninstall()
+    assert attempts == ["locked", "locked"]
 
 
 def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):

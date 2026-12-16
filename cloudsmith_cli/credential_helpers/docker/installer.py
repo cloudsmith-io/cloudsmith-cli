@@ -39,6 +39,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _docker_lock(*, timeout: float = 10):
+    """Serialize all Docker helper changes for this user.
+
+    Different --bin-dir values can share a Docker config, and different
+    DOCKER_CONFIG directories can share a launcher. Neither file is a stable
+    lock target because both are replaced atomically.
+    """
+    from filelock import FileLock
+
+    directory = Path.home() / ".cloudsmith"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return FileLock(directory / "docker-credential.lock", timeout=timeout, mode=0o600)
+
+
 def _docker_config_path() -> Path:
     """Return the path to the Docker client configuration file.
 
@@ -406,28 +420,31 @@ class DockerInstaller:
                     )
             return actions + replaced
 
-        # Stage the executable beside its destination so Docker never reads a
-        # partial launcher. Restore the previous one if config.json cannot be
-        # parsed, backed up or replaced.
-        target_dir.mkdir(parents=True, exist_ok=True)
-        launcher_path = _launcher_path(target_dir, helper)
-        with TemporaryDirectory(dir=target_dir) as staging, ExitStack() as rollback:
-            staged = write_launcher(
-                Path(staging),
-                launcher_name,
-                helper_command(self.name),
-                env=launcher_env,
-            )
-            previous = Path(staging) / "previous"
-            if launcher_path.exists() or launcher_path.is_symlink():
-                shutil.copy2(launcher_path, previous, follow_symlinks=False)
-                staged.replace(launcher_path)
-                rollback.callback(previous.replace, launcher_path)
-            else:
-                staged.replace(launcher_path)
-                rollback.callback(launcher_path.unlink)
-            changed = merge_config_file(config_path, mutate)
-            rollback.pop_all()
+        # Discovery can take long enough for another install to claim the name.
+        with _docker_lock():
+            _check_scope_of_name(target_dir, helper, scope, installing=True)
+            # Stage the executable beside its destination so Docker never reads a
+            # partial launcher. Restore the previous one if config.json cannot be
+            # parsed, backed up or replaced.
+            target_dir.mkdir(parents=True, exist_ok=True)
+            launcher_path = _launcher_path(target_dir, helper)
+            with TemporaryDirectory(dir=target_dir) as staging, ExitStack() as rollback:
+                staged = write_launcher(
+                    Path(staging),
+                    launcher_name,
+                    helper_command(self.name),
+                    env=launcher_env,
+                )
+                previous = Path(staging) / "previous"
+                if launcher_path.exists() or launcher_path.is_symlink():
+                    shutil.copy2(launcher_path, previous, follow_symlinks=False)
+                    staged.replace(launcher_path)
+                    rollback.callback(previous.replace, launcher_path)
+                else:
+                    staged.replace(launcher_path)
+                    rollback.callback(launcher_path.unlink)
+                changed = merge_config_file(config_path, mutate)
+                rollback.pop_all()
 
         actions.append(f"wrote launcher {launcher_path}")
         actions.extend(launcher_settings)
@@ -480,12 +497,9 @@ class DockerInstaller:
         """
         target_dir = resolve_bin_dir(bin_dir)
         config_path = _docker_config_path()
-        # A missing config has no entries. A merge would create an empty file.
-        config_exists: bool = config_path.exists()
         scope = (profile, workspace)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
-        _check_scope_of_name(target_dir, helper, scope, installing=False)
 
         def mutate(config: dict[str, object]) -> None:
             helpers = config.get("credHelpers")
@@ -501,6 +515,7 @@ class DockerInstaller:
         launcher_path = _launcher_path(target_dir, helper)
 
         if dry_run:
+            _check_scope_of_name(target_dir, helper, scope, installing=False)
             if launcher_path.exists():
                 actions.append(f"would remove launcher {launcher_path}")
             else:
@@ -508,7 +523,7 @@ class DockerInstaller:
                     f"launcher not found at {launcher_path} (nothing to remove)"
                 )
 
-            would_change = config_exists and merge_config_file(
+            would_change = config_path.exists() and merge_config_file(
                 config_path, mutate, dry_run=True
             )
             if would_change:
@@ -520,10 +535,12 @@ class DockerInstaller:
                 actions.append(f"no credHelpers entries to remove from {config_path}")
             return actions
 
-        # Keep the launcher available until Docker stops referring to it.
-        # If removal fails, uninstall can safely be retried.
-        changed = config_exists and merge_config_file(config_path, mutate)
-        removed = remove_launcher(target_dir, launcher_name)
+        with _docker_lock():
+            _check_scope_of_name(target_dir, helper, scope, installing=False)
+            # Keep the launcher available until Docker stops referring to it.
+            # If removal fails, uninstall can safely be retried.
+            changed = config_path.exists() and merge_config_file(config_path, mutate)
+            removed = remove_launcher(target_dir, launcher_name)
         if removed:
             actions.append(f"removed launcher {launcher_path}")
         else:
