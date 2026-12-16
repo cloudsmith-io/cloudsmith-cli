@@ -3082,3 +3082,68 @@ def test_group_help_shows_helper_summary(runner, helper: str, summary: str) -> N
     assert result.exit_code == 0
     command_rows = [line.split(None, 1) for line in result.stdout.splitlines()]
     assert [helper, summary] in command_rows
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix shell quoting")
+@pytest.mark.parametrize(
+    "setting,option",
+    [("CLOUDSMITH_PROFILE", "profile"), ("CLOUDSMITH_WORKSPACE", "workspace")],
+)
+@pytest.mark.parametrize("separator", ["\r", "\r\n"])
+def test_docker_preserves_carriage_returns_in_scope(
+    tmp_path, monkeypatch, setting, option, separator
+):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = str(tmp_path / "bin")
+    installer = DockerInstaller()
+    scope = f"team{separator}one"
+    for _ in range(2):
+        installer.install(
+            bin_dir=bin_dir, discover=False, launcher_env={setting: scope}
+        )
+    with pytest.raises(HelperScopeConflict):
+        installer.uninstall(bin_dir=bin_dir, **{option: "team\none"})
+    installer.uninstall(bin_dir=bin_dir, **{option: scope})
+    assert not list(_bin_entries(Path(bin_dir)))
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
+def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monkeypatch):
+    import win32security
+
+    def acl(path):
+        descriptor = win32security.GetFileSecurity(
+            str(path), win32security.DACL_SECURITY_INFORMATION
+        )
+        entries = descriptor.GetSecurityDescriptorDacl()
+        return [entries.GetAce(i) for i in range(entries.GetAceCount())]
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    subprocess.run(
+        ["icacls", str(bin_dir), "/grant", "*S-1-1-0:(OI)(CI)(RX)"], check=True
+    )
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    [launcher] = _bin_entries(bin_dir)
+    inherited = acl(launcher)
+    everyone = win32security.ConvertStringSidToSid("S-1-1-0")
+    assert any(entry[2] == everyone for entry in inherited)
+    subprocess.run(["icacls", str(launcher), "/inheritance:d"], check=True)
+    original = acl(launcher)
+    assert original != inherited
+    with (
+        patch(
+            "cloudsmith_cli.core.cache_utils._atomic_write_text",
+            side_effect=OSError("disk full"),
+        ),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        installer.install(
+            bin_dir=str(bin_dir), discover=False, domains=("new.example.com",)
+        )
+    assert acl(launcher) == original
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    assert acl(launcher) == inherited

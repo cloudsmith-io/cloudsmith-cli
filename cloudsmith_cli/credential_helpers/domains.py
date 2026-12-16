@@ -326,32 +326,35 @@ def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
     return records
 
 
-def _read_docker_cache(path: Path) -> list[WorkspaceDomain] | None:
-    """A newer ordinary listing can revoke a Docker host, never authorize one."""
+def _read_docker_cache(
+    path: Path,
+) -> tuple[list[WorkspaceDomain] | None, list[WorkspaceDomain]]:
+    """Return a cache hit, or the still-verified hosts to keep if refresh fails."""
     try:
         modified = path.lstat().st_mtime_ns
     except OSError:
-        return None
+        return None, []
     trusted = read_cache(path)
     if not trusted:
-        return trusted
+        return trusted, []
     ordinary = path.with_suffix("").with_suffix(".json")
     try:
         if ordinary.lstat().st_mtime_ns < modified:
-            return trusted
+            return trusted, []
     except FileNotFoundError:
-        return trusted
+        return trusted, []
     except OSError:
-        return None
+        return None, []
     current = read_cache(ordinary)
     if current is None:
-        return None
-    hosts = {d.host for d in current if d.backend_kind == BackendKind.DOCKER}
-    if any(
-        d.backend_kind == BackendKind.DOCKER and d.host not in hosts for d in trusted
-    ):
-        return None
-    return trusted
+        return None, []
+    # An ordinary listing can revoke hosts but never authorize new ones.
+    hosts = {d.host.lower() for d in current if d.backend_kind == BackendKind.DOCKER}
+    docker = [d for d in trusted if d.backend_kind == BackendKind.DOCKER]
+    retained = [d for d in docker if d.host.lower() in hosts]
+    if len(retained) < len(docker):
+        return None, retained
+    return trusted, []
 
 
 def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain]:
@@ -465,8 +468,13 @@ def get_workspace_domains(
         ``strict=True`` to fail loudly instead.
     """
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
-    read = _read_docker_cache if require_verified else read_cache
-    cached = None if refresh else read(cache_path)
+    cached = None
+    fallback = []
+    if not refresh:
+        if require_verified:
+            cached, fallback = _read_docker_cache(cache_path)
+        else:
+            cached = read_cache(cache_path)
     if cached is not None:
         logger.debug("Using cached domains for %s", workspace)
         return cached
@@ -492,6 +500,8 @@ def get_workspace_domains(
         and getattr(config, "ssl_verify_strict", True)
     )
     if require_verified and not verified:
+        if fallback:
+            return fallback
         if strict:
             raise DomainVerificationRequired(
                 "Use HTTPS with full certificate verification and rerun install "
@@ -504,6 +514,8 @@ def get_workspace_domains(
             workspace, credential=credential, require_strict=require_verified
         )
     except ApiException as exc:
+        if fallback and (exc.status == 0 or exc.status >= 500):
+            return fallback
         if strict:
             raise
         logger.debug("Failed to fetch domains for %s: HTTP %s", workspace, exc.status)

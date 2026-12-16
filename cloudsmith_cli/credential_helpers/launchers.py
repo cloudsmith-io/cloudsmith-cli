@@ -16,8 +16,10 @@ from __future__ import annotations
 import os
 import shlex
 import sys
+from contextlib import ExitStack, contextmanager
 from itertools import pairwise
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def is_windows() -> bool:
@@ -138,6 +140,29 @@ def parse_launcher_env(content: str) -> dict[str, str]:
         name, _, value = setting.partition("=")
         env[name] = value
     return env
+
+
+@contextmanager
+def stage_launcher(
+    bin_dir: Path, target_cmd: str, *, env: dict[str, str], unset: tuple[str, ...]
+):
+    """Write a complete sibling ready for atomic replacement in the bin directory.
+
+    On Windows the new file inherits the bin directory's access rules. Moving
+    a file out of a private temporary directory would retain its private ACL.
+    """
+    windows = is_windows()
+    content = _launcher_content(target_cmd, windows=windows, env=env, unset=unset)
+    with ExitStack() as cleanup:
+        with NamedTemporaryFile(
+            dir=bin_dir, mode="w", encoding="utf-8", newline="", delete=False
+        ) as stream:
+            staged = Path(stream.name)
+            cleanup.callback(staged.unlink, missing_ok=True)
+            stream.write(content)
+        if not windows:
+            staged.chmod(0o755)
+        yield staged
 
 
 def write_launcher(

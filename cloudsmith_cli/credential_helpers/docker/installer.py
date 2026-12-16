@@ -33,6 +33,7 @@ from ..launchers import (
     parse_launcher_env,
     remove_launcher,
     resolve_bin_dir,
+    stage_launcher,
     write_launcher,
 )
 
@@ -324,7 +325,7 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     if not launcher_path.exists():
         return
     try:
-        env = parse_launcher_env(launcher_path.read_text(encoding="utf-8"))
+        env = parse_launcher_env(launcher_path.read_bytes().decode("utf-8"))
     except ValueError as exc:
         raise HelperScopeConflict(
             f"Cannot read the settings in {launcher_path} ({exc}). Delete the"
@@ -709,17 +710,21 @@ class DockerInstaller:
             # partial launcher. Restore the previous one if config.json cannot be
             # parsed, backed up or replaced.
             launcher_path = _launcher_path(target_dir, helper)
-            with TemporaryDirectory(dir=target_dir) as staging, ExitStack() as rollback:
-                staged = write_launcher(
-                    Path(staging),
-                    launcher_name,
-                    helper_command(self.name),
-                    env=launcher_env,
-                    unset=unset,
-                )
+            with (
+                stage_launcher(
+                    target_dir, helper_command(self.name), env=launcher_env, unset=unset
+                ) as staged,
+                TemporaryDirectory(dir=target_dir) as staging,
+                ExitStack() as rollback,
+            ):
                 previous = Path(staging) / "previous"
                 if launcher_path.exists() or launcher_path.is_symlink():
-                    shutil.copy2(launcher_path, previous, follow_symlinks=False)
+                    if os.name == "nt" and not launcher_path.is_symlink():
+                        # A hard link keeps the original security descriptor.
+                        # copy2 would inherit the private backup directory's ACL.
+                        previous.hardlink_to(launcher_path)
+                    else:
+                        shutil.copy2(launcher_path, previous, follow_symlinks=False)
                     staged.replace(launcher_path)
                     rollback.callback(previous.replace, launcher_path)
                 else:

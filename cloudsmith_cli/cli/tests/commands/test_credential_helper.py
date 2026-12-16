@@ -878,3 +878,35 @@ def test_newer_workspace_listing_can_revoke_but_cannot_grant_docker_access(
         "verified.example"
     ]
     assert calls == [False, True]
+
+
+@pytest.mark.parametrize("mode", ["offline", "unavailable", "verified"])
+def test_docker_keeps_unchanged_verified_hosts_when_one_is_removed(monkeypatch, mode):
+    def listing(*hosts):
+        return [_server_domain(host, "NATIVE_DOCKER") for host in hosts]
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", listing("keep.example", "removed.example"))
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    write_cache(
+        get_cache_path("acme", API_HOST), "acme", listing("keep.example", "new.example")
+    )
+
+    def lookup(workspace, *, credential, require_strict):
+        assert require_strict and mode != "offline"
+        if mode == "unavailable":
+            raise ApiException(status=0)
+        return listing("keep.example", "new.example")
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    hosts = get_format_domains(
+        "acme",
+        BackendKind.DOCKER,
+        api_host=API_HOST,
+        strict=True,
+        tls={"ssl_verify": mode != "offline", "ssl_verify_strict": True},
+    )
+    assert hosts == (
+        ["keep.example", "new.example"] if mode == "verified" else ["keep.example"]
+    )
