@@ -302,6 +302,7 @@ def get_workspace_domains(
     api_host: str | None = None,
     refresh: bool = False,
     strict: bool = False,
+    require_verified: bool = False,
     configure_api: bool = True,
     tls: DomainTLS | None = None,
 ) -> list[WorkspaceDomain]:
@@ -318,6 +319,8 @@ def get_workspace_domains(
             default when not provided.
         refresh: When ``True``, skip the cache read and always fetch from the API.
             The fresh result is still written to the cache.
+        require_verified: Only use verified cache entries or fetch over HTTPS
+            with full certificate verification.
         strict: When ``True``, a failed lookup re-raises its ``ApiException``
             instead of degrading to an empty list. Use it for callers that show
             results to a user, which must not render a typo'd Workspace, a
@@ -361,7 +364,19 @@ def get_workspace_domains(
 
         config = Configuration()
 
+    # Docker uses the response to select credential recipients. Refuse an
+    # unverified live request before sending any credentials to the API.
+    verified = (
+        urlparse(config.host).scheme == "https"
+        and config.verify_ssl
+        and getattr(config, "ssl_verify_strict", True)
+    )
     try:
+        if require_verified and not verified:
+            raise ApiException(
+                status=0,
+                detail="Domain discovery requires HTTPS with full certificate verification.",
+            )
         payload = list_domains(workspace, credential=credential)
     except ApiException as exc:
         if strict:
@@ -372,13 +387,7 @@ def get_workspace_domains(
     records = _domains_from_payload(payload, workspace)
 
     logger.debug("Fetched %d domains for %s", len(records), workspace)
-    # All helpers trust these hostnames when deciding where to send credentials.
-    # A caller that relaxed verification must not extend another caller's trust.
-    if (
-        urlparse(config.host).scheme == "https"
-        and config.verify_ssl
-        and getattr(config, "ssl_verify_strict", True)
-    ):
+    if verified:
         write_cache(cache_path, workspace, payload)
     return records
 
@@ -416,6 +425,7 @@ def get_format_domains(
         credential=credential,
         api_host=api_host,
         refresh=refresh,
+        require_verified=backend_kind == BackendKind.DOCKER,
         configure_api=configure_api,
         tls=tls,
     )

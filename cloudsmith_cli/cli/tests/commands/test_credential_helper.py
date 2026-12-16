@@ -456,6 +456,18 @@ def test_domain_cache_requires_verified_transport(
     assert result[0].host == "docker.acme.com"
     assert not get_cache_path("acme", host).exists()
 
+    # Even on a forced refresh, Docker must never issue an unverified request.
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unverified Docker domain request"),
+    )
+    assert (
+        get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=host, configure_api=False, refresh=True
+        )
+        == []
+    )
+
 
 # ---------------------------------------------------------------------------
 # 7. get_workspace_domains — cache edge cases

@@ -609,14 +609,11 @@ def test_docker_refuses_an_api_host_with_credentials(
     assert not bin_dir.exists()
 
 
-@pytest.mark.parametrize(
-    "flag,verify,strict",
-    [("-S", False, True), ("--without-ssl-verify-strict", True, False)],
-)
-def test_docker_domain_lookups_use_installed_tls_settings(
-    runner, tmp_path, monkeypatch, telemetry_config_dir, flag, verify, strict
+@pytest.mark.parametrize("flag", ["-S", "--without-ssl-verify-strict"])
+def test_docker_with_relaxed_tls_requires_verified_cached_domains(
+    runner, tmp_path, monkeypatch, telemetry_config_dir, flag
 ):
-    """Check both discovery and a cold-cache Docker get against the SDK config."""
+    """Neither install nor get may trust a live unverified custom domain."""
     import cloudsmith_api
 
     from ....cli.config import OPTIONS
@@ -657,8 +654,9 @@ def test_docker_domain_lookups_use_installed_tls_settings(
         ],
     )
     assert result.exit_code == 0, result.output
-    # Docker invokes the launcher in a fresh process. A lookup with relaxed
-    # TLS settings must not have populated the shared cache.
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"] == {DockerInstaller.DEFAULT_HOST: "cloudsmith-acme"}
+    # Docker invokes the launcher in a fresh process.
     del OPTIONS.value
     cloudsmith_api.Configuration.set_default(default)
     assert not (tmp_path / "cache.json").exists()
@@ -670,14 +668,32 @@ def test_docker_domain_lookups_use_installed_tls_settings(
         input="registry.example.com\n",
         env=settings,
     )
-    assert result.exit_code == 0, result.output
-    assert lookups == [("acme", verify, strict)] * 2
+    assert result.exit_code == 1, result.output
+    assert "dummy-key" not in result.output
+    assert lookups == []
     assert not (tmp_path / "cache.json").exists()
 
-    # A verified lookup must consult the server before trusting the domain.
+    # A verified lookup allows both paths to reuse the trusted result.
     domains.get_workspace_domains("acme")
-    assert lookups[-1] == ("acme", True, True)
-    assert (tmp_path / "cache.json").exists()
+    assert lookups == [("acme", True, True)]
+    del OPTIONS.value
+    result = runner.invoke(
+        credential_helper,
+        ["docker", "get"],
+        input="registry.example.com\n",
+        env=settings,
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["Secret"] == "dummy-key"
+    del OPTIONS.value
+    result = runner.invoke(
+        credential_helper,
+        ["install", "docker", "--bin-dir", str(bin_dir), "-w", "acme", flag],
+    )
+    assert result.exit_code == 0, result.output
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"]["registry.example.com"] == "cloudsmith-acme"
+    assert lookups == [("acme", True, True)]
 
 
 def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(

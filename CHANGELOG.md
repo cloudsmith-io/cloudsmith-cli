@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
 - A `-P` flag before the command, for example `cloudsmith -P meta whoami`, now overrides `CLOUDSMITH_PROFILE`. Before, the environment variable took precedence.
 - A `-P` flag after the command, for example `cloudsmith whoami -P work`, no longer uses a setting of the profile in `CLOUDSMITH_PROFILE` that the `work` profile and the `default` profile leave out, such as its API key.
-- The CLI now caches Workspace domains only after an HTTPS lookup with full certificate verification. The first lookup after upgrading refreshes the cache because older entries do not record how the server was verified.
+- The CLI now caches Workspace domains only after an HTTPS lookup with full certificate verification. The Docker credential helper also requires this verification for live custom registry discovery during install and use. With verification disabled it can still use previously verified cache entries. Older cache entries must be refreshed because they do not record how the server was verified.
 
 ## [1.32.2] - 2026-12-04
 
