@@ -616,6 +616,36 @@ def test_docker_refuses_an_api_host_with_credentials(
     assert not bin_dir.exists()
 
 
+@pytest.mark.parametrize("from_flag", [True, False])
+@pytest.mark.parametrize("relative_host", [None, "untrusted.example.com"])
+def test_blank_api_host_is_not_a_trusted_launcher_override(
+    runner, launcher_env, tmp_path, monkeypatch, from_flag, relative_host
+):
+    """A blank value cannot promote a project host to a trusted override."""
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    monkeypatch.chdir(tmp_path)
+    if relative_host:
+        (tmp_path / "config.ini").write_text(f"[default]\napi_host = {relative_host}\n")
+    blank = " \t "
+    flags = ["--api-host", blank] if from_flag else []
+    env = {"CLOUDSMITH_API_HOST": None if from_flag else blank}
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(install_cmd, ["settings", *flags], env=env)
+
+    if relative_host:
+        assert result.exit_code == 2, result.output
+        assert "not an allowed Cloudsmith host" in result.output
+        resolve.assert_not_called()
+    else:
+        assert result.exit_code == 0, result.output
+        resolve.assert_called_once()
+    assert "CLOUDSMITH_API_HOST" not in launcher_env
+
+
 def test_private_api_host_stays_in_config(runner, tmp_path, launcher_env):
     from ....cli.commands.credential_helper.manage import install_cmd
 

@@ -609,12 +609,23 @@ def resolve_default_proxy(ctx, opts):
     return True
 
 
+def _api_host_override(ctx, param, value):
+    """Treat a blank override as absent for both trust checks and launchers."""
+    if value is not None and validators.normalize_api_host(value) is None:
+        # Options.api_host keeps the configured host for a blank value. Its
+        # source must not gain the trust of a command-line or environment value.
+        ctx.set_parameter_source(param.name, ParameterSource.DEFAULT)
+        return None
+    return value
+
+
 def initialise_session(f):
     """Create a shared HTTP session with proxy/SSL/user-agent settings."""
 
     @click.option(
         option_names.API_HOST,
         envvar=option_names.API_HOST_ENV,
+        callback=_api_host_override,
         help="The API host to connect to",
     )
     @click.option(
