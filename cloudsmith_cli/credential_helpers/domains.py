@@ -875,10 +875,11 @@ def _lookup_workspace_domains(
             if not enabled:
                 if ordinary_refresh:
                     return _uncached_listing(payload, workspace)
+                reason = "The domain cache became unavailable."
                 if refresh:
-                    return _failed_refresh(
-                        strict, "The domain cache became unavailable."
-                    )
+                    return _failed_refresh(strict, reason)
+                if require_verified and strict:
+                    raise DomainVerificationRequired(reason)
                 return []
             order = _still_current(ticket, token)
             if not order:
@@ -894,13 +895,20 @@ def _lookup_workspace_domains(
             published = _publish_lookup(
                 ticket, order, token, cache_path, workspace, payload
             )
-            if refresh and not published:
+            if not published:
                 if ordinary_refresh:
                     return _uncached_listing(payload, workspace)
-                return _failed_refresh(
-                    strict,
-                    "Could not save the domain cache. Check permissions and disk space.",
+                reason = (
+                    "Could not save the domain cache. Check permissions and disk space."
                 )
+                if refresh:
+                    return _failed_refresh(strict, reason)
+                if require_verified:
+                    # No live credential recipient is trusted until publication
+                    # has also excluded older, still-running requests.
+                    if strict:
+                        raise DomainVerificationRequired(reason)
+                    return []
 
     return _domains_from_payload(payload, workspace)
 

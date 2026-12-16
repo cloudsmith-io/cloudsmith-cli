@@ -1473,3 +1473,39 @@ def test_only_published_or_invalidated_results_supersede_a_docker_refresh(
         finally:
             release.set()
             finish.set()
+
+
+@pytest.mark.parametrize("cycle", ["self", "previous", "fragment"])
+@httpretty.activate(allow_net_connect=False)
+def test_domain_pagination_cycle_releases_cold_lock_without_publishing(cycle):
+    url = f"{API_HOST}/v2/workspaces/acme/domains/"
+    page = f"{url}?page=2"
+    partial = _server_domain("partial.example", "NATIVE_DOCKER")
+    calls = []
+
+    def respond(request, uri, headers):
+        calls.append(uri)
+        if len(calls) > 2:
+            return (
+                200,
+                headers,
+                json.dumps(
+                    {"results": [_server_domain("retry.example", "NATIVE_DOCKER")]}
+                ),
+            )
+        link = page
+        if len(calls) == 2:
+            link = {"self": page, "previous": url, "fragment": page + "#part"}[cycle]
+        headers["Link"] = f'<{link}>; rel="next"'
+        return 200, headers, json.dumps({"results": [partial]})
+
+    httpretty.register_uri(httpretty.GET, url, body=respond)
+    with pytest.raises(ApiException, match="repeated domain pagination"):
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST, strict=True)
+    assert len(calls) == 2
+    assert not get_cache_path("acme", API_HOST, require_verified=True).exists()
+    assert not get_cache_path("acme", API_HOST).exists()
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "retry.example"
+    ]
+    assert len(calls) == 3

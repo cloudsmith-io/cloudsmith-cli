@@ -3430,3 +3430,47 @@ def test_docker_refresh_preview_validates_without_discovery(
     else:
         assert any("dry run" in action for action in preview())
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["order", "cache"])
+def test_uncommitted_discovery_cannot_supply_docker_credentials_or_mappings(
+    tmp_path, monkeypatch, failure
+):
+    from ....credential_helpers import domains
+    from ....credential_helpers.backends import BackendKind
+
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    host = "https://api.example"
+    entry = {
+        "domain_name": "uncommitted.example",
+        "domain_scope": "WORKSPACE",
+        "domain_type": "NATIVE_DOCKER",
+    }
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: [entry],
+    )
+    write = domains.atomic_write_json
+
+    def fail_commit(path, data, **kwargs):
+        if failure == "order" and path.suffix == ".request" and data[2]:
+            raise OSError("order write failed")
+        if failure == "cache" and path.suffix == ".json":
+            raise OSError("cache write failed")
+        write(path, data, **kwargs)
+
+    monkeypatch.setattr(domains, "atomic_write_json", fail_commit)
+    assert domains.get_format_domains("acme", BackendKind.DOCKER, api_host=host) == []
+    installer = DockerInstaller()
+    actions = installer.install(
+        bin_dir=str(tmp_path / "bin"),
+        org="acme",
+        api_host=host,
+        credential=CredentialResult(api_key="dummy", source_name="test"),
+    )
+    assert any("WARNING" in action and "Could not save" in action for action in actions)
+    assert json.loads(config.read_text())["credHelpers"] == {
+        installer.DEFAULT_HOST: "cloudsmith"
+    }

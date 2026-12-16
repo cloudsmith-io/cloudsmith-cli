@@ -1,7 +1,7 @@
 # Copyright 2026 Cloudsmith Ltd
 """API - Workspace (v2) endpoints."""
 
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urlparse
 
 from ..credentials.models import CredentialResult
 from ..session import create_strict_ssl_context
@@ -56,7 +56,9 @@ def list_domains(
         session.get_adapter("https://").ssl_context_factory = create_strict_ssl_context
     response = v2.request(client, "GET", "workspaces", workspace, "domains")
     domains = []
+    visited = set()
     while True:
+        visited.add(urldefrag(response.response.url).url)
         try:
             page = v2.response_json(response)
         except ValueError as exc:
@@ -71,7 +73,15 @@ def list_domains(
         ):
             raise ApiException(status=0, detail="Invalid results in domain listing.")
         domains.extend(results)
-        next_url = response.response.links.get("next", {}).get("url")
-        if not next_url:
+        next_link = response.response.links.get("next")
+        if next_link is None:
             return domains
+        # Fragments do not change the page sent over HTTP. Remember the
+        # original link as well as the URL normalized by the HTTP client.
+        next_url = urldefrag(next_link.get("url") or "").url
+        if not next_url or next_url in visited:
+            raise ApiException(
+                status=0, detail="Invalid or repeated domain pagination link."
+            )
+        visited.add(next_url)
         response = v2.request_url(client, "GET", next_url)
