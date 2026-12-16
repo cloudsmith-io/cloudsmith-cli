@@ -316,6 +316,34 @@ def _shell_quote(value: str) -> str:
     return f'"{value}{trailing_backslashes}"'
 
 
+def _windows_backup_needs_link(launcher: Path) -> bool:
+    """Only use a plain copy on volumes without hard links or persistent ACLs."""
+    import pywintypes
+    import win32api
+    import win32con
+    import win32file
+
+    try:
+        volume = win32file.GetVolumePathName(str(launcher))
+        flags = win32api.GetVolumeInformation(volume)[3]
+    except pywintypes.error:
+        return True
+    return bool(
+        flags & (win32con.FILE_PERSISTENT_ACLS | win32con.FILE_SUPPORTS_HARD_LINKS)
+    )
+
+
+def _backup_windows_launcher(launcher: Path, previous: Path) -> None:
+    """Keep the original security descriptor for rollback on Windows."""
+    try:
+        previous.hardlink_to(launcher)
+    except OSError:
+        if _windows_backup_needs_link(launcher):
+            raise
+        # FAT32 and exFAT have neither hard links nor ACLs to preserve.
+        shutil.copy2(launcher, previous, follow_symlinks=False)
+
+
 def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     """Raise :class:`HelperScopeConflict` if another scope wrote the launcher.
 
@@ -720,9 +748,7 @@ class DockerInstaller:
                 previous = Path(staging) / "previous"
                 if launcher_path.exists() or launcher_path.is_symlink():
                     if os.name == "nt" and not launcher_path.is_symlink():
-                        # A hard link keeps the original security descriptor.
-                        # copy2 would inherit the private backup directory's ACL.
-                        previous.hardlink_to(launcher_path)
+                        _backup_windows_launcher(launcher_path, previous)
                     else:
                         shutil.copy2(launcher_path, previous, follow_symlinks=False)
                     staged.replace(launcher_path)

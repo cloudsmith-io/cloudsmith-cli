@@ -3147,3 +3147,42 @@ def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monke
     assert acl(launcher) == original
     installer.install(bin_dir=str(bin_dir), discover=False)
     assert acl(launcher) == inherited
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("needs_link", [True, False])
+def test_windows_backup_without_hard_links(tmp_path, monkeypatch, needs_link):
+    from ....credential_helpers.docker import installer
+
+    launcher = tmp_path / "docker-credential-cloudsmith.cmd"
+    launcher.write_bytes(b"previous launcher")
+    backup = tmp_path / "previous"
+    monkeypatch.setattr(installer, "_windows_backup_needs_link", lambda _: needs_link)
+    with patch.object(Path, "hardlink_to", side_effect=OSError("unsupported")):
+        if needs_link:
+            with pytest.raises(OSError, match="unsupported"):
+                installer._backup_windows_launcher(launcher, backup)
+            assert not backup.exists()
+        else:
+            installer._backup_windows_launcher(launcher, backup)
+            assert backup.read_bytes() == launcher.read_bytes()
+            assert not backup.samefile(launcher)
+    assert launcher.read_bytes() == b"previous launcher"
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(os.name != "nt", reason="Windows volume information")
+@pytest.mark.parametrize(
+    "capabilities,needs_link", [(0, False), (8, True), (0x00400000, True)]
+)
+def test_windows_backup_checks_volume_support(tmp_path, capabilities, needs_link):
+    from ....credential_helpers.docker import installer
+
+    launcher = tmp_path / "launcher.cmd"
+    launcher.touch()
+    with patch(
+        "win32api.GetVolumeInformation",
+        return_value=("test", 1, 255, capabilities, "test"),
+    ) as info:
+        assert installer._windows_backup_needs_link(launcher) is needs_link
+        info.assert_called_once()
