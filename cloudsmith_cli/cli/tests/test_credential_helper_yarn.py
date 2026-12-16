@@ -207,6 +207,30 @@ def test_install_and_uninstall_leave_a_plugin_file_that_they_did_not_install(hom
     assert not (home / ".yarnrc.yml").exists()
 
 
+def test_a_failed_install_removes_the_new_plugin_file(home, monkeypatch):
+    """A retry must not find a plugin file that ~/.yarnrc.yml does not load."""
+    monkeypatch.setattr(installer, "_write", Mock(side_effect=OSError("disk full")))
+
+    with pytest.raises(OSError, match="disk full"):
+        YarnInstaller().install()
+
+    assert not (home / PLUGIN_PATH).exists()
+
+
+def test_a_failed_uninstall_keeps_the_entry(home, monkeypatch):
+    """A retry must still find the plugin file that it could not remove."""
+    YarnInstaller().install()
+    rc_text = (home / ".yarnrc.yml").read_text()
+    monkeypatch.setattr(
+        installer, "_remove_with_empty_parents", Mock(side_effect=OSError("busy"))
+    )
+
+    with pytest.raises(OSError, match="busy"):
+        YarnInstaller().uninstall()
+
+    assert (home / ".yarnrc.yml").read_text() == rc_text
+
+
 def test_install_and_uninstall_keep_an_item_with_a_lone_dash(home):
     rc_file = home / ".yarnrc.yml"
     rc_file.write_text("plugins:\n  -\n    path: other.cjs\n")

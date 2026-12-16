@@ -313,7 +313,12 @@ class YarnInstaller:
         if new_text != text:
             actions.append(f"{added} {PLUGIN_PATH} to the plugins in {rc_file}")
             if not dry_run:
-                _write(rc_file, new_text)
+                try:
+                    _write(rc_file, new_text)
+                except OSError:
+                    # Without the entry, a retry would refuse the new plugin file.
+                    _remove_with_empty_parents(plugin_file)
+                    raise
         return actions
 
     def uninstall(
@@ -344,7 +349,12 @@ class YarnInstaller:
         if plugin_file.exists():
             actions.append(f"{verb} {plugin_file}")
             if not dry_run:
-                _remove_with_empty_parents(plugin_file)
+                try:
+                    _remove_with_empty_parents(plugin_file)
+                except OSError:
+                    # Without the entry, a retry would leave the plugin file.
+                    _write(rc_file, text)
+                    raise
         return actions
 
     def _import_into_project(
