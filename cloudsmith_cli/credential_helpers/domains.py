@@ -692,26 +692,95 @@ def get_workspace_domains(
         return []
 
 
-def _begin_lookup(path: Path) -> str | None:
-    """Reserve this Workspace's next result, without holding the lock during I/O."""
+@dataclass(frozen=True)
+class _LookupOrder:
+    """Track starts separately from results published under the Workspace lock."""
+
+    epoch: str
+    started: int
+    published: int
+
+
+def _lookup_order(path: Path) -> _LookupOrder | None:
+    if not _safe_cache_file(path):
+        return None
+    try:
+        epoch, started, published = json.loads(path.read_bytes())
+    except (OSError, ValueError, TypeError):
+        return None
+    if (
+        isinstance(epoch, str)
+        and isinstance(started, int)
+        and isinstance(published, int)
+        and 0 <= published <= started
+    ):
+        return _LookupOrder(epoch, started, published)
+    return None
+
+
+def _begin_lookup(path: Path) -> _LookupOrder | None:
+    """Allocate a sequence number without superseding in-flight requests."""
     if not _safe_cache_file(path, allow_missing=True):
         return None
-    token = os.urandom(16).hex()
+    order = _lookup_order(path)
+    if order is None:
+        # A lost counter must not make tickets from a previous run valid again.
+        order = _LookupOrder(os.urandom(16).hex(), 0, 0)
+    token = _LookupOrder(order.epoch, order.started + 1, order.published)
     try:
-        atomic_write_json(path, token)
+        atomic_write_json(path, [token.epoch, token.started, token.published])
     except OSError as exc:
         logger.debug("Cannot reserve domain refresh: %s", exc)
         return None
     return token
 
 
-def _still_current(path: Path, token: str) -> bool:
-    if not _safe_cache_file(path):
-        return False
+def _still_current(path: Path, token: _LookupOrder) -> _LookupOrder | None:
+    order = _lookup_order(path)
+    if (
+        order
+        and order.epoch == token.epoch
+        and order.published < token.started <= order.started
+    ):
+        return order
+    return None
+
+
+def _cache_files(ticket: Path) -> list[os.stat_result | None]:
+    """Identify both atomically replaced entries, including invalidations."""
+    entries = []
+    for suffix in (".json", ".docker.json"):
+        try:
+            entries.append(ticket.with_suffix(suffix).lstat())
+        except FileNotFoundError:
+            entries.append(None)
+    return entries
+
+
+def _publish_lookup(
+    ticket: Path,
+    order: _LookupOrder,
+    token: _LookupOrder,
+    cache_path: Path,
+    workspace: str,
+    payload: list[dict],
+) -> bool:
+    """Commit a complete API result and its ordering under the same lock."""
     try:
-        return json.loads(path.read_bytes()) == token
-    except (OSError, ValueError):
-        return False
+        before = _cache_files(ticket)
+        # Record the order before changing either file, so a crash between
+        # writes cannot let an older response undo a revocation. No concurrent
+        # publisher can observe the new order until we release the lock.
+        atomic_write_json(ticket, [order.epoch, order.started, token.started])
+        if _write_cache(cache_path, workspace, payload):
+            return True
+        if _cache_files(ticket) == before:
+            # Nothing was updated or invalidated. Earlier requests may still
+            # have valid removals to apply.
+            atomic_write_json(ticket, [order.epoch, order.started, order.published])
+    except OSError as exc:
+        logger.debug("Cannot commit domain refresh: %s", exc)
+    return False
 
 
 def _lookup_workspace_domains(
@@ -811,18 +880,20 @@ def _lookup_workspace_domains(
                         strict, "The domain cache became unavailable."
                     )
                 return []
-            if not _still_current(ticket, token):
+            order = _still_current(ticket, token)
+            if not order:
                 if refresh:
                     return _failed_refresh(
                         strict, "Another lookup superseded the request."
                     )
-                # A newer request took precedence. Never publish or use
-                # this response, even if the newer request is still running.
+                # A newer result was published. Never return the old response.
                 if require_verified:
                     cached, remaining = _read_docker_cache(cache_path)
                     return cached if cached is not None else remaining
                 return read_cache(cache_path) or []
-            published = _write_cache(cache_path, workspace, payload)
+            published = _publish_lookup(
+                ticket, order, token, cache_path, workspace, payload
+            )
             if refresh and not published:
                 if ordinary_refresh:
                     return _uncached_listing(payload, workspace)

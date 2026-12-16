@@ -1398,3 +1398,78 @@ def test_docker_read_only_cache_rechecks_concurrent_revocation(monkeypatch):
         "keep.example"
     ]
     assert revoked
+
+
+@pytest.mark.parametrize("newer", ["api_error", "no_write", "invalidated", "pending"])
+def test_only_published_or_invalidated_results_supersede_a_docker_refresh(
+    monkeypatch, newer
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    old = _server_domain("removed.example", "NATIVE_DOCKER")
+    new = _server_domain("new.example", "NATIVE_DOCKER")
+    write_cache(docker, "acme", [old])
+    started, second, release, finish = (Event() for _ in range(4))
+
+    def lookup(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+            return []
+        second.set()
+        if newer == "pending":
+            assert finish.wait(5)
+        if newer == "api_error":
+            raise ApiException(status=503)
+        return [new]
+
+    def refresh():
+        return get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True, strict=True
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(refresh)
+        try:
+            assert started.wait(2)
+            with monkeypatch.context() as later:
+                if newer == "no_write":
+                    later.setattr(domains, "_write_cache", lambda *args: False)
+                elif newer == "invalidated":
+                    write = domains.atomic_write_json
+
+                    def fail_cache(path, data, **kwargs):
+                        if path.suffix == ".json":
+                            raise OSError("disk full")
+                        write(path, data, **kwargs)
+
+                    later.setattr(domains, "atomic_write_json", fail_cache)
+                other = pool.submit(refresh)
+                assert second.wait(2)
+                if newer != "pending":
+                    error = (
+                        ApiException
+                        if newer == "api_error"
+                        else domains.DomainRefreshError
+                    )
+                    with pytest.raises(error):
+                        other.result(timeout=2)
+            release.set()
+            if newer == "invalidated":
+                with pytest.raises(domains.DomainRefreshError, match="superseded"):
+                    first.result(timeout=2)
+                assert read_cache(docker) is None
+            else:
+                assert first.result(timeout=2) == []
+                assert read_cache(docker) == []
+            if newer == "pending":
+                finish.set()
+                assert other.result(timeout=2) == ["new.example"]
+                assert [entry.host for entry in read_cache(docker)] == ["new.example"]
+        finally:
+            release.set()
+            finish.set()
