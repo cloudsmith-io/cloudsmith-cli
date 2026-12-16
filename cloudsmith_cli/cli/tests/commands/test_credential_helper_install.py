@@ -793,6 +793,113 @@ def test_docker_launcher_isolates_partial_scope(
     assert json.loads(result.stdout) == expected
 
 
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "scope,workspace,key",
+    [
+        (["-w", "acme"], "acme", "default-key"),
+        (["-P", "work"], "configured", "work-key"),
+        (["-P", "work", "-w", "acme"], "acme", "work-key"),
+    ],
+)
+def test_installed_docker_get_requires_the_scopes_verified_domain(
+    tmp_path, monkeypatch, scope, workspace, key
+):
+    """Run install and Docker's get protocol in separate processes, offline."""
+    from ....credential_helpers import domains
+
+    for name in list(os.environ):
+        if name.startswith("CLOUDSMITH_"):
+            monkeypatch.delenv(name)
+    for name in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setenv("CLOUDSMITH_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "disable")
+    monkeypatch.setenv("CLOUDSMITH_NO_KEYRING", "1")
+    monkeypatch.setenv("CLOUDSMITH_OIDC_DISCOVERY_DISABLED", "1")
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent), prepend=os.pathsep)
+    config = tmp_path / "settings.ini"
+    config.write_text("[profile:work]\nworkspace = configured\n")
+    creds = tmp_path / "keys.ini"
+    creds.write_text(
+        "[default]\napi_key = default-key\n"
+        "[profile:work]\napi_key = work-key\n"
+        "[profile:other]\napi_key = other-key\n"
+    )
+    creds.chmod(0o600)
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    bin_dir = tmp_path / "bin"
+    registry = "docker.example.com"
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "cloudsmith_cli",
+            "credential-helper",
+            "install",
+            "docker",
+            *scope,
+            "--config-file",
+            str(config),
+            "--credentials-file",
+            str(creds),
+            "--bin-dir",
+            str(bin_dir),
+            "--domain",
+            registry,
+            "--no-discover",
+            "-S",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    mapping = json.loads((docker_dir / "config.json").read_text())["credHelpers"]
+    launcher = bin_dir / _launcher_filename(
+        "docker-credential-" + mapping[registry], windows=os.name == "nt"
+    )
+
+    def get():
+        return subprocess.run(
+            [str(launcher), "get"],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "CLOUDSMITH_PROFILE": "other",
+                "CLOUDSMITH_WORKSPACE": "other",
+                "CLOUDSMITH_ORG": "legacy",
+            },
+            input=registry + "\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    # A Docker mapping alone cannot authorize an unverified registry.
+    refused = get()
+    assert refused.returncode == 1, refused.stderr
+    assert refused.stdout.strip() == "credentials not found in native keychain"
+    # Only the intended Workspace has a verified cache entry. The returned
+    # key independently tells us which credentials profile the CLI read.
+    domains.write_cache(
+        domains.get_cache_path(workspace, "https://api.cloudsmith.io"),
+        workspace,
+        [
+            {
+                "domain_type": "NATIVE_DOCKER",
+                "domain_scope": "WORKSPACE",
+                "domain_name": registry,
+            }
+        ],
+    )
+    allowed = get()
+    assert allowed.returncode == 0, allowed.stderr
+    assert json.loads(allowed.stdout) == {"Username": "token", "Secret": key}
+
+
 def test_docker_uninstall_takes_the_scope_from_flags_only(
     runner, tmp_path, monkeypatch
 ):
