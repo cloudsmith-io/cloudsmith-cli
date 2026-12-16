@@ -196,7 +196,10 @@ def get_cache_dir(api_host: str | None = None) -> Path:
     :func:`write_cache` already degrades on ``OSError``.
     """
     cache_dir = (
-        Path(get_default_config_path()) / "domains_cache" / _cache_dir_name(api_host)
+        Path(get_default_config_path())
+        / "domains_cache"
+        / f"v{CACHE_FORMAT_VERSION}"
+        / _cache_dir_name(api_host)
     )
     try:
         cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)

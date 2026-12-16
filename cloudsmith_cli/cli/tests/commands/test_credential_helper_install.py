@@ -1036,6 +1036,60 @@ def test_docker_reinstalls_a_launcher_with_a_line_break_in_a_setting(
     assert not list(_bin_entries(bin_dir))
 
 
+@pytest.mark.parametrize(
+    "workspace,flag,expected",
+    [(" acme ", "acme", "acme"), ("acme", " acme ", "acme"), ("   ", "  ", None)],
+)
+def test_docker_workspace_whitespace(
+    runner, tmp_path, monkeypatch, workspace, flag, expected
+):
+    from ....cli.commands.credential_helper.manage import install_cmd, uninstall_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    args = ["docker", "--bin-dir", str(bin_dir)]
+    installed = runner.invoke(
+        install_cmd, [*args, "--no-discover"], env={"CLOUDSMITH_WORKSPACE": workspace}
+    )
+    assert installed.exit_code == 0, installed.output
+    [launcher] = _bin_entries(bin_dir)
+    assert (
+        parse_launcher_env(launcher.read_text()).get("CLOUDSMITH_WORKSPACE") == expected
+    )
+    assert launcher.name == "docker-credential-cloudsmith" + (
+        "-acme" if expected else ""
+    )
+    if expected:
+        # A pre-fix launcher may have saved the Workspace without trimming it.
+        launcher.write_text(
+            _launcher_content(
+                "cmd", windows=False, env={"CLOUDSMITH_WORKSPACE": "acme "}
+            )
+        )
+    removed = runner.invoke(uninstall_cmd, [*args, "-w", flag])
+    assert removed.exit_code == 0, removed.output
+    assert not launcher.exists()
+
+
+def test_stale_unscoped_mapping_needs_no_write_access_to_bin_dir(tmp_path, monkeypatch):
+    docker = tmp_path / ".docker"
+    docker.mkdir()
+    config = docker / "config.json"
+    config.write_text(json.dumps({"credHelpers": {"old.example.com": "cloudsmith"}}))
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    bin_dir = tmp_path / "admin-bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+    bin_dir.chmod(0o555)
+    try:
+        DockerInstaller().uninstall(bin_dir=str(bin_dir))
+        assert not list(bin_dir.iterdir())
+        assert "credHelpers" not in json.loads(config.read_text())
+    finally:
+        bin_dir.chmod(0o755)
+
+
 def test_docker_uninstall_removes_a_launcher_with_an_empty_profile(
     tmp_path, monkeypatch
 ):

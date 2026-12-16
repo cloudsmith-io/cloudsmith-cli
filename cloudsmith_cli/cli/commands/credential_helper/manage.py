@@ -452,6 +452,10 @@ def install_cmd(
     the configuration or its default. Without either, the launcher reads both
     from the environment where Docker runs. API keys stay out of the launcher.
 
+    Docker may run the launcher from another directory. If you rely on a
+    project-local config.ini or credentials.ini, pass --config-file or
+    --credentials-file explicitly so the launcher keeps its absolute path.
+
     Docker requires verified HTTPS to discover custom registries. With
     verification disabled, only previously verified cache entries can
     authorize custom registries.

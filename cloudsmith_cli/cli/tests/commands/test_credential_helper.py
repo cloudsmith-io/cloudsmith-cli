@@ -367,6 +367,21 @@ def test_get_workspace_domains_strict_raises_on_failure(
         assert result == []
 
 
+def test_domain_cache_versions_cannot_overwrite_each_other(tmp_path, monkeypatch):
+    """Writing an older format leaves a newer verified listing intact."""
+    from ....credential_helpers import domains
+
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    current = get_cache_path("acme", API_HOST)
+    write_cache(current, "acme", [_server_domain("docker.acme.com", "NATIVE_DOCKER")])
+    with monkeypatch.context() as old:
+        old.setattr(domains, "CACHE_FORMAT_VERSION", CACHE_FORMAT_VERSION - 1)
+        previous = get_cache_path("acme", API_HOST)
+        assert current.parent != previous.parent
+        write_cache(previous, "acme", [])
+    assert [domain.host for domain in read_cache(current)] == ["docker.acme.com"]
+
+
 @httpretty.activate(allow_net_connect=False)
 def test_get_workspace_domains_caches_an_empty_listing(tmp_path, monkeypatch):
     """A Workspace with no domains answers 200 with an empty array.

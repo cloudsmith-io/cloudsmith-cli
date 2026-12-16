@@ -202,12 +202,17 @@ def _docker_locks(
 
     config_dir = config_dir.resolve()
     target_dir = target_dir.resolve()
-    directories = {config_dir, target_dir}
+    launcher = _launcher_path(target_dir, helper)
+    directories = {config_dir}
     locked = set()
     with ExitStack() as stack:
         # Two installs can share only a name on PATH. The second must see
         # the first launcher when it rechecks the scope.
         stack.enter_context(_helper_lock(helper, timeout))
+        # A stale config entry can outlive an administrator-managed launcher.
+        # Removing only the mapping requires no write access to its directory.
+        if create or _launcher_exists(launcher):
+            directories.add(target_dir)
         for directory in sorted(directories):
             if create:
                 directory.mkdir(
@@ -228,9 +233,20 @@ def _docker_locks(
             locked.add(directory)
         # A concurrent install may have created the skipped directory while
         # uninstall waited for the other lock. Do not remove half an install.
-        if any(directory.exists() for directory in directories - locked):
+        if (target_dir not in locked and _launcher_exists(launcher)) or any(
+            directory.exists() for directory in directories - locked
+        ):
             raise OSError("Docker helper directories changed. Retry the uninstall.")
         yield config_dir in locked, target_dir in locked
+
+
+def _launcher_exists(path: Path) -> bool:
+    """Distinguish a missing launcher from an inaccessible one."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _docker_config_path() -> Path:
@@ -252,6 +268,11 @@ _SCOPE_FLAGS = ("-P", "-w")
 
 class HelperScopeConflict(ValueError):
     """Raised when the launcher of another profile or Workspace has the name."""
+
+
+def _scope(profile: str | None, workspace: str | None) -> tuple[str | None, str | None]:
+    """Use the same trimmed Workspace that credential resolution uses."""
+    return profile or None, (workspace or "").strip() or None
 
 
 def _helper_name(scope: tuple[str | None, ...]) -> str:
@@ -296,8 +317,8 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
             " file, then run the command again."
         ) from exc
     # An empty value gives the same helper name as no value.
-    installed = tuple(env.get(name) or None for name in _SCOPE_ENVVARS)
-    if installed != tuple(value or None for value in scope):
+    installed = _scope(env.get("CLOUDSMITH_PROFILE"), env.get("CLOUDSMITH_WORKSPACE"))
+    if installed != scope:
         flags = "".join(
             f" {flag} {_shell_quote(value)}"
             for flag, value in zip(_SCOPE_FLAGS, installed)
@@ -512,8 +533,15 @@ class DockerInstaller:
         """
         target_dir = resolve_bin_dir(bin_dir)
         config_path = _docker_config_path()
-        launcher_env = launcher_env or {}
-        scope = tuple(launcher_env.get(name) for name in _SCOPE_ENVVARS)
+        launcher_env = dict(launcher_env or {})
+        scope = _scope(
+            launcher_env.get("CLOUDSMITH_PROFILE"),
+            launcher_env.get("CLOUDSMITH_WORKSPACE"),
+        )
+        if scope[1]:
+            launcher_env["CLOUDSMITH_WORKSPACE"] = scope[1]
+        else:
+            launcher_env.pop("CLOUDSMITH_WORKSPACE", None)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
         _check_scope_of_name(target_dir, helper, scope, installing=True)
@@ -717,7 +745,7 @@ class DockerInstaller:
         """
         target_dir = resolve_bin_dir(bin_dir)
         config_path = _docker_config_path()
-        scope = (profile, workspace)
+        scope = _scope(profile, workspace)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
 
