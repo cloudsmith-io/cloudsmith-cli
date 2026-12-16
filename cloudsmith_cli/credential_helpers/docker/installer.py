@@ -192,27 +192,21 @@ def _docker_locks(
     create: bool,
     timeout: float = 10,
 ):
-    """Lock the name first, then both directories in canonical order.
+    """Lock the name first, then the directories to be modified in sorted order.
 
     Lock files stay alongside the files replaced by the installer so a rename
-    cannot invalidate a lock. Uninstall skips missing directories and only
-    modifies the directories it locked.
+    cannot invalidate a lock. Either file can outlive the other. Uninstall
+    needs no write access to the directory of a missing file.
     """
     from filelock import FileLock
 
     config_dir = config_dir.resolve()
     target_dir = target_dir.resolve()
-    launcher = _launcher_path(target_dir, helper)
-    directories = {config_dir}
-    locked = set()
+    paths = (config_dir / "config.json", _launcher_path(target_dir, helper))
     with ExitStack() as stack:
-        # Two installs can share only a name on PATH. The second must see
-        # the first launcher when it rechecks the scope.
+        # Even users of separate bin and config directories can share a PATH.
         stack.enter_context(_helper_lock(helper, timeout))
-        # A stale config entry can outlive an administrator-managed launcher.
-        # Removing only the mapping requires no write access to its directory.
-        if create or _launcher_exists(launcher):
-            directories.add(target_dir)
+        directories = {path.parent for path in paths if create or _entry_exists(path)}
         for directory in sorted(directories):
             if create:
                 directory.mkdir(
@@ -220,8 +214,6 @@ def _docker_locks(
                     parents=True,
                     exist_ok=True,
                 )
-            elif not directory.exists():
-                continue
             stack.enter_context(
                 FileLock(
                     directory / ".cloudsmith-docker.lock",
@@ -230,18 +222,17 @@ def _docker_locks(
                     preserve_lock_file=True,
                 )
             )
-            locked.add(directory)
-        # A concurrent install may have created the skipped directory while
-        # uninstall waited for the other lock. Do not remove half an install.
-        if (target_dir not in locked and _launcher_exists(launcher)) or any(
-            directory.exists() for directory in directories - locked
+
+        # A file may have appeared while waiting for the other lock.
+        if any(
+            path.parent not in directories and _entry_exists(path) for path in paths
         ):
-            raise OSError("Docker helper directories changed. Retry the uninstall.")
-        yield config_dir in locked, target_dir in locked
+            raise OSError("Docker helper files changed. Retry the uninstall.")
+        yield config_dir in directories, target_dir in directories
 
 
-def _launcher_exists(path: Path) -> bool:
-    """Distinguish a missing launcher from an inaccessible one."""
+def _entry_exists(path: Path) -> bool:
+    """Distinguish a missing directory entry from an inaccessible one."""
     try:
         path.lstat()
     except FileNotFoundError:

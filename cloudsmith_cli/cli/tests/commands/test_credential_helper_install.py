@@ -1071,23 +1071,41 @@ def test_docker_workspace_whitespace(
     assert not launcher.exists()
 
 
-def test_stale_unscoped_mapping_needs_no_write_access_to_bin_dir(tmp_path, monkeypatch):
+@pytest.mark.windows
+@pytest.mark.parametrize("missing", ["launcher", "config"])
+def test_docker_uninstall_only_locks_the_remaining_file(tmp_path, monkeypatch, missing):
+    """Either file can outlive its counterpart in an administrator-managed directory."""
     docker = tmp_path / ".docker"
     docker.mkdir()
     config = docker / "config.json"
-    config.write_text(json.dumps({"credHelpers": {"old.example.com": "cloudsmith"}}))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
     monkeypatch.setenv("DOCKER_CONFIG", str(docker))
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
-    bin_dir = tmp_path / "admin-bin"
-    bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
-    bin_dir.chmod(0o555)
+    if missing == "launcher":
+        config.write_text(
+            json.dumps({"credHelpers": {"old.example.com": "cloudsmith"}})
+        )
+        read_only = bin_dir
+    else:
+        launcher = write_launcher(
+            bin_dir,
+            "docker-credential-cloudsmith",
+            "cloudsmith credential-helper docker",
+        )
+        read_only = docker
+
+    read_only.chmod(0o555)
     try:
         DockerInstaller().uninstall(bin_dir=str(bin_dir))
-        assert not list(bin_dir.iterdir())
-        assert "credHelpers" not in json.loads(config.read_text())
+        assert not list(read_only.iterdir())
+        if missing == "launcher":
+            assert "credHelpers" not in json.loads(config.read_text())
+        else:
+            assert not launcher.exists()
     finally:
-        bin_dir.chmod(0o755)
+        read_only.chmod(0o755)
 
 
 def test_docker_uninstall_removes_a_launcher_with_an_empty_profile(
