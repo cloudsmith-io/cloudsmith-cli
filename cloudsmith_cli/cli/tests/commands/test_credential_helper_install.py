@@ -2365,7 +2365,8 @@ def test_autodiscovery(tmp_path, monkeypatch, scenario):
         assert (bin_dir / "docker-credential-cloudsmith").exists()
         warning_actions = [a for a in actions if a.startswith("WARNING")]
         assert warning_actions, f"Expected a WARNING action, got: {actions}"
-        assert any("network down" in a for a in warning_actions)
+        assert all("network down" not in a for a in warning_actions)
+        assert any("--refresh" in a for a in warning_actions)
 
 
 # ---------------------------------------------------------------------------
@@ -3218,3 +3219,23 @@ def test_unix_docker_rollback_preserves_original_inode(
         write.assert_not_called()
     assert os.path.samestat(launcher.stat(), original)
     assert list(_bin_entries(bin_dir)) == [launcher]
+
+
+def test_docker_discovery_transport_error_is_actionable_and_redacted(
+    tmp_path, monkeypatch
+):
+    from ....core.api.exceptions import ApiException
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    with patch(
+        _INSTALLER_GET_FORMAT_DOMAINS,
+        side_effect=ApiException(status=0, detail="https://secret.example.com/key"),
+    ):
+        actions = DockerInstaller().install(
+            bin_dir=str(tmp_path / "bin"),
+            org="acme",
+            credential=CredentialResult(api_key="dummy", source_name="test"),
+        )
+    message = " ".join(actions)
+    assert "API connection" in message and "certificate" in message
+    assert "status 0" not in message and "secret.example" not in message

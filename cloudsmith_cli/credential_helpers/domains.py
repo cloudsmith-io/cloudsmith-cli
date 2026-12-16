@@ -228,6 +228,11 @@ def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
                 return _safe_cache_dir(resolved, create=create)
             if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()):
                 return False
+            if sys.platform == "darwin":
+                from . import _macos_cache
+
+                if not _macos_cache.is_safe(directory):
+                    return False
             # A sticky system temp directory protects its owned children.
             if info.st_mode & 0o022 and not (
                 info.st_uid == 0 and info.st_mode & stat.S_ISVTX and directory != path
@@ -258,6 +263,11 @@ def _safe_cache_file(path: Path, *, allow_missing: bool = False) -> bool:
             not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
             and _windows_cache.is_safe(path)
         )
+    if sys.platform == "darwin":
+        from . import _macos_cache
+
+        if not _macos_cache.is_safe(path):
+            return False
     return info.st_uid == os.geteuid() and not info.st_mode & 0o022
 
 
@@ -597,21 +607,18 @@ def get_workspace_domains(
         config = Configuration()
         api_host = config.host
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
-    # Hold the same lock from the read through the last API page and the
-    # write, so a superseded response cannot be returned or published.
     try:
-        with _workspace_lock(cache_path) as enabled:
-            return _lookup_workspace_domains(
-                workspace,
-                cache_path if enabled else None,
-                credential=credential,
-                api_host=api_host,
-                refresh=refresh,
-                strict=strict,
-                require_verified=require_verified,
-                config=config,
-                tls=tls,
-            )
+        return _lookup_workspace_domains(
+            workspace,
+            cache_path,
+            credential=credential,
+            api_host=api_host,
+            refresh=refresh,
+            strict=strict,
+            require_verified=require_verified,
+            config=config,
+            tls=tls,
+        )
     except TimeoutError as exc:
         if strict:
             from ..core.api.exceptions import ApiException
@@ -622,9 +629,31 @@ def get_workspace_domains(
         return []
 
 
+def _begin_lookup(path: Path) -> str | None:
+    """Reserve this Workspace's next result, without holding the lock during I/O."""
+    if not _safe_cache_file(path, allow_missing=True):
+        return None
+    token = os.urandom(16).hex()
+    try:
+        atomic_write_json(path, token)
+    except OSError as exc:
+        logger.debug("Cannot reserve domain refresh: %s", exc)
+        return None
+    return token
+
+
+def _still_current(path: Path, token: str) -> bool:
+    if not _safe_cache_file(path):
+        return False
+    try:
+        return json.loads(path.read_bytes()) == token
+    except (OSError, ValueError):
+        return False
+
+
 def _lookup_workspace_domains(
     workspace: str,
-    cache_path: Path | None,
+    cache_path: Path,
     *,
     credential: CredentialResult | None,
     api_host: str | None,
@@ -634,44 +663,48 @@ def _lookup_workspace_domains(
     config,
     tls: DomainTLS | None,
 ) -> list[WorkspaceDomain]:
-    cached = None
-    fallback = []
-    if cache_path is not None and not refresh:
-        if require_verified:
-            cached, fallback = _read_docker_cache(cache_path)
-        else:
-            cached = read_cache(cache_path)
-    if cached is not None:
-        logger.debug("Using cached domains for %s", workspace)
-        return cached
+    ticket = cache_path.with_name(cache_path.name.partition(".")[0] + ".request")
+    with _workspace_lock(cache_path) as enabled:
+        cached = None
+        fallback = []
+        if enabled and not refresh:
+            if require_verified:
+                cached, fallback = _read_docker_cache(cache_path)
+            else:
+                cached = read_cache(cache_path)
+        if cached is not None:
+            logger.debug("Using cached domains for %s", workspace)
+            return cached
 
-    logger.debug("Fetching domains from API for %s", workspace)
+        logger.debug("Fetching domains from API for %s", workspace)
 
-    from ..core.api.exceptions import ApiException
-    from ..core.api.init import initialise_api
-    from ..core.api.workspaces import list_domains
+        from ..core.api.exceptions import ApiException
+        from ..core.api.init import initialise_api
+        from ..core.api.workspaces import list_domains
 
-    if config is None:
-        config = initialise_api(
-            host=api_host, credential=credential, set_default=False, **(tls or {})
-        )
-
-    # Docker uses the response to select credential recipients. Refuse an
-    # unverified live request before sending any credentials to the API.
-    verified = (
-        urlparse(config.host).scheme == "https"
-        and config.verify_ssl
-        and getattr(config, "ssl_verify_strict", True)
-    )
-    if require_verified and not verified:
-        if fallback:
-            return fallback
-        if strict:
-            raise DomainVerificationRequired(
-                "Use HTTPS with full certificate verification and rerun install "
-                "with --refresh to refresh the domain cache."
+        if config is None:
+            config = initialise_api(
+                host=api_host, credential=credential, set_default=False, **(tls or {})
             )
-        return []
+
+        # Docker uses the response to select credential recipients. Refuse an
+        # unverified live request before sending any credentials to the API.
+        verified = (
+            urlparse(config.host).scheme == "https"
+            and config.verify_ssl
+            and getattr(config, "ssl_verify_strict", True)
+        )
+        if require_verified and not verified:
+            if fallback:
+                return fallback
+            if strict:
+                raise DomainVerificationRequired(
+                    "Use HTTPS with full certificate verification and rerun install "
+                    "with --refresh to refresh the domain cache."
+                )
+            return []
+
+        token = _begin_lookup(ticket) if enabled and verified else None
 
     try:
         payload = list_domains(
@@ -682,18 +715,30 @@ def _lookup_workspace_domains(
         )
     except ApiException as exc:
         if fallback and (exc.status == 0 or exc.status >= 500):
-            return fallback
+            with _workspace_lock(cache_path) as enabled:
+                if enabled:
+                    cached, remaining = _read_docker_cache(cache_path)
+                    if cached is not None or remaining:
+                        return cached if cached is not None else remaining
         if strict:
             raise
         logger.debug("Failed to fetch domains for %s: HTTP %s", workspace, exc.status)
         return []
 
-    records = _domains_from_payload(payload, workspace)
+    if token is not None:
+        with _workspace_lock(cache_path) as enabled:
+            if not enabled:
+                return []
+            if not _still_current(ticket, token):
+                # A newer request took precedence. Never publish or use
+                # this response, even if the newer request is still running.
+                if require_verified:
+                    cached, remaining = _read_docker_cache(cache_path)
+                    return cached if cached is not None else remaining
+                return read_cache(cache_path) or []
+            _write_cache(cache_path, workspace, payload)
 
-    logger.debug("Fetched %d domains for %s", len(records), workspace)
-    if verified and cache_path is not None:
-        _write_cache(cache_path, workspace, payload)
-    return records
+    return _domains_from_payload(payload, workspace)
 
 
 def get_format_domains(

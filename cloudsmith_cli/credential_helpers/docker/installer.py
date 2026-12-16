@@ -639,13 +639,19 @@ class DockerInstaller:
                     )
                 except ApiException as exc:
                     # API errors can include credentials or URLs.
+                    if exc.status:
+                        actions.append(
+                            f"WARNING: Docker custom-domain discovery failed (status {exc.status})."
+                        )
+                    else:
+                        actions.append(
+                            "WARNING: Docker custom-domain discovery failed. Check your API "
+                            "connection and certificate configuration, then retry with --refresh."
+                        )
+                except Exception:  # pylint: disable=broad-except
+                    # Best-effort discovery must never expose an exception containing a URL.
                     actions.append(
-                        f"WARNING: Docker custom-domain discovery failed (status {exc.status})."
-                    )
-                except Exception as exc:  # pylint: disable=broad-except
-                    # Best-effort discovery must never prevent the default install.
-                    actions.append(
-                        f"WARNING: custom-domain auto-discovery failed: {exc}"
+                        "WARNING: Docker custom-domain discovery failed. Retry with --refresh."
                     )
                 else:
                     new_hosts = [

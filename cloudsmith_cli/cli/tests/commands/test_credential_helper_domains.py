@@ -310,3 +310,26 @@ def test_malformed_domain_does_not_log_its_contents(caplog, name):
     with caplog.at_level("DEBUG"):
         assert domain_from_payload(payload, "acme") is None
     assert "private-test-value" not in caplog.text
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACLs")
+@pytest.mark.parametrize(
+    "target,permission",
+    [("file", "write"), ("parent", "delete_child"), ("ancestor", "writeattr")],
+)
+def test_macos_rejects_writable_acl_on_cache_path(target, permission):
+    path = get_cache_path("acme", require_verified=True)
+    write_cache(path, "acme", [])
+    assert read_cache(path) == []
+    unsafe = {"file": path, "parent": path.parent, "ancestor": path.parents[2]}[target]
+    subprocess.run(
+        ["/bin/chmod", "+a", f"everyone allow {permission}", str(unsafe)], check=True
+    )
+    try:
+        assert read_cache(path) is None
+        assert not read_all_cached_domains()
+    finally:
+        subprocess.run(
+            ["/bin/chmod", "-a", f"everyone allow {permission}", str(unsafe)],
+            check=True,
+        )

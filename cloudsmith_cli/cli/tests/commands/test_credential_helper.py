@@ -947,7 +947,9 @@ def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
 
 
 @pytest.mark.parametrize("second_is_docker", [False, True])
-def test_domain_refresh_serializes_lookup_and_write(monkeypatch, second_is_docker):
+def test_superseded_domain_lookup_cannot_return_or_write_older_hosts(
+    monkeypatch, second_is_docker
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -980,13 +982,12 @@ def test_domain_refresh_serializes_lookup_and_write(monkeypatch, second_is_docke
         second = pool.submit(refresh)
         try:
             assert waiting.wait(5)
-            assert not newer.wait(0.25)
+            assert newer.wait(2)
+            assert second.result(timeout=2) == []
         finally:
             release.set()
-        assert first.result() == ["old.example"]
-        assert second.result() == []
-    assert newer.is_set()
-    assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []
+        assert first.result() == []
+    assert not read_cache(get_cache_path("acme", API_HOST, require_verified=True))
 
 
 def test_strict_docker_refresh_also_updates_ordinary_domains(monkeypatch):
@@ -1123,3 +1124,37 @@ def test_domain_request_uses_the_config_that_selected_its_cache(monkeypatch, con
     assert httpretty.last_request().headers["Host"] == "api.cloudsmith.io"
     assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []
     assert read_cache(get_cache_path("acme", other, require_verified=True)) is None
+
+
+def test_cached_docker_lookup_does_not_wait_for_refresh(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release = Event(), Event()
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("cached.example", "NATIVE_DOCKER")])
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", slow)
+    with ThreadPoolExecutor(2) as pool:
+        refresh = pool.submit(
+            get_format_domains,
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            refresh=True,
+        )
+        try:
+            assert started.wait(2)
+            pull = pool.submit(
+                get_format_domains, "acme", BackendKind.DOCKER, api_host=API_HOST
+            )
+            assert pull.result(timeout=2) == ["cached.example"]
+        finally:
+            release.set()
+        assert refresh.result() == []
+    assert read_cache(docker) == []
