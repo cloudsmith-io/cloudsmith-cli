@@ -167,6 +167,40 @@ def test_failed_exchange_logs_vendor_jwt_diagnostics(caplog):
     assert vendor_token not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "https://user:dummy-secret@api.example.com",
+        "https://api.example.com/?key=dummy-secret",
+    ],
+)
+def test_failed_exchange_does_not_log_private_api_host(caplog, host):
+    context = _context()
+    context.api_host = host
+    detector = Mock()
+    detector.name = "Generic"
+    detector.get_token.return_value = "not-a-jwt"
+    with (
+        patch(
+            "cloudsmith_cli.core.credentials.oidc.cache.get_cached_token",
+            return_value=None,
+        ),
+        patch(
+            "cloudsmith_cli.core.credentials.oidc.detectors.detect_environment",
+            return_value=detector,
+        ),
+        patch(
+            "cloudsmith_cli.core.credentials.oidc.exchange.exchange_oidc_token",
+            side_effect=OidcExchangeError(f"request to {host} failed"),
+        ),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert OidcProvider().resolve(context) is None
+
+    assert "Token exchange failed" in caplog.text
+    assert "dummy-secret" not in caplog.text
+
+
 def test_failed_exchange_reports_undecodable_vendor_jwt(caplog):
     detector = Mock()
     detector.name = "Generic"

@@ -9,7 +9,7 @@ Provides ``credential-helper install``, ``credential-helper uninstall``, and
 from __future__ import annotations
 
 import sys
-from functools import partial
+from functools import partial, wraps
 from urllib.parse import urlsplit
 
 import click
@@ -251,15 +251,42 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
     # Keep the profile that the install used to load the config files.
     if "CLOUDSMITH_PROFILE" in settings:
         settings["CLOUDSMITH_PROFILE"] = contexts[-1].meta["profile"]
-    api_host = settings.get("CLOUDSMITH_API_HOST", "")
-    if _url_has_credentials(api_host) or "?" in api_host or "#" in api_host:
+    return settings
+
+
+def _validate_launcher_host(f):
+    """Reject secrets before credential providers can report the API host."""
+
+    @click.pass_context
+    @wraps(f)
+    def wrapper(ctx, *args, **kwargs):
+        installer = _INSTALLERS.get(kwargs["helper"])
+        if getattr(installer, "KEEPS_INSTALL_TIME_SETTINGS", False):
+            # Config-file values stay in the file. Only a flag or environment
+            # value will be copied into the launcher.
+            context = ctx
+            while context is not None:
+                if context.get_parameter_source("api_host") in (
+                    ParameterSource.COMMANDLINE,
+                    ParameterSource.ENVIRONMENT,
+                ):
+                    _check_launcher_host(context.params["api_host"])
+                    break
+                context = context.parent
+        return ctx.invoke(f, *args, **kwargs)
+
+    return wrapper
+
+
+def _check_launcher_host(api_host: str) -> None:
+    """Only allow API host URLs safe to persist in a readable launcher."""
+    if any(delimiter in api_host for delimiter in "@?#"):
         raise click.ClickException(
             "The API host contains credentials, a query or a fragment, and other "
             "users can read the launcher. Set api_host in a profile of a config.ini "
             "file that only you can read. Then install with -P <profile>, and "
             "without --api-host and CLOUDSMITH_API_HOST."
         )
-    return settings
 
 
 def _profile_flag(ctx) -> str | None:
@@ -399,6 +426,7 @@ def _terraform_workspace_next_steps(helper_args: tuple[str, ...]) -> list[str]:
 @common_cli_config_options
 @common_cli_output_options
 @common_api_auth_options
+@_validate_launcher_host
 @resolve_credentials
 @click.pass_context
 def install_cmd(

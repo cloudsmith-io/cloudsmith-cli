@@ -288,6 +288,10 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         logger.debug("Failed to write cache %s: %s", cache_path, exc)
 
 
+class DomainVerificationRequired(Exception):
+    """Docker lacks a verified cache entry and cannot make a verified request."""
+
+
 class DomainTLS(TypedDict):
     """TLS settings for a domain lookup that configures its own API client."""
 
@@ -371,12 +375,15 @@ def get_workspace_domains(
         and config.verify_ssl
         and getattr(config, "ssl_verify_strict", True)
     )
-    try:
-        if require_verified and not verified:
-            raise ApiException(
-                status=0,
-                detail="Domain discovery requires HTTPS with full certificate verification.",
+    if require_verified and not verified:
+        if strict:
+            raise DomainVerificationRequired(
+                "Use HTTPS with full certificate verification and rerun install "
+                "with --refresh to refresh the domain cache."
             )
+        return []
+
+    try:
         payload = list_domains(workspace, credential=credential)
     except ApiException as exc:
         if strict:
@@ -399,6 +406,7 @@ def get_format_domains(
     credential: CredentialResult | None = None,
     api_host: str | None = None,
     refresh: bool = False,
+    strict: bool = False,
     configure_api: bool = True,
     tls: DomainTLS | None = None,
 ) -> list[str]:
@@ -411,6 +419,7 @@ def get_format_domains(
         credential: Optional resolved credential for authentication
         api_host: Cloudsmith API host URL
         refresh: When ``True``, bypass the cache and fetch fresh data from the API.
+        strict: Report lookup failures and verification refusals to the caller.
         tls: Resolved verification settings to use when configuring the SDK.
         configure_api: When ``True`` (default), configure the SDK from
             ``api_host`` and ``credential``. Pass ``False`` when the caller has
@@ -425,6 +434,7 @@ def get_format_domains(
         credential=credential,
         api_host=api_host,
         refresh=refresh,
+        strict=strict,
         require_verified=backend_kind == BackendKind.DOCKER,
         configure_api=configure_api,
         tls=tls,

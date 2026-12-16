@@ -588,8 +588,9 @@ def test_docker_launcher_keeps_the_resolved_tls_setting(runner, tmp_path, monkey
         "https://api.example.com/#dummy-secret",
     ],
 )
+@pytest.mark.parametrize("from_flag", [True, False])
 def test_docker_refuses_an_api_host_with_credentials(
-    runner, tmp_path, monkeypatch, api_host
+    runner, tmp_path, monkeypatch, api_host, from_flag
 ):
     """Other users can read the launcher, so it never holds a password."""
     from ....cli.commands.credential_helper.manage import install_cmd
@@ -597,16 +598,41 @@ def test_docker_refuses_an_api_host_with_credentials(
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
     bin_dir = tmp_path / "bin"
 
-    result = runner.invoke(
-        install_cmd,
-        ["docker", "--bin-dir", str(bin_dir), "--no-discover"],
-        env={"CLOUDSMITH_API_HOST": api_host},
-    )
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve"
+    ) as resolve:
+        result = runner.invoke(
+            install_cmd,
+            ["docker", "--bin-dir", str(bin_dir), "--no-discover"]
+            + (["--api-host", api_host] if from_flag else []),
+            env={"CLOUDSMITH_API_HOST": None if from_flag else api_host},
+        )
+        resolve.assert_not_called()
 
     assert result.exit_code == 1
     assert "config.ini" in result.output
     assert "dummy-secret" not in result.output
     assert not bin_dir.exists()
+
+
+def test_private_api_host_stays_in_config(runner, tmp_path, launcher_env):
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[default]\napi_host = https://user:dummy-secret@api.example.com\n"
+    )
+    config.chmod(0o600)
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(install_cmd, ["settings", "--config-file", str(config)])
+
+    assert result.exit_code == 0, result.output
+    assert "dummy-secret" in resolve.call_args.args[0].api_host
+    assert "CLOUDSMITH_API_HOST" not in launcher_env
+    assert "dummy-secret" not in result.output
 
 
 @pytest.mark.parametrize("flag", ["-S", "--without-ssl-verify-strict"])
@@ -656,6 +682,10 @@ def test_docker_with_relaxed_tls_requires_verified_cached_domains(
     assert result.exit_code == 0, result.output
     config = json.loads((tmp_path / ".docker" / "config.json").read_text())
     assert config["credHelpers"] == {DockerInstaller.DEFAULT_HOST: "cloudsmith-acme"}
+    assert "WARNING: Skipped Docker custom-domain discovery" in result.stderr
+    assert "full certificate verification" in result.stderr
+    assert "--refresh" in result.stderr
+    assert "discovered 0" not in result.output
     # Docker invokes the launcher in a fresh process.
     del OPTIONS.value
     cloudsmith_api.Configuration.set_default(default)
@@ -915,25 +945,32 @@ def test_docker_rechecks_scope_after_domain_discovery(tmp_path, monkeypatch):
     assert config["credHelpers"] == {installer.DEFAULT_HOST: "cloudsmith-acme"}
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX runtime directory permissions")
-def test_linux_helper_lock_uses_private_runtime_directory(tmp_path, monkeypatch):
-    """Use a stable private directory, falling back only when it is absent."""
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_linux_helper_lock_survives_login_and_occupied_names(tmp_path, monkeypatch):
+    """The same private directory works before and after the runtime dir exists."""
     from ....credential_helpers.docker import installer as docker
 
-    runtime = Path(f"/run/user/{os.geteuid()}")
-    local = tmp_path / "runtime"
+    root = tmp_path / "tmp"
+    root.mkdir()
+    root.chmod(0o777)
+    with pytest.raises(OSError, match="Unsafe system temporary"):
+        docker._private_lock_dir(root)
+    root.chmod(0o1777)
+    occupied = root / f"cloudsmith-docker-{os.geteuid()}-0"
+    occupied.symlink_to(tmp_path, target_is_directory=True)
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "other"))
     monkeypatch.setattr(
-        docker, "Path", lambda path: local if Path(path) == runtime else Path(path)
+        docker, "Path", lambda path: root if path == "/tmp" else Path(path)
     )
-
-    assert docker._user_lock_dir() is None
-    local.mkdir(mode=0o700)
-    assert docker._user_lock_dir() == local / "cloudsmith-docker"
-    local.chmod(0o777)
-    with pytest.raises(OSError, match="Unsafe runtime directory"):
-        docker._user_lock_dir()
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    directory = docker._user_lock_dir()
+    assert directory != occupied
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    occupied.unlink()
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    assert docker._user_lock_dir() == directory
 
 
 @pytest.mark.windows

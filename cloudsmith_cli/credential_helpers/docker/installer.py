@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from ...core.cache_utils import merge_config_file
 from ..backends import BackendKind
 from ..common import path_warning
-from ..domains import DomainTLS, get_format_domains
+from ..domains import DomainTLS, DomainVerificationRequired, get_format_domains
 from ..launchers import (
     helper_command,
     is_on_path,
@@ -83,8 +83,49 @@ def _windows_helper_lock(name: str, timeout: float):
         kernel.CloseHandle(handle)
 
 
-def _user_lock_dir() -> Path | None:
-    """Use the OS-managed user directory, independent of shell temp settings."""
+def _private_lock_dir(root: Path) -> Path:
+    """Claim a private directory in a sticky system directory across logins.
+
+    A foreign file, symlink or directory can occupy a name. Skip it, and
+    reuse our existing directory even after the obstruction disappears.
+    """
+    from itertools import count
+
+    info = root.stat()
+    if info.st_uid not in (0, os.geteuid()) or (
+        info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+    ):
+        raise OSError(f"Unsafe system temporary directory: {root}")
+
+    uid = os.geteuid()
+    prefix = f"cloudsmith-docker-{uid}-"
+
+    def private(directory):
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            return False
+        return (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == uid
+            and not info.st_mode & 0o077
+        )
+
+    for directory in sorted(root.glob(f"{prefix}*")):
+        if directory.name.removeprefix(prefix).isdecimal() and private(directory):
+            return directory
+    for index in count():
+        directory = root / f"{prefix}{index}"
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            if not private(directory):
+                continue
+        return directory
+
+
+def _user_lock_dir() -> Path:
+    """Choose one stable location regardless of login and shell temp settings."""
     if sys.platform == "darwin":
         import subprocess
 
@@ -96,23 +137,13 @@ def _user_lock_dir() -> Path | None:
         )
         if result.returncode or not result.stdout.startswith("/"):
             raise OSError("Unable to locate the per-user temporary directory.")
-        return Path(result.stdout.strip()) / "cloudsmith-docker"
+        directory = Path(result.stdout.strip()) / "cloudsmith-docker"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        return directory
 
-    # Always choose the same directory on Linux, even across login shells
-    # and services that set (or omit) XDG_RUNTIME_DIR differently.
-    uid = os.geteuid()
-    runtime = Path(f"/run/user/{uid}")
-    if sys.platform != "linux" and os.environ.get("XDG_RUNTIME_DIR"):
-        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-    try:
-        info = runtime.lstat()
-    except FileNotFoundError:
-        if sys.platform == "linux":
-            return None
-        raise
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
-        raise OSError(f"Unsafe runtime directory: {runtime}")
-    return runtime / "cloudsmith-docker"
+    # /run/user/<uid> can appear or vanish during an install. Every Linux
+    # process must lock the same inode on either side of that transition.
+    return _private_lock_dir(Path("/tmp"))
 
 
 @contextmanager
@@ -124,35 +155,9 @@ def _helper_lock(helper: str, timeout: float):
             yield
         return
 
-    directory = _user_lock_dir()
-    if directory is None:
-        import errno
-        import socket
-        import time
-
-        # Abstract sockets need no writable home or runtime directory (e.g.
-        # in containers). Closing the descriptor releases the name on exit.
-        address = f"\0cloudsmith-docker-{os.geteuid()}-{name}"
-        deadline = time.monotonic() + timeout
-        with socket.socket(socket.AF_UNIX) as lock:
-            while True:
-                try:
-                    lock.bind(address)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EADDRINUSE:
-                        raise
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(
-                            "Docker helper is busy. Retry later."
-                        ) from exc
-                    time.sleep(0.05)
-            yield
-        return
-
     from filelock import FileLock
 
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = _user_lock_dir()
     with FileLock(
         directory / f"{name}.lock", timeout=timeout, mode=0o600, preserve_lock_file=True
     ):
@@ -506,12 +511,8 @@ class DockerInstaller:
                 # cache, neither of which a "no changes" preview may do.
                 actions.append("skipped custom-domain auto-discovery (dry run)")
             elif org and credential and credential.api_key:
-                # Discovery boundary: network/SDK errors must never abort the
-                # default install.  ApiException is already handled inside
-                # get_format_domains; this broad catch is the deliberate outer
-                # boundary (consistent with "boundary catches, library stays clean").
-                # Note: BaseException subclasses (KeyboardInterrupt/SystemExit)
-                # intentionally propagate — they are not caught by `except Exception`.
+                from ...core.api.exceptions import ApiException
+
                 try:
                     discovered = get_format_domains(
                         org,
@@ -519,23 +520,31 @@ class DockerInstaller:
                         credential=credential,
                         api_host=api_host,
                         refresh=refresh,
+                        strict=True,
                         tls=tls,
                     )
+                except DomainVerificationRequired as exc:
+                    actions.append(
+                        f"WARNING: Skipped Docker custom-domain discovery. {exc}"
+                    )
+                except ApiException as exc:
+                    # API errors can include credentials or URLs.
+                    actions.append(
+                        f"WARNING: Docker custom-domain discovery failed (status {exc.status})."
+                    )
                 except Exception as exc:  # pylint: disable=broad-except
-                    # Discovery is best-effort: never let it abort the install of
-                    # the defaults.  (Network/SDK errors degrade to a warning;
-                    # ApiException is already handled inside.)
+                    # Best-effort discovery must never prevent the default install.
                     actions.append(
                         f"WARNING: custom-domain auto-discovery failed: {exc}"
                     )
-                    discovered = []
-                new_hosts = [
-                    h for h in discovered if h not in (*hosts, self.DEFAULT_HOST)
-                ]
-                hosts.extend(discovered)
-                actions.append(
-                    f"discovered {len(new_hosts)} new Docker custom domain(s)"
-                )
+                else:
+                    new_hosts = [
+                        h for h in discovered if h not in (*hosts, self.DEFAULT_HOST)
+                    ]
+                    hosts.extend(discovered)
+                    actions.append(
+                        f"discovered {len(new_hosts)} new Docker custom domain(s)"
+                    )
             else:
                 logger.debug(
                     "skipped auto-discovery"
