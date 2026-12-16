@@ -795,17 +795,18 @@ def test_docker_launcher_isolates_partial_scope(
 
 @pytest.mark.windows
 @pytest.mark.parametrize(
-    "scope,workspace,key",
+    "scope,collision,workspace,key",
     [
-        (["-w", "acme"], "acme", "default-key"),
-        (["-P", "work"], "configured", "work-key"),
-        (["-P", "work", "-w", "acme"], "acme", "work-key"),
+        (["-w", "acme"], ["-P", "acme"], "acme", "default-key"),
+        (["-P", "work"], ["-w", "work"], "configured", "work-key"),
+        (["-P", "work", "-w", "acme"], ["-P", "work-acme"], "acme", "work-key"),
+        ([], None, "other", "other-key"),
     ],
 )
-def test_installed_docker_get_requires_the_scopes_verified_domain(
-    tmp_path, monkeypatch, scope, workspace, key
+def test_docker_launcher_lifecycle(
+    tmp_path, monkeypatch, scope, collision, workspace, key
 ):
-    """Run install and Docker's get protocol in separate processes, offline."""
+    """Run install, get and uninstall offline in separate processes."""
     from ....credential_helpers import domains
 
     for name in list(os.environ):
@@ -831,47 +832,58 @@ def test_installed_docker_get_requires_the_scopes_verified_domain(
     monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
     bin_dir = tmp_path / "bin"
     registry = "docker.example.com"
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "cloudsmith_cli",
-            "credential-helper",
-            "install",
-            "docker",
-            *scope,
-            "--config-file",
-            str(config),
-            "--credentials-file",
-            str(creds),
-            "--bin-dir",
-            str(bin_dir),
-            "--domain",
-            registry,
-            "--no-discover",
-            "-S",
-        ],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
+    docker_dir.mkdir()
+    config_path = docker_dir / "config.json"
+    original = {"credHelpers": {"other.example.com": "other-helper"}}
+    config_path.write_text(json.dumps(original))
+
+    def manage(operation, *flags):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "cloudsmith_cli",
+                "credential-helper",
+                operation,
+                "docker",
+                "--bin-dir",
+                str(bin_dir),
+                *flags,
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    installed = manage(
+        "install",
+        *scope,
+        "--config-file",
+        str(config),
+        "--credentials-file",
+        str(creds),
+        "--domain",
+        registry,
+        "--no-discover",
+        "-S",
     )
-    mapping = json.loads((docker_dir / "config.json").read_text())["credHelpers"]
+    assert installed.returncode == 0, installed.stderr
+    mapping = json.loads(config_path.read_text())["credHelpers"]
     launcher = bin_dir / _launcher_filename(
         "docker-credential-" + mapping[registry], windows=os.name == "nt"
     )
+
+    # Docker and the uninstall command run in a different shell.
+    monkeypatch.setenv("CLOUDSMITH_PROFILE", "other")
+    monkeypatch.setenv("CLOUDSMITH_WORKSPACE", "other")
+    monkeypatch.setenv("CLOUDSMITH_ORG", "legacy")
+    monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
 
     def get():
         return subprocess.run(
             [str(launcher), "get"],
             cwd=tmp_path,
-            env={
-                **os.environ,
-                "CLOUDSMITH_PROFILE": "other",
-                "CLOUDSMITH_WORKSPACE": "other",
-                "CLOUDSMITH_ORG": "legacy",
-            },
             input=registry + "\n",
             capture_output=True,
             text=True,
@@ -898,6 +910,19 @@ def test_installed_docker_get_requires_the_scopes_verified_domain(
     allowed = get()
     assert allowed.returncode == 0, allowed.stderr
     assert json.loads(allowed.stdout) == {"Username": "token", "Secret": key}
+
+    if collision:
+        # A different profile or Workspace can produce exactly the same filename.
+        before = launcher.read_bytes(), config_path.read_bytes()
+        rejected = manage("uninstall", *collision)
+        assert rejected.returncode == 1, rejected.stderr
+        assert "different profile or Workspace" in rejected.stderr
+        assert (launcher.read_bytes(), config_path.read_bytes()) == before
+
+    removed = manage("uninstall", *scope)
+    assert removed.returncode == 0, removed.stderr
+    assert not launcher.exists()
+    assert json.loads(config_path.read_text()) == original
 
 
 def test_docker_uninstall_takes_the_scope_from_flags_only(

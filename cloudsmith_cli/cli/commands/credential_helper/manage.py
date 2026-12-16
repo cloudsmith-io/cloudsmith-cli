@@ -447,6 +447,15 @@ def install_cmd(
     HELPER is the name of the credential helper to install: one of ``cargo``,
     ``docker``, ``gradle``, ``maven``, ``pnpm``, ``sbt`` or ``terraform``.
 
+    Docker keeps the profile and Workspace supplied by flags or environment
+    variables in a named launcher. When you supply only one, the other uses
+    the configuration or its default. Without either, the launcher reads both
+    from the environment where Docker runs. API keys stay out of the launcher.
+
+    Docker requires verified HTTPS to discover custom registries. With
+    verification disabled, only previously verified cache entries can
+    authorize custom registries.
+
     Important for pnpm: The tokenHelper directive is only honored in the
     user-level ~/.npmrc file, not in a project-level .npmrc. This is a pnpm
     security restriction. The absolute path to the launcher is automatically
@@ -626,6 +635,12 @@ def uninstall_cmd(
 
     HELPER is the name of the credential helper to uninstall: one of ``cargo``,
     ``docker``, ``gradle``, ``maven``, ``pnpm``, ``sbt`` or ``terraform``.
+
+    For Docker, use -P and -w to match the profile and Workspace supplied by
+    flags or environment variables at install time. For example, remove a
+    Workspace-only install with ``uninstall docker -w acme``. With neither flag,
+    uninstall selects the unscoped helper regardless of the current environment.
+    If you installed with --bin-dir, pass that directory again.
 
     Examples:
 
