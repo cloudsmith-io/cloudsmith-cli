@@ -747,10 +747,14 @@ class DockerInstaller:
             ):
                 previous = Path(staging) / "previous"
                 if launcher_path.exists() or launcher_path.is_symlink():
-                    if os.name == "nt" and not launcher_path.is_symlink():
-                        _backup_windows_launcher(launcher_path, previous)
-                    else:
+                    if os.name != "nt":
+                        # Only a link preserves the original owner, group and
+                        # ACLs. If denied, stop before replacing the launcher.
+                        os.link(launcher_path, previous, follow_symlinks=False)
+                    elif launcher_path.is_symlink():
                         shutil.copy2(launcher_path, previous, follow_symlinks=False)
+                    else:
+                        _backup_windows_launcher(launcher_path, previous)
                     staged.replace(launcher_path)
                     rollback.callback(previous.replace, launcher_path)
                 else:

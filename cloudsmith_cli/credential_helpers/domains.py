@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-# Older entries may have been written without strict X.509 validation.
-CACHE_FORMAT_VERSION = 6
+# Older entries do not persist revocations across ordinary refreshes.
+CACHE_FORMAT_VERSION = 7
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -292,7 +292,7 @@ def is_cache_valid(cache_path: Path) -> bool:
         return False
 
 
-def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
+def _read_cache_data(cache_path: Path) -> dict | None:
     """Return the cached domains at `cache_path`, or None for a miss.
 
     ``format_version`` is what separates a document this CLI can read from one
@@ -321,40 +321,55 @@ def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
     if not isinstance(domains, list):
         return None
 
-    records = _domains_from_payload(domains, data.get("workspace", ""))
-    logger.debug("Read %d domains from cache: %s", len(records), cache_path)
-    return records
+    return data
+
+
+def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
+    """Return the domain records, including an empty listing, or None on a miss."""
+    data = _read_cache_data(cache_path)
+    if data is None:
+        return None
+    return _domains_from_payload(data["domains"], data.get("workspace", ""))
 
 
 def _read_docker_cache(
     path: Path,
 ) -> tuple[list[WorkspaceDomain] | None, list[WorkspaceDomain]]:
-    """Return a cache hit, or the still-verified hosts to keep if refresh fails."""
-    try:
-        modified = path.lstat().st_mtime_ns
-    except OSError:
+    """Revocations require a strict refresh, with surviving hosts as fallback."""
+    data = _read_cache_data(path)
+    if data is None:
         return None, []
-    trusted = read_cache(path)
-    if not trusted:
-        return trusted, []
-    ordinary = path.with_suffix("").with_suffix(".json")
-    try:
-        if ordinary.lstat().st_mtime_ns < modified:
-            return trusted, []
-    except FileNotFoundError:
-        return trusted, []
-    except OSError:
-        return None, []
-    current = read_cache(ordinary)
-    if current is None:
-        return None, []
-    # An ordinary listing can revoke hosts but never authorize new ones.
-    hosts = {d.host.lower() for d in current if d.backend_kind == BackendKind.DOCKER}
-    docker = [d for d in trusted if d.backend_kind == BackendKind.DOCKER]
-    retained = [d for d in docker if d.host.lower() in hosts]
-    if len(retained) < len(docker):
-        return None, retained
-    return trusted, []
+    records = _domains_from_payload(data["domains"], data.get("workspace", ""))
+    if data.get("needs_refresh"):
+        return None, [d for d in records if d.backend_kind == BackendKind.DOCKER]
+    return records, []
+
+
+def _revoke_removed_hosts(path: Path, workspace: str, payload: list[dict]) -> None:
+    """Ordinary results can remove a verified Docker host, never add one."""
+    trusted = _read_cache_data(path)
+    if trusted is None:
+        return
+    hosts = {
+        record.host.lower()
+        for record in _domains_from_payload(payload, workspace)
+        if record.backend_kind == BackendKind.DOCKER
+    }
+    retained = []
+    for raw in trusted["domains"]:
+        record = domain_from_payload(raw, workspace) if isinstance(raw, dict) else None
+        if (
+            record
+            and record.backend_kind == BackendKind.DOCKER
+            and record.host.lower() not in hosts
+        ):
+            continue
+        retained.append(raw)
+    if len(retained) != len(trusted["domains"]):
+        trusted["domains"] = retained
+        trusted["needs_refresh"] = True
+        # The TTL uses mtime. Set it before publishing the replacement.
+        atomic_write_json(path, trusted, mtime_ns=path.stat().st_mtime_ns)
 
 
 def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain]:
@@ -373,6 +388,8 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
     # An empty listing also supersedes any older records for the Workspace.
     newest: dict[str, tuple[int, list[WorkspaceDomain]]] = {}
     for path in directory.glob("*.json"):
+        if path.name.startswith(".tmp_"):
+            continue
         name = path.name.partition(".")[0]
         try:
             modified = path.lstat().st_mtime_ns
@@ -398,8 +415,21 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         "domains": payload,
         "cached_at": time.time(),
     }
+    from filelock import FileLock
+
+    # Serialize both files for this Workspace. A concurrent ordinary refresh
+    # must not overwrite a newer strict result or undo an earlier revocation.
+    name = cache_path.name.partition(".")[0]
+    lock = cache_path.with_name(f"{name}.lock")
+    if not _safe_cache_file(lock, allow_missing=True):
+        return
     try:
-        atomic_write_json(cache_path, data)
+        with FileLock(lock, mode=0o600, timeout=5, preserve_lock_file=True):
+            if not cache_path.name.endswith(".docker.json"):
+                _revoke_removed_hosts(
+                    cache_path.with_suffix(".docker.json"), workspace, payload
+                )
+            atomic_write_json(cache_path, data)
         logger.debug("Wrote %d domains to cache: %s", len(payload), cache_path)
     except OSError as exc:
         logger.debug("Failed to write cache %s: %s", cache_path, exc)

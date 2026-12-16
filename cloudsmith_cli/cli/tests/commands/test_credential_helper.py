@@ -910,3 +910,37 @@ def test_docker_keeps_unchanged_verified_hosts_when_one_is_removed(monkeypatch, 
     assert hosts == (
         ["keep.example", "new.example"] if mode == "verified" else ["keep.example"]
     )
+
+
+def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    revoked = _server_domain("revoked.example", "NATIVE_DOCKER")
+    write_cache(docker, "acme", [keep, revoked])
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    original_mtime = docker.stat().st_mtime_ns
+    original_time = json.loads(docker.read_text())["cached_at"]
+    # No Docker invocation between these two ordinary refreshes.
+    write_cache(ordinary, "acme", [keep])
+    write_cache(ordinary, "acme", [keep, revoked])
+    assert docker.stat().st_mtime_ns == original_mtime
+    assert json.loads(docker.read_text())["cached_at"] == original_time
+    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["keep.example"]
+
+    def refresh(workspace, *, credential, require_strict):
+        assert require_strict
+        return [keep, revoked]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", refresh)
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "keep.example",
+        "revoked.example",
+    ]
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["keep.example", "revoked.example"]

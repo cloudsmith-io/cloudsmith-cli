@@ -3186,3 +3186,36 @@ def test_windows_backup_checks_volume_support(tmp_path, capabilities, needs_link
     ) as info:
         assert installer._windows_backup_needs_link(launcher) is needs_link
         info.assert_called_once()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix launcher ownership")
+@pytest.mark.parametrize("backup_fails", [False, True])
+def test_unix_docker_rollback_preserves_original_inode(
+    tmp_path, monkeypatch, backup_fails
+):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    [launcher] = _bin_entries(bin_dir)
+    original = launcher.stat()
+    if backup_fails:
+
+        def denied(*args, **kwargs):
+            raise PermissionError("backup denied")
+
+        monkeypatch.setattr(os, "link", denied)
+    with (
+        patch(
+            "cloudsmith_cli.core.cache_utils._atomic_write_text",
+            side_effect=OSError("disk full"),
+        ) as write,
+        pytest.raises(OSError, match="backup denied" if backup_fails else "disk full"),
+    ):
+        installer.install(
+            bin_dir=str(bin_dir), discover=False, domains=("new.example.com",)
+        )
+    if backup_fails:
+        write.assert_not_called()
+    assert os.path.samestat(launcher.stat(), original)
+    assert list(_bin_entries(bin_dir)) == [launcher]
