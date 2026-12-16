@@ -145,10 +145,26 @@ jobs:
           printf '%s\n' "${OUTPUT}"
           printf '%s\n' "${OUTPUT}" | grep -Fq "CLI Package Version: ${VERSION}"
 
+      # The binaries bundle the runtime dependencies with every extra.
+      - name: Export the CycloneDX SBOM from the lockfile
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          uv export --format cyclonedx1.5 --preview-features sbom-export \
+            --locked --no-dev --extra all \
+            --output-file sbom/cloudsmith-cli.cdx.json >/dev/null
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-distributions
           path: dist/
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
           retention-days: 14
           if-no-files-found: error
 
@@ -241,6 +257,16 @@ jobs:
         with:
           name: provenance
           path: proof
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-attestation
+          path: sbom-proof
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
@@ -282,6 +308,9 @@ jobs:
             sha256sum "${SUM_ARCHIVES[@]}" > SHA256SUMS
           )
           ASSETS+=("binaries/SHA256SUMS")
+          cp sbom/cloudsmith-cli.cdx.json "sbom/cloudsmith-cli-${VERSION}.cdx.json"
+          cp sbom-proof/attestation.json sbom/sbom-attestation.json
+          ASSETS+=("sbom/cloudsmith-cli-${VERSION}.cdx.json" "sbom/sbom-attestation.json")
 
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft -q .isDraft)" = true
@@ -506,6 +535,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      attestations: write
       id-token: write
     env:
       CLOUDSMITH_NAMESPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
@@ -563,6 +593,7 @@ jobs:
               --password-stdin
 
       - name: Build once and push the same image to both registries
+        id: build
         run: |
           set -euo pipefail
           AMD64="binaries/cloudsmith-${VERSION}-linux-x86_64-musl.tar.gz"
@@ -597,8 +628,28 @@ jobs:
             --platform linux/amd64,linux/arm64 \
             --build-arg "CLOUDSMITH_CLI_VERSION=${VERSION}" \
             --build-arg "VCS_REF=${GITHUB_SHA}" \
+            --metadata-file "${RUNNER_TEMP}/image-metadata.json" \
             "${TAGS[@]}" \
             --push .
+          {
+            echo "name=${TAGS[1]%:*}"
+            echo "digest=$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/image-metadata.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.build.outputs.digest != ''
+        with:
+          name: sbom
+          path: sbom
+
+      # The attestation is stored on GitHub by digest, so it covers the image in both registries.
+      - name: Sign the SBOM for the image
+        if: steps.build.outputs.digest != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.build.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/cloudsmith-cli.cdx.json
 
   notify-downstream-repos:
     # Sends a cloudsmith-cli-release event with the version to each repository
@@ -664,6 +715,8 @@ jobs:
           EXPECTED+=("cloudsmith-cli-release-key.asc")
           EXPECTED+=("cloudsmith_cli-${VERSION}.tar.gz")
           EXPECTED+=("cloudsmith_cli-${VERSION}-py3-none-any.whl")
+          EXPECTED+=("cloudsmith-cli-${VERSION}.cdx.json")
+          EXPECTED+=("sbom-attestation.json")
           MISSING=()
           for ASSET in "${EXPECTED[@]}"; do
             if ! printf '%s\n' "${PRESENT}" | grep -Fxq "${ASSET}"; then
