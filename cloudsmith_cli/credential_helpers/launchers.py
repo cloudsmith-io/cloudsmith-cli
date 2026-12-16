@@ -89,7 +89,11 @@ def helper_command(helper: str) -> str:
 
 
 def _launcher_content(
-    target_cmd: str, *, windows: bool, env: dict[str, str] | None = None
+    target_cmd: str,
+    *,
+    windows: bool,
+    env: dict[str, str] | None = None,
+    unset: tuple[str, ...] = (),
 ) -> str:
     """Return the launcher script body for the platform.
 
@@ -101,7 +105,8 @@ def _launcher_content(
     """
     env = env or {}
     if windows:
-        settings = "".join(
+        settings = "".join(f'set "{name}="\r\n' for name in unset)
+        settings += "".join(
             f'set "{name}={batch_value(name, value)}"\r\n'
             for name, value in env.items()
         )
@@ -109,7 +114,8 @@ def _launcher_content(
             # Keep "!" literal and the settings local to the launcher.
             settings = f"setlocal DisableDelayedExpansion\r\n{settings}"
         return f"@echo off\r\n{settings}{target_cmd} %*\r\n"
-    settings = "".join(
+    settings = "".join(f"unset {name}\n" for name in unset)
+    settings += "".join(
         f"export {name}={shlex.quote(value)}\n" for name, value in env.items()
     )
     return f'#!/usr/bin/env sh\n{settings}exec {target_cmd} "$@"\n'
@@ -140,6 +146,7 @@ def write_launcher(
     target_cmd: str,
     dry_run=False,
     env: dict[str, str] | None = None,
+    unset: tuple[str, ...] = (),
 ) -> Path:
     """Write a launcher script for *name* in *bin_dir* that execs *target_cmd*.
 
@@ -154,6 +161,8 @@ def write_launcher(
         ``cloudsmith credential-helper docker``).
     env:
         Environment variables that the launcher sets.
+    unset:
+        Inherited environment variables to clear before applying the settings.
 
     Returns
     -------
@@ -161,7 +170,7 @@ def write_launcher(
         The path of the written file.
     """
     windows = is_windows()
-    content = _launcher_content(target_cmd, windows=windows, env=env)
+    content = _launcher_content(target_cmd, windows=windows, env=env, unset=unset)
     if dry_run:
         if windows:
             return bin_dir / f"{name}.cmd"

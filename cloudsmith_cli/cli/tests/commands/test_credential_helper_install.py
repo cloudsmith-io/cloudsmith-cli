@@ -523,6 +523,7 @@ def test_docker_install_scopes_the_helper_to_the_install_time_settings(
     name = "cloudsmith-meta-iduffy-demo"
     assert (bin_dir / f"docker-credential-{name}").read_text() == (
         "#!/usr/bin/env sh\n"
+        "unset CLOUDSMITH_ORG\n"
         "export CLOUDSMITH_PROFILE=Meta\n"
         "export CLOUDSMITH_WORKSPACE=iduffy_demo\n"
         "export CLOUDSMITH_API_HOST=https://api.example.com\n"
@@ -744,6 +745,52 @@ def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(
         "launcher sets CLOUDSMITH_WORKSPACE, CLOUDSMITH_NO_KEYRING",
     ]
     assert not bin_dir.exists()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        ({"CLOUDSMITH_WORKSPACE": "acme"}, [None, "acme", None]),
+        ({"CLOUDSMITH_PROFILE": "work"}, ["work", None, None]),
+        ({}, ["other", "other-workspace", "legacy"]),
+    ],
+)
+def test_docker_launcher_isolates_partial_scope(
+    tmp_path, monkeypatch, settings, expected
+):
+    """Run the actual launcher with a Docker client from another profile."""
+    from ....credential_helpers.docker import installer as docker
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    probe = tmp_path / "scope.py"
+    probe.write_text(
+        "import json, os\n"
+        "print(json.dumps([os.getenv(k) for k in "
+        "('CLOUDSMITH_PROFILE', 'CLOUDSMITH_WORKSPACE', 'CLOUDSMITH_ORG')]))\n"
+    )
+    monkeypatch.setattr(
+        docker, "helper_command", lambda _: f'"{sys.executable}" "{probe}"'
+    )
+    bin_dir = tmp_path / "bin"
+    DockerInstaller().install(
+        bin_dir=str(bin_dir), discover=False, launcher_env=settings
+    )
+    [launcher] = _bin_entries(bin_dir)
+    result = subprocess.run(
+        [str(launcher), "get"],
+        env={
+            **os.environ,
+            "CLOUDSMITH_PROFILE": "other",
+            "CLOUDSMITH_WORKSPACE": "other-workspace",
+            "CLOUDSMITH_ORG": "legacy",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    assert json.loads(result.stdout) == expected
 
 
 def test_docker_uninstall_takes_the_scope_from_flags_only(

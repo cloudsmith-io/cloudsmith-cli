@@ -599,9 +599,21 @@ class DockerInstaller:
                     )
                 helpers[host] = helper
 
+        # A scoped install pins both halves of its scope. An omitted setting
+        # must come from the default or the selected config file, never from
+        # the shell that happens to run Docker. Leave legacy helpers dynamic.
+        unset: tuple[str, ...] = ()
+        if any(scope):
+            unset = tuple(
+                key
+                for key in (*_SCOPE_ENVVARS, "CLOUDSMITH_ORG")
+                if not launcher_env.get(key)
+            )
         launcher_settings = (
             [f"launcher sets {', '.join(launcher_env)}"] if launcher_env else []
         )
+        if unset:
+            launcher_settings.append(f"launcher clears {', '.join(unset)}")
 
         if dry_run:
             launcher_path = write_launcher(
@@ -610,6 +622,7 @@ class DockerInstaller:
                 helper_command(self.name),
                 dry_run=True,
                 env=launcher_env,
+                unset=unset,
             )
             actions.append(f"would write launcher {launcher_path}")
             actions.extend(launcher_settings)
@@ -640,6 +653,7 @@ class DockerInstaller:
                     launcher_name,
                     helper_command(self.name),
                     env=launcher_env,
+                    unset=unset,
                 )
                 previous = Path(staging) / "previous"
                 if launcher_path.exists() or launcher_path.is_symlink():
