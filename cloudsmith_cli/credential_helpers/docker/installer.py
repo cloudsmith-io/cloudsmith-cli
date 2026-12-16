@@ -117,8 +117,25 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
         )
 
 
+def _precedes_on_path(target_dir: Path, existing_dir: Path) -> bool:
+    """Would Docker find a new launcher in target_dir before the existing one?"""
+    existing_dir = existing_dir.resolve()
+    seen_target = False
+    for entry in os.get_exec_path():
+        try:
+            directory = Path(entry).resolve()
+        except (OSError, RuntimeError):
+            # Ignore inaccessible directories and symlink loops.
+            continue
+        if directory == existing_dir:
+            return seen_target
+        if directory == target_dir:
+            seen_target = True
+    return False
+
+
 def _check_scope_of_name(
-    target_dir: Path, helper: str, scope: tuple[str | None, ...]
+    target_dir: Path, helper: str, scope: tuple[str | None, ...], *, installing: bool
 ) -> None:
     """Raise :class:`HelperScopeConflict` if another scope uses the name *helper*.
 
@@ -131,6 +148,9 @@ def _check_scope_of_name(
     on_path = _launcher_on_path(helper)
     if on_path and on_path.resolve() != target.resolve():
         _check_scope(on_path, scope)
+        # which() only sees launchers that exist before the install.
+        if installing and _precedes_on_path(target_dir, on_path.parent):
+            return
         raise HelperScopeConflict(
             f"Docker finds {on_path} on PATH instead of {target}. "
             f"Use --bin-dir {_shell_quote(str(on_path.parent))} to manage that "
@@ -279,7 +299,7 @@ class DockerInstaller:
         scope = tuple(launcher_env.get(name) for name in _SCOPE_ENVVARS)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
-        _check_scope_of_name(target_dir, helper, scope)
+        _check_scope_of_name(target_dir, helper, scope, installing=True)
 
         actions: list[str] = []
 
@@ -465,7 +485,7 @@ class DockerInstaller:
         scope = (profile, workspace)
         helper = _helper_name(scope)
         launcher_name = _launcher_name(helper)
-        _check_scope_of_name(target_dir, helper, scope)
+        _check_scope_of_name(target_dir, helper, scope, installing=False)
 
         def mutate(config: dict[str, object]) -> None:
             helpers = config.get("credHelpers")

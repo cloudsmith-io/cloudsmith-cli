@@ -817,7 +817,8 @@ def test_docker_refuses_a_helper_name_that_another_directory_on_path_uses(
     """Docker finds a helper by its name on PATH, so the bin directory does not matter."""
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
     path_dir, other_dir = tmp_path / "on-path", tmp_path / "other"
-    monkeypatch.setenv("PATH", str(path_dir))
+    # An earlier directory cannot claim the name of a different scope.
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (other_dir, path_dir))))
     installer = DockerInstaller()
     installer.install(
         bin_dir=str(path_dir),
@@ -850,6 +851,24 @@ def test_docker_sanitisation_keeps_nonempty_profiles_scoped(tmp_path, monkeypatc
     assert unscoped.read_bytes() == original
     installer.uninstall(bin_dir=str(bin_dir), profile="___")
     assert list(bin_dir.iterdir()) == [unscoped]
+
+
+def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):
+    """The future launcher wins on PATH, but cannot be uninstalled before it exists."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    target, old = resolve_bin_dir(), tmp_path / "old"
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (target, old))))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(old), discover=False)
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall()
+    installer.install(discover=False, dry_run=True)
+    assert not target.exists()
+    installer.install(discover=False)
+    [status] = installer.statuses()
+    assert status["launcher"] == str(target / "docker-credential-cloudsmith")
+    assert (old / "docker-credential-cloudsmith").exists()
 
 
 def test_docker_uses_the_launcher_directory_on_path(tmp_path, monkeypatch):
