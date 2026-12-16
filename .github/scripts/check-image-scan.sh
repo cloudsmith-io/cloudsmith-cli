@@ -20,7 +20,8 @@ for digest in ${digests}; do
   until slug="$(cloudsmith ls packages "${repo}" -q "${query}" -F json | jq -r '.data[0].slug_perm // empty')" \
     && [ -n "${slug}" ] \
     && cloudsmith vulnerabilities "${repo}/${slug}" --severity critical,high --fixable -F json \
-      > "${scan}" 2>/dev/null; do
+      > "${scan}" 2>/dev/null \
+    && jq -e '.data.scans | type == "array" and length > 0' "${scan}" >/dev/null; do
     if [ "${SECONDS}" -ge "${deadline}" ]; then
       echo "FAIL: Cloudsmith has no scan result for ${digest}"
       exit 1
