@@ -713,3 +713,54 @@ def test_profile_change_after_repeated_load_drops_parent_credentials(
     assert opts.api_key == "dummy-key"
     opts.load_files(None, None, "b")
     assert opts.api_key is None
+
+
+def test_list_distros_does_not_inherit_the_group_sdk_credentials(
+    telemetry_config_dir, monkeypatch
+):
+    """The SDK copies the defaults set by list when distros loads its profile."""
+    from cloudsmith_api import Configuration
+
+    from ...core.credentials.models import CredentialResult
+
+    (telemetry_config_dir / "config.ini").write_text(
+        "[profile:a]\napi_host=https://a.example.com\n[profile:b]\n"
+    )
+    (telemetry_config_dir / "credentials.ini").write_text(
+        "[profile:a]\napi_key=dummy-key\n[profile:b]\n"
+    )
+    for name in ("CLOUDSMITH_API_HOST", "CLOUDSMITH_CREDENTIALS_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+    def from_file(context):
+        if context.api_key_from_file:
+            return CredentialResult(
+                api_key=context.api_key_from_file, source_name="file"
+            )
+        return None
+
+    clients = []
+
+    def list_distros(package_format):
+        clients.append(Configuration())
+        return []
+
+    with (
+        patch(
+            "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+            side_effect=from_file,
+        ) as resolve,
+        patch(
+            "cloudsmith_cli.cli.commands.list_.list_distros", side_effect=list_distros
+        ),
+    ):
+        result = click.testing.CliRunner().invoke(
+            main, ["list", "distros", "-P", "b"], env={"CLOUDSMITH_PROFILE": "a"}
+        )
+    assert result.exit_code == 0, result.output
+    assert [call.args[0].api_key_from_file for call in resolve.call_args_list] == [
+        "dummy-key",
+        None,
+    ]
+    assert clients[0].host == "https://api.cloudsmith.io"
+    assert "X-Api-Key" not in clients[0].api_key

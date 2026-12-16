@@ -279,6 +279,14 @@ def common_cli_config_options(f):
         config_file = kwargs.pop("config_file") or ctx.meta.get("config_file")
         creds_file = kwargs.pop("credentials_file") or ctx.meta.get("creds_file")
 
+        # A group such as "list" may already have configured the SDK. Each new
+        # SDK client copies those defaults, including the host and API key.
+        if opts.api_config is not None and profile != ctx.meta.get("profile"):
+            from cloudsmith_api import Configuration
+
+            Configuration.set_default(None)
+            opts.api_config = None
+
         # Store in context for subcommands to inherit
         ctx.meta["profile"] = profile
         ctx.meta["config_file"] = config_file

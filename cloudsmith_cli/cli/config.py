@@ -545,7 +545,7 @@ class Options:  # pylint: disable=too-many-public-methods
     @api_config.setter
     def api_config(self, value):
         """Set value for API config dictionary."""
-        self._set_option("api_config", value)
+        self._set_option("api_config", value, allow_clear=True)
 
     @property
     def api_headers(self):

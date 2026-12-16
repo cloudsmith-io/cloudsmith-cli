@@ -574,6 +574,7 @@ def test_docker_launcher_keeps_the_resolved_tls_setting(runner, tmp_path, monkey
     [
         "https://user:dummy-secret@api.example.com",
         "//user:dummy-secret@api.example.com",
+        "  //user:dummy-secret@api.example.com  ",
         "user:dummy-secret@api.example.com/path://test",
         "https://api.example.com/?token=dummy-secret",
         "https://api.example.com/#dummy-secret",
