@@ -83,7 +83,7 @@ def _windows_helper_lock(name: str, timeout: float):
         kernel.CloseHandle(handle)
 
 
-def _private_lock_dir(root: Path) -> Path:
+def _private_lock_dirs(root: Path) -> list[Path]:
     """Claim a private directory in a sticky system directory across logins.
 
     A foreign file, symlink or directory can occupy a name. Skip it, and
@@ -111,9 +111,6 @@ def _private_lock_dir(root: Path) -> Path:
             and not info.st_mode & 0o077
         )
 
-    for directory in sorted(root.glob(f"{prefix}*")):
-        if directory.name.removeprefix(prefix).isdecimal() and private(directory):
-            return directory
     for index in count():
         directory = root / f"{prefix}{index}"
         try:
@@ -121,11 +118,27 @@ def _private_lock_dir(root: Path) -> Path:
         except FileExistsError:
             if not private(directory):
                 continue
-        return directory
+        break
+
+    # An occupied name may have become free between two creators' scans.
+    # After publishing our directory, lock every private candidate in order.
+    # The later creator must include the earlier one's lock, even if the
+    # earlier process has already started installing.
+    # iterdir propagates read errors instead of silently skipping a lock.
+    directories = sorted(
+        path
+        for path in root.iterdir()
+        if path.name.startswith(prefix)
+        and path.name.removeprefix(prefix).isdecimal()
+        and private(path)
+    )
+    if directory not in directories:
+        raise OSError("Docker helper lock directory changed. Please retry.")
+    return directories
 
 
-def _user_lock_dir() -> Path:
-    """Choose one stable location regardless of login and shell temp settings."""
+def _user_lock_dirs() -> list[Path]:
+    """Choose stable lock locations regardless of login and shell temp settings."""
     if sys.platform == "darwin":
         import subprocess
 
@@ -139,11 +152,11 @@ def _user_lock_dir() -> Path:
             raise OSError("Unable to locate the per-user temporary directory.")
         directory = Path(result.stdout.strip()) / "cloudsmith-docker"
         directory.mkdir(mode=0o700, exist_ok=True)
-        return directory
+        return [directory]
 
     # /run/user/<uid> can appear or vanish during an install. Every Linux
     # process must lock the same inode on either side of that transition.
-    return _private_lock_dir(Path("/tmp"))
+    return _private_lock_dirs(Path("/tmp"))
 
 
 @contextmanager
@@ -157,10 +170,16 @@ def _helper_lock(helper: str, timeout: float):
 
     from filelock import FileLock
 
-    directory = _user_lock_dir()
-    with FileLock(
-        directory / f"{name}.lock", timeout=timeout, mode=0o600, preserve_lock_file=True
-    ):
+    with ExitStack() as stack:
+        for directory in _user_lock_dirs():
+            stack.enter_context(
+                FileLock(
+                    directory / f"{name}.lock",
+                    timeout=timeout,
+                    mode=0o600,
+                    preserve_lock_file=True,
+                )
+            )
         yield
 
 

@@ -954,7 +954,7 @@ def test_linux_helper_lock_survives_login_and_occupied_names(tmp_path, monkeypat
     root.mkdir()
     root.chmod(0o777)
     with pytest.raises(OSError, match="Unsafe system temporary"):
-        docker._private_lock_dir(root)
+        docker._private_lock_dirs(root)
     root.chmod(0o1777)
     occupied = root / f"cloudsmith-docker-{os.geteuid()}-0"
     occupied.symlink_to(tmp_path, target_is_directory=True)
@@ -963,14 +963,36 @@ def test_linux_helper_lock_survives_login_and_occupied_names(tmp_path, monkeypat
         docker, "Path", lambda path: root if path == "/tmp" else Path(path)
     )
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
-    directory = docker._user_lock_dir()
+    [directory] = docker._user_lock_dirs()
     assert directory != occupied
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     occupied.unlink()
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o700)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
-    assert docker._user_lock_dir() == directory
+    assert directory in docker._user_lock_dirs()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_linux_competing_lock_directories_still_serialize(tmp_path, monkeypatch):
+    """A second process can claim a lower slot while a higher one is in use."""
+    from ....credential_helpers.docker import installer as docker
+
+    root = tmp_path / "tmp"
+    root.mkdir(mode=0o700)
+    occupied = root / f"cloudsmith-docker-{os.geteuid()}-0"
+    occupied.touch()
+    monkeypatch.setattr(
+        docker, "_user_lock_dirs", lambda: docker._private_lock_dirs(root)
+    )
+    with docker._helper_lock("cloudsmith", timeout=0):
+        occupied.unlink()
+        # Slot 0 is now available while the first install still holds slot 1.
+        with pytest.raises(TimeoutError), docker._helper_lock("cloudsmith", timeout=0):
+            pytest.fail("the second install bypassed the first")
+        assert occupied.is_dir()
+    with docker._helper_lock("cloudsmith", timeout=0):
+        assert len(docker._private_lock_dirs(root)) == 2
 
 
 @pytest.mark.windows
