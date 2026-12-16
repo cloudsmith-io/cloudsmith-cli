@@ -154,6 +154,20 @@ Available targets: `linux-x86_64-gnu`, `linux-x86_64-musl`, `linux-aarch64-gnu`,
 
 Standalone binaries include all optional features, including AWS OIDC support.
 
+#### Verifying build provenance
+
+For releases with an `attestation.json` asset, download it alongside the standalone archive, Python wheel or source distribution. Set `FILE` to the downloaded package, `TAG` to its full release tag and `COMMIT` to the independently reviewed 40-character commit SHA. Use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) before extracting or installing the file.
+
+```bash
+gh attestation verify "$FILE" --bundle attestation.json \
+  --repo cloudsmith-io/cloudsmith-cli \
+  --signer-workflow cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml \
+  --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
+  --source-digest "$COMMIT" --signer-digest "$COMMIT"
+```
+
+The release workflow builds the packages, then a separate reusable workflow on a GitHub-hosted runner computes the digests and signs them. The release workflow checks every package against that bundle before staging. The bundle covers the listed files only. Container images have a separate build process.
+
 #### Verifying Linux binaries
 
 The four Linux archives (`linux-x86_64-gnu`, `linux-x86_64-musl`, `linux-aarch64-gnu`, `linux-aarch64-musl`) are GPG-signed with a detached binary signature published alongside each archive as `<archive>.sig`. To verify, import the Cloudsmith CLI release public key (`cloudsmith-cli-release-key.asc`, attached to each GitHub release) and check the signature:
