@@ -1049,3 +1049,30 @@ def test_refresh_invalidates_unwritable_cache(
     assert docker.exists() is not can_remove
     assert ("may still authorize removed registries" in caplog.text) is not can_remove
     assert read_cache(get_cache_path("acme", API_HOST)) == []
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "first,second", [("a.b", "a_b"), ("Acme", "acme"), ("a/b", "a:b")]
+)
+def test_domain_cache_and_lock_use_exact_workspace_name(first, second):
+    ordinary = get_cache_path(first, API_HOST)
+    docker = get_cache_path(first, API_HOST, require_verified=True)
+    other = get_cache_path(second, API_HOST)
+    other_docker = get_cache_path(second, API_HOST, require_verified=True)
+    write_cache(docker, first, [_server_domain("private.example", "NATIVE_DOCKER")])
+    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    assert not get_format_domains(
+        second, BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    assert read_cache(other) is None
+    write_cache(other, second, [])
+    assert get_format_domains(
+        first, BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["private.example"]
+    assert ordinary.name != other.name and docker.name != other_docker.name
+    assert {path.stem for path in ordinary.parent.glob("*.lock")} == {
+        ordinary.stem,
+        other.stem,
+    }
+    assert docker.name == f"{ordinary.stem}.docker.json"

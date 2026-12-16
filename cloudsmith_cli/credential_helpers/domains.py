@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-# Older entries do not persist revocations across ordinary refreshes.
-CACHE_FORMAT_VERSION = 7
+# Older versions can conflate distinct Workspace names on disk.
+CACHE_FORMAT_VERSION = 8
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -278,7 +278,10 @@ def get_cache_path(
 ) -> Path:
     """Keep strictly verified Docker entries separate from ordinary lookups."""
     suffix = ".docker.json" if require_verified else ".json"
-    return get_cache_dir(api_host) / f"{_safe_name(workspace)}{suffix}"
+    # Both cache variants and their shared lock use the same exact slug.
+    # Sanitized names collide, especially on case-insensitive filesystems.
+    key = hashlib.sha256(workspace.encode("utf-8")).hexdigest()
+    return get_cache_dir(api_host) / f"{key}{suffix}"
 
 
 def is_cache_valid(cache_path: Path) -> bool:
