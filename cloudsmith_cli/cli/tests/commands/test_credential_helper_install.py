@@ -54,8 +54,10 @@ def runner():
 
 
 @pytest.fixture(autouse=True)
-def clear_cloudsmith_env(monkeypatch):
-    """Keep the CLOUDSMITH_* settings of the developer shell out of the installs."""
+def clear_cloudsmith_env(monkeypatch, tmp_path):
+    """Isolate installs from the shell and any existing default launcher."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
     for name in [name for name in os.environ if name.startswith("CLOUDSMITH_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv(telemetry.NO_TELEMETRY_ENV, "1")
@@ -1515,7 +1517,10 @@ def test_docker_explicit_paths_without_a_home(tmp_path, monkeypatch):
 
 @pytest.mark.windows
 @pytest.mark.parametrize("malformed", [False, True])
-def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch, malformed):
+@pytest.mark.parametrize("uninstall_path", ["original", "neither", "old"])
+def test_docker_upgrade_to_an_earlier_path_directory(
+    tmp_path, monkeypatch, malformed, uninstall_path
+):
     """The future launcher wins on PATH, but cannot be uninstalled before it exists."""
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
@@ -1532,6 +1537,8 @@ def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch, malf
     name = _launcher_filename("docker-credential-cloudsmith", windows=os.name == "nt")
     assert Path(status["launcher"]) == target / name
     old_launcher = old / name
+    if uninstall_path != "original":
+        monkeypatch.setenv("PATH", str(old if uninstall_path == "old" else tmp_path))
     config_path = tmp_path / ".docker" / "config.json"
     if malformed:
         config_path.write_text("{")
@@ -3474,3 +3481,51 @@ def test_uncommitted_discovery_cannot_supply_docker_credentials_or_mappings(
     assert json.loads(config.read_text())["credHelpers"] == {
         installer.DEFAULT_HOST: "cloudsmith"
     }
+
+
+@pytest.mark.windows
+def test_off_path_scoped_default_retains_mappings_until_last_uninstall(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    config = tmp_path / ".docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    old, default = tmp_path / "old", resolve_bin_dir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    installer.install(bin_dir=str(default), discover=False, launcher_env=settings)
+    [launcher] = _bin_entries(default)
+    old.mkdir()
+    (old / launcher.name).write_bytes(launcher.read_bytes())
+    original = config.read_bytes()
+    with pytest.raises(HelperScopeConflict):
+        installer.uninstall(bin_dir=str(old), workspace="acme")
+    for dry_run in (True, False):
+        actions = installer.uninstall(bin_dir=str(old), profile="acme", dry_run=dry_run)
+        assert any(str(launcher) in a and "credHelpers" in a for a in actions)
+        assert (old / launcher.name).exists() is dry_run
+        assert launcher.exists()
+        assert config.read_bytes() == original
+    installer.uninstall(profile="acme")
+    assert not launcher.exists()
+    assert not json.loads(config.read_text()).get("credHelpers")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink")
+def test_off_path_default_link_still_needs_its_target(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    config = tmp_path / ".docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    old, default = tmp_path / "old", resolve_bin_dir()
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(old), discover=False)
+    [launcher] = _bin_entries(old)
+    default.mkdir(parents=True)
+    (default / launcher.name).symlink_to(launcher)
+    original = config.read_bytes()
+    with pytest.raises(HelperScopeConflict, match="links to"):
+        installer.uninstall(bin_dir=str(old))
+    assert launcher.exists()
+    assert config.read_bytes() == original

@@ -408,8 +408,10 @@ def _check_scope_of_name(
     except RuntimeError:
         # Path.home() is unavailable for some container users.
         default_dir = None
+    default = None
     if default_dir is not None and default_dir != target_dir:
-        _check_scope(_launcher_path(default_dir, helper), scope)
+        default = _launcher_path(default_dir, helper)
+        _check_scope(default, scope)
 
     on_path = _launcher_on_path(helper)
     # Replacing a launcher replaces the directory entry, even for a symlink.
@@ -426,6 +428,21 @@ def _check_scope_of_name(
             f"Use --bin-dir {_shell_quote(str(on_path.parent))} to manage that "
             "launcher, or update PATH first."
         )
+
+    # Docker Desktop may still use the matching default launcher after
+    # an upgrade, even if neither directory is on this shell's PATH.
+    if (
+        allow_shadowed
+        and default is not None
+        and _is_launcher(default)
+        and (not target_dir.exists() or not default.parent.samefile(target_dir))
+    ):
+        if default.resolve() == target:
+            raise HelperScopeConflict(
+                f"The default launcher {default} links to {target}. "
+                "Remove the link before removing its target with --bin-dir."
+            )
+        return default
 
     # Docker Desktop can have a different PATH. A scoped mapping alone does
     # not tell us whether the name belongs to a profile or a Workspace.
