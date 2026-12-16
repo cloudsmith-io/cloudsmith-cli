@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import stat
 import time
 from unittest.mock import patch
 
@@ -677,7 +679,13 @@ def test_is_cloudsmith_domain(
     )
 
     if cached_domains is not None:
-        write_cache(get_cache_path(org, API_HOST), org, cached_domains)
+        write_cache(
+            get_cache_path(
+                org, API_HOST, require_verified=backend_kind == BackendKind.DOCKER
+            ),
+            org,
+            cached_domains,
+        )
 
     kwargs = {
         "credential": CredentialResult(api_key="k_abc", source_name="test"),
@@ -733,7 +741,7 @@ def test_get_credentials_refuses_npm_custom_domain(tmp_path, monkeypatch):
     monkeypatch.setenv("CLOUDSMITH_ORG", "acme")
 
     write_cache(
-        get_cache_path("acme", API_HOST),
+        get_cache_path("acme", API_HOST, require_verified=True),
         "acme",
         [_server_domain("npm.acme.com", "NATIVE_NPM")],
     )
@@ -744,3 +752,90 @@ def test_get_credentials_refuses_npm_custom_domain(tmp_path, monkeypatch):
     )
 
     assert result is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+def test_domain_cache_creates_private_directories(tmp_path, monkeypatch):
+    from ....credential_helpers import domains
+
+    config = tmp_path / "new" / "config"
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(config))
+    old_mask = os.umask(0o002)
+    try:
+        path = get_cache_path("acme", API_HOST)
+        write_cache(path, "acme", [])
+    finally:
+        os.umask(old_mask)
+    assert read_cache(path) == []
+    for directory in path.parents:
+        if directory == tmp_path:
+            break
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+@pytest.mark.parametrize("level", ["config", "cache", "version", "host", "file"])
+def test_domain_cache_rejects_writable_paths(tmp_path, level):
+    path = get_cache_path("acme", API_HOST)
+    write_cache(path, "acme", [_server_domain("untrusted.example", "NATIVE_DOCKER")])
+    target = dict(zip(("host", "version", "cache", "config"), path.parents))
+    target["file"] = path
+    unsafe = target[level]
+    unsafe.chmod(unsafe.stat().st_mode | stat.S_IWGRP)
+    before = path.read_bytes()
+    assert read_cache(path) is None
+    assert not read_all_cached_domains(API_HOST)
+    write_cache(path, "acme", [])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+@pytest.mark.parametrize("directory", [True, False])
+def test_domain_cache_does_not_follow_symlinks(tmp_path, directory):
+    path = get_cache_path("acme", API_HOST)
+    write_cache(path, "acme", [_server_domain("untrusted.example", "NATIVE_DOCKER")])
+    target = path.parent if directory else path
+    moved = target.rename(tmp_path / "moved")
+    target.symlink_to(moved, target_is_directory=directory)
+    assert read_cache(path) is None
+    assert not read_all_cached_domains(API_HOST)
+    write_cache(path, "acme", [])
+    assert target.is_symlink()
+    assert "untrusted.example" in path.read_text()
+
+
+def test_docker_only_trusts_strict_domain_lookups(monkeypatch):
+    calls = []
+
+    def lookup(workspace, *, credential, require_strict=False):
+        calls.append(require_strict)
+        name = "strict.example" if require_strict else "ordinary.example"
+        return [
+            _server_domain(name, "NATIVE_DOCKER"),
+            _server_domain("npm.example", "NATIVE_NPM"),
+        ]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    assert get_format_domains("acme", BackendKind.NPM, api_host=API_HOST) == [
+        "npm.example"
+    ]
+    assert (
+        get_format_domains(
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            tls={"ssl_verify": False, "ssl_verify_strict": False},
+        )
+        == []
+    )
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "strict.example"
+    ]
+    assert get_format_domains(
+        "acme", BackendKind.NPM, api_host=API_HOST, refresh=True
+    ) == ["npm.example"]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "strict.example"
+    ]
+    assert calls == [False, True, False]
+    assert len(read_all_cached_domains(API_HOST)) == 2

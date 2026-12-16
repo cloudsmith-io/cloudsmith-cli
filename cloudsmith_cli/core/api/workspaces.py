@@ -6,7 +6,9 @@ from ..session import create_strict_ssl_context
 from . import v2
 
 
-def list_domains(workspace: str, *, credential: CredentialResult | None) -> list[dict]:
+def list_domains(
+    workspace: str, *, credential: CredentialResult | None, require_strict: bool = False
+) -> list[dict]:
     """List the domains that serve a Workspace, most-preferred first.
 
     The list holds Cloudsmith-owned and custom domains. The endpoint pages
@@ -19,7 +21,7 @@ def list_domains(workspace: str, *, credential: CredentialResult | None) -> list
     session.max_redirects = 0
     # A later Docker invocation may trust this response on a different Python
     # version. Set the flag explicitly before the first connection is pooled.
-    if getattr(client.config, "ssl_verify_strict", True):
+    if require_strict:
         session.get_adapter("https://").ssl_context_factory = create_strict_ssl_context
     response = v2.request(client, "GET", "workspaces", workspace, "domains")
     domains = v2.response_json(response).get("results", [])

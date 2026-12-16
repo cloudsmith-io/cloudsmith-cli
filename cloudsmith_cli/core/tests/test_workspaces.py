@@ -130,20 +130,30 @@ def test_list_domains_rejects_redirects_on_every_page(redirect_page):
     assert len(httpretty.latest_requests()) == redirect_page
 
 
-@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize(
+    "strict,require_strict", [(True, True), (True, False), (False, False)]
+)
 @httpretty.activate(allow_net_connect=False)
-def test_domain_tls_does_not_depend_on_python_defaults(monkeypatch, strict):
+def test_domain_tls_does_not_depend_on_python_defaults(
+    monkeypatch, strict, require_strict
+):
     """Only strict lookups can populate the cache used for Docker credentials."""
     initialise_api(host=API_HOST, ssl_verify_strict=strict)
     client = workspaces.v2.get_client(CREDENTIAL)
     monkeypatch.setattr(workspaces.v2, "get_client", lambda credential: client)
     httpretty.register_uri(httpretty.GET, DOMAINS_URL, body='{"results": []}')
 
-    workspaces.list_domains("acme", credential=CREDENTIAL)
+    workspaces.list_domains(
+        "acme", credential=CREDENTIAL, require_strict=require_strict
+    )
 
     adapter = client.rest_client.session.get_adapter(DOMAINS_URL)
     request = requests.Request("GET", DOMAINS_URL).prepare()
     _, kwargs = adapter.build_connection_pool_key_attributes(request, verify=True)
+    if strict and not require_strict:
+        # Ordinary CLI calls retain the TLS defaults of the installed Python.
+        assert "ssl_context" not in kwargs
+        return
     context = kwargs["ssl_context"]
     assert bool(context.verify_flags & ssl.VERIFY_X509_STRICT) is strict
     assert context.verify_mode == ssl.CERT_REQUIRED

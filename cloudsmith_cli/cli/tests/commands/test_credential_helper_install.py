@@ -682,11 +682,13 @@ def test_docker_with_relaxed_tls_requires_verified_cached_domains(
 
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
     monkeypatch.setenv("CLOUDSMITH_API_KEY", "dummy-key")
-    monkeypatch.setattr(domains, "get_cache_path", lambda *_: tmp_path / "cache.json")
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    cache_path = domains.get_cache_path("acme", require_verified=True)
     default = cloudsmith_api.Configuration()
     lookups = []
 
-    def list_domains(workspace, *, credential):
+    def list_domains(workspace, *, credential, require_strict):
+        assert require_strict
         config = cloudsmith_api.Configuration()
         lookups.append(
             (workspace, config.verify_ssl, getattr(config, "ssl_verify_strict", None))
@@ -723,7 +725,7 @@ def test_docker_with_relaxed_tls_requires_verified_cached_domains(
     # Docker invokes the launcher in a fresh process.
     del OPTIONS.value
     cloudsmith_api.Configuration.set_default(default)
-    assert not (tmp_path / "cache.json").exists()
+    assert not cache_path.exists()
     launcher = next(_bin_entries(bin_dir))
     settings = parse_launcher_env(launcher.read_text(encoding="utf-8"))
     result = runner.invoke(
@@ -735,10 +737,10 @@ def test_docker_with_relaxed_tls_requires_verified_cached_domains(
     assert result.exit_code == 1, result.output
     assert "dummy-key" not in result.output
     assert lookups == []
-    assert not (tmp_path / "cache.json").exists()
+    assert not cache_path.exists()
 
     # A verified lookup allows both paths to reuse the trusted result.
-    domains.get_workspace_domains("acme")
+    domains.get_workspace_domains("acme", require_verified=True)
     assert lookups == [("acme", True, True)]
     del OPTIONS.value
     result = runner.invoke(
@@ -930,7 +932,9 @@ def test_docker_launcher_lifecycle(
     # Only the intended Workspace has a verified cache entry. The returned
     # key independently tells us which credentials profile the CLI read.
     domains.write_cache(
-        domains.get_cache_path(workspace, "https://api.cloudsmith.io"),
+        domains.get_cache_path(
+            workspace, "https://api.cloudsmith.io", require_verified=True
+        ),
         workspace,
         [
             {

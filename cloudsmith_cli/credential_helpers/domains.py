@@ -16,6 +16,8 @@ records as sent; bump ``CACHE_FORMAT_VERSION`` when that shape changes.
 import hashlib
 import json
 import logging
+import os
+import stat
 import sys
 import time
 from dataclasses import dataclass
@@ -34,7 +36,7 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
 # Older entries may have been written without strict X.509 validation.
-CACHE_FORMAT_VERSION = 5
+CACHE_FORMAT_VERSION = 6
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -187,35 +189,86 @@ def _cache_dir_name(api_host: str | None) -> str:
     return f"{_safe_name(urlparse(api_base).hostname or 'default')}-{digest}"
 
 
-def get_cache_dir(api_host: str | None = None) -> Path:
-    """
-    Get the domain cache directory for an API host, creating it where possible.
+def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
+    """Check each ancestor before descending, including the config directory."""
+    try:
+        if os.name == "nt":
+            if create:
+                path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return path.is_dir()
 
-    ``None`` names the SDK's default API host. A directory that cannot be
-    created is not an error: every read path then resolves to a miss, and
-    :func:`write_cache` already degrades on ``OSError``.
-    """
+        uid = os.geteuid()
+        path = path.absolute()
+        for directory in (*reversed(path.parents), path):
+            try:
+                info = directory.lstat()
+            except FileNotFoundError:
+                if not create:
+                    return False
+                directory.mkdir(mode=0o700, exist_ok=True)
+                info = directory.lstat()
+            # macOS places temporary user directories under /var and /tmp,
+            # both root-owned links into /private.
+            if (
+                sys.platform == "darwin"
+                and directory in (Path("/var"), Path("/tmp"))
+                and info.st_uid == 0
+                and stat.S_ISLNK(info.st_mode)
+            ):
+                if not _safe_cache_dir(directory.resolve(strict=True)):
+                    return False
+                continue
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, uid):
+                return False
+            # A sticky system temp directory protects its owned children.
+            if info.st_mode & 0o022 and not (
+                info.st_uid == 0 and info.st_mode & stat.S_ISVTX and directory != path
+            ):
+                return False
+        return True
+    except (OSError, RuntimeError) as exc:
+        logger.debug("Cannot use domain cache directory %s: %s", path, exc)
+        return False
+
+
+def _safe_cache_file(path: Path, *, allow_missing: bool = False) -> bool:
+    """Reject links, special files and entries another user can replace or edit."""
+    if not _safe_cache_dir(path.parent):
+        return False
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return allow_missing
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and (
+        os.name == "nt" or (info.st_uid == os.geteuid() and not info.st_mode & 0o022)
+    )
+
+
+def get_cache_dir(api_host: str | None = None) -> Path:
+    """Get the API host's cache directory, creating it privately where possible."""
     cache_dir = (
         Path(get_default_config_path())
         / "domains_cache"
         / f"v{CACHE_FORMAT_VERSION}"
         / _cache_dir_name(api_host)
     )
-    try:
-        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    except OSError as exc:
-        logger.debug("Could not create cache directory %s: %s", cache_dir, exc)
+    _safe_cache_dir(cache_dir, create=True)
     return cache_dir
 
 
-def get_cache_path(workspace: str, api_host: str | None = None) -> Path:
-    """Get the cache file path for a Workspace's domains on an API host."""
-    return get_cache_dir(api_host) / f"{_safe_name(workspace)}.json"
+def get_cache_path(
+    workspace: str, api_host: str | None = None, *, require_verified: bool = False
+) -> Path:
+    """Keep strictly verified Docker entries separate from ordinary lookups."""
+    suffix = ".docker.json" if require_verified else ".json"
+    return get_cache_dir(api_host) / f"{_safe_name(workspace)}{suffix}"
 
 
 def is_cache_valid(cache_path: Path) -> bool:
     """Check if a cache file exists and has not expired."""
-    if not cache_path.exists():
+    if not _safe_cache_file(cache_path):
         return False
 
     try:
@@ -269,8 +322,15 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
     skipped rather than reported.
     """
     records: list[WorkspaceDomain] = []
-    for cache_path in sorted(get_cache_dir(api_host).glob("*.json")):
-        cached = read_cache(cache_path)
+    directory = get_cache_dir(api_host)
+    if not _safe_cache_dir(directory):
+        return []
+    # List each Workspace once, including those only Docker has fetched.
+    names = {path.name.partition(".")[0] for path in directory.glob("*.json")}
+    for name in sorted(names):
+        cached = read_cache(directory / f"{name}.json")
+        if cached is None:
+            cached = read_cache(directory / f"{name}.docker.json")
         if cached:
             records.extend(cached)
     return records
@@ -278,6 +338,8 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
 
 def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
     """Write a Workspace's domain records, as the server sent them, to the cache."""
+    if not _safe_cache_file(cache_path, allow_missing=True):
+        return
     data = {
         "format_version": CACHE_FORMAT_VERSION,
         "workspace": workspace,
@@ -316,7 +378,8 @@ def get_workspace_domains(
     """
     Fetch the domains that serve a Cloudsmith Workspace, most-preferred first.
 
-    Results fetched with full certificate verification are cached for 7 days.
+    Verified HTTPS results are cached for 7 days. Docker uses a separate
+    cache populated only by requests with explicit strict X.509 validation.
 
     Args:
         workspace: Workspace slug
@@ -352,7 +415,7 @@ def get_workspace_domains(
         Helpers degrade rather than break the tool wrapping them; pass
         ``strict=True`` to fail loudly instead.
     """
-    cache_path = get_cache_path(workspace, api_host)
+    cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
     cached = None if refresh else read_cache(cache_path)
     if cached is not None:
         logger.debug("Using cached domains for %s", workspace)
@@ -387,7 +450,9 @@ def get_workspace_domains(
         return []
 
     try:
-        payload = list_domains(workspace, credential=credential)
+        payload = list_domains(
+            workspace, credential=credential, require_strict=require_verified
+        )
     except ApiException as exc:
         if strict:
             raise
