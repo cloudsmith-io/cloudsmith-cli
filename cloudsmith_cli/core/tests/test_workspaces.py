@@ -107,3 +107,22 @@ def test_list_domains_does_not_send_credentials_to_another_origin():
         workspaces.list_domains("acme", credential=CREDENTIAL)
 
     assert len(httpretty.latest_requests()) == 1
+
+
+@pytest.mark.parametrize("redirect_page", [1, 2])
+@httpretty.activate(allow_net_connect=False)
+def test_list_domains_rejects_redirects_on_every_page(redirect_page):
+    """No page may redirect domain discovery to an unverified endpoint."""
+
+    def _respond(request, uri, headers):
+        if redirect_page == 2 and "page=2" not in uri:
+            headers["Link"] = f'<{DOMAINS_URL}?page=2>; rel="next"'
+            return 200, headers, json.dumps({"results": [_domain("dl.example.com")]})
+        headers["Location"] = "http://api.example.com/unverified/"
+        return 302, headers, ""
+
+    httpretty.register_uri(httpretty.GET, DOMAINS_URL, body=_respond)
+    with pytest.raises(ApiException):
+        workspaces.list_domains("acme", credential=CREDENTIAL)
+
+    assert len(httpretty.latest_requests()) == redirect_page

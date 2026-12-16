@@ -12,6 +12,9 @@ def list_domains(workspace: str, *, credential: CredentialResult | None) -> list
     with a ``Link`` header, so this follows each ``next`` link to the end.
     """
     client = v2.get_client(credential)
+    # These hosts may receive credentials. Never follow a redirect (including
+    # a downgrade to HTTP) on the first page or any subsequent page.
+    client.rest_client.session.max_redirects = 0
     response = v2.request(client, "GET", "workspaces", workspace, "domains")
     domains = v2.response_json(response).get("results", [])
 

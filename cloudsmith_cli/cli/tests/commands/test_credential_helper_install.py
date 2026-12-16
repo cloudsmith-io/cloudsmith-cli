@@ -899,6 +899,7 @@ def test_docker_rechecks_scope_after_domain_discovery(tmp_path, monkeypatch):
     assert config["credHelpers"] == {installer.DEFAULT_HOST: "cloudsmith-acme"}
 
 
+@pytest.mark.windows
 def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
     """Both operations hold the same process lock while committing Docker config."""
     from ....credential_helpers.docker import installer as docker
@@ -906,6 +907,8 @@ def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    other_temp = tmp_path / "other-temp"
+    other_temp.mkdir()
     merge = docker.merge_config_file
     attempts = []
 
@@ -933,6 +936,10 @@ for config, target, helper in [
 """,
                 str(tmp_path),
             ],
+            env={
+                **os.environ,
+                **dict.fromkeys(("TMP", "TEMP", "TMPDIR"), str(other_temp)),
+            },
             capture_output=True,
             text=True,
             timeout=15,

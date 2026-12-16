@@ -15,9 +15,10 @@ import os
 import re
 import shlex
 import shutil
+import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory, gettempdir
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ...core.cache_utils import merge_config_file
@@ -40,22 +41,75 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _helper_lock_path(helper: str) -> Path:
-    """Give each user a shared lock for a helper name, independent of both directories."""
+def _user_lock_dir() -> Path:
+    """Use the OS-managed user directory, independent of shell temp settings."""
     if os.name == "nt":
-        # Windows provides a per-user temporary directory.
-        directory = Path(gettempdir()) / "cloudsmith-docker"
-        directory.mkdir(exist_ok=True)
-    else:
-        # Keep the location stable across shells with different TMPDIR values.
-        # Never use a symlink or a directory controlled by another user.
-        uid = os.geteuid()
-        directory = Path("/tmp") / f"cloudsmith-docker-{uid}"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        info = directory.lstat()
-        if directory.is_symlink() or info.st_uid != uid or info.st_mode & 0o077:
-            raise OSError(f"Unsafe Docker helper lock directory: {directory}")
-    return directory / (hashlib.sha256(helper.encode()).hexdigest() + ".lock")
+        import ctypes
+
+        # CSIDL_LOCAL_APPDATA, even if TEMP or USERPROFILE was overridden.
+        path = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001C, None, 0, path):
+            raise OSError("Unable to locate the local application data directory.")
+        return Path(path.value) / "Cloudsmith" / "Locks"
+
+    if sys.platform == "darwin":
+        import subprocess
+
+        result = subprocess.run(
+            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode or not result.stdout.startswith("/"):
+            raise OSError("Unable to locate the per-user temporary directory.")
+        return Path(result.stdout.strip()) / "cloudsmith-docker"
+
+    # Other Unix systems with a private runtime directory.
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.geteuid()}")
+    info = runtime.lstat()
+    if not runtime.is_dir() or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise OSError(f"Unsafe runtime directory: {runtime}")
+    return runtime / "cloudsmith-docker"
+
+
+@contextmanager
+def _helper_lock(helper: str, timeout: float):
+    """Serialize a name even across different Docker configs and bin directories."""
+    name = hashlib.sha256(helper.encode()).hexdigest()
+    if sys.platform == "linux":
+        import errno
+        import socket
+        import time
+
+        # Abstract sockets need no writable home or runtime directory (e.g.
+        # in containers). Closing the descriptor releases the name on exit.
+        address = f"\0cloudsmith-docker-{os.geteuid()}-{name}"
+        deadline = time.monotonic() + timeout
+        with socket.socket(socket.AF_UNIX) as lock:
+            while True:
+                try:
+                    lock.bind(address)
+                    break
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            "Docker helper is busy. Retry later."
+                        ) from exc
+                    time.sleep(0.05)
+            yield
+        return
+
+    from filelock import FileLock
+
+    directory = _user_lock_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with FileLock(
+        directory / f"{name}.lock", timeout=timeout, mode=0o600, preserve_lock_file=True
+    ):
+        yield
 
 
 @contextmanager
@@ -82,14 +136,7 @@ def _docker_locks(
     with ExitStack() as stack:
         # Two installs can share only a name on PATH. The second must see
         # the first launcher when it rechecks the scope.
-        stack.enter_context(
-            FileLock(
-                _helper_lock_path(helper),
-                timeout=timeout,
-                mode=0o600,
-                preserve_lock_file=True,
-            )
-        )
+        stack.enter_context(_helper_lock(helper, timeout))
         for directory in sorted(directories):
             if create:
                 directory.mkdir(
