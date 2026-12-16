@@ -431,6 +431,32 @@ def test_get_workspace_domains_bearer_credential_sends_authorization_header(
     assert headers.get("X-Api-Key") is None
 
 
+@pytest.mark.parametrize(
+    "host,verify,strict",
+    [
+        (API_HOST, False, True),
+        (API_HOST, True, False),
+        ("http://api.example.com", True, True),
+    ],
+)
+def test_domain_cache_requires_verified_transport(
+    tmp_path, monkeypatch, host, verify, strict
+):
+    """The preconfigured client used by domains list follows the same cache policy."""
+    monkeypatch.setattr(
+        "cloudsmith_cli.credential_helpers.domains.get_default_config_path",
+        lambda: str(tmp_path),
+    )
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: [_server_domain("docker.acme.com", "NATIVE_DOCKER")],
+    )
+    initialise_api(host=host, ssl_verify=verify, ssl_verify_strict=strict)
+    result = get_workspace_domains("acme", api_host=host, configure_api=False)
+    assert result[0].host == "docker.acme.com"
+    assert not get_cache_path("acme", host).exists()
+
+
 # ---------------------------------------------------------------------------
 # 7. get_workspace_domains — cache edge cases
 # ---------------------------------------------------------------------------

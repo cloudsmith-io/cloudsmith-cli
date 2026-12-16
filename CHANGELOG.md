@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   - The old order of credential sources was: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, a SAML session in the system keyring, OIDC auto-discovery.
   - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
   - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
-- `cloudsmith credential-helper install docker` now keeps the `CLOUDSMITH_*` settings of the install, such as the profile, Workspace and API host, in the launcher. Docker then gets the same credentials from Docker Desktop, an IDE or a new shell. The launcher never contains API keys, custom headers or the proxy URL. The install stops with an error when the API host contains credentials, a query or a fragment. An install with a profile or a Workspace writes its own helper, for example `docker-credential-cloudsmith-<profile>-<workspace>`. To remove it, run `cloudsmith credential-helper uninstall docker -P <profile> -w <workspace>`. An install without them writes `docker-credential-cloudsmith`, as before.
+- `cloudsmith credential-helper install docker` now keeps the `CLOUDSMITH_*` settings of the install, such as the profile, Workspace and API host, in the launcher. Docker then gets the same credentials from Docker Desktop, an IDE or a new shell. The launcher excludes API keys, custom headers, the proxy URL and the API host and proxy allowlists. Set any required allowlists in the environment where Docker runs. The install stops with an error when the API host contains credentials, a query or a fragment. An install with a profile or a Workspace writes its own helper, for example `docker-credential-cloudsmith-<profile>-<workspace>`. To remove it, run `cloudsmith credential-helper uninstall docker -P <profile> -w <workspace>`. An install without them writes `docker-credential-cloudsmith`, as before.
 
 ### Fixed
 
@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
 - A `-P` flag before the command, for example `cloudsmith -P meta whoami`, now overrides `CLOUDSMITH_PROFILE`. Before, the environment variable took precedence.
 - A `-P` flag after the command, for example `cloudsmith whoami -P work`, no longer uses a setting of the profile in `CLOUDSMITH_PROFILE` that the `work` profile and the `default` profile leave out, such as its API key.
+- The CLI now caches Workspace domains only after an HTTPS lookup with full certificate verification. The first lookup after upgrading refreshes the cache because older entries do not record how the server was verified.
 
 ## [1.32.2] - 2026-12-04
 

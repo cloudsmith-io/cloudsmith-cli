@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-CACHE_FORMAT_VERSION = 3
+# Older entries do not record whether the response passed certificate verification.
+CACHE_FORMAT_VERSION = 4
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -307,7 +308,7 @@ def get_workspace_domains(
     """
     Fetch the domains that serve a Cloudsmith Workspace, most-preferred first.
 
-    Results are cached on the filesystem for 7 days to avoid excessive API calls.
+    Results fetched with full certificate verification are cached for 7 days.
 
     Args:
         workspace: Workspace slug
@@ -354,7 +355,11 @@ def get_workspace_domains(
     from ..core.api.workspaces import list_domains
 
     if configure_api:
-        initialise_api(host=api_host, credential=credential, **(tls or {}))
+        config = initialise_api(host=api_host, credential=credential, **(tls or {}))
+    else:
+        from cloudsmith_api import Configuration
+
+        config = Configuration()
 
     try:
         payload = list_domains(workspace, credential=credential)
@@ -367,7 +372,14 @@ def get_workspace_domains(
     records = _domains_from_payload(payload, workspace)
 
     logger.debug("Fetched %d domains for %s", len(records), workspace)
-    write_cache(cache_path, workspace, payload)
+    # All helpers trust these hostnames when deciding where to send credentials.
+    # A caller that relaxed verification must not extend another caller's trust.
+    if (
+        urlparse(config.host).scheme == "https"
+        and config.verify_ssl
+        and getattr(config, "ssl_verify_strict", True)
+    ):
+        write_cache(cache_path, workspace, payload)
     return records
 
 

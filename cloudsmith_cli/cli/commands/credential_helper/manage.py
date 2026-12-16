@@ -198,7 +198,10 @@ def _terraform_proxy_next_steps(opts) -> list[str]:
 
 # Other users can read a launcher, so it never holds a secret.  A proxy URL can
 # hold credentials.  The colour settings are for the terminal of the install.
+# Trust exceptions for directory-relative config belong to the runtime environment.
 _NEVER_KEPT = (
+    "allowed_api_host_suffixes",
+    "allowed_proxy_suffixes",
     "api_key",
     "api_headers",
     "keyring_key",

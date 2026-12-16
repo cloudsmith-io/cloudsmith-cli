@@ -210,6 +210,8 @@ def test_install_passes_flag_and_environment_settings_to_the_launcher(
         ],
         env={
             "CLOUDSMITH_API_KEY": "k_secret",
+            "CLOUDSMITH_ALLOWED_API_HOST_SUFFIXES": "example.com",
+            "CLOUDSMITH_ALLOWED_PROXY_SUFFIXES": "example.com",
             "CLOUDSMITH_API_HEADERS": "X-Secret=1",
             "CLOUDSMITH_COLOR": "never",
             "CLOUDSMITH_FORCE_COLOR": "1",
@@ -655,10 +657,11 @@ def test_docker_domain_lookups_use_installed_tls_settings(
         ],
     )
     assert result.exit_code == 0, result.output
-    # Docker invokes the launcher in a fresh process after the cache expires.
+    # Docker invokes the launcher in a fresh process. A lookup with relaxed
+    # TLS settings must not have populated the shared cache.
     del OPTIONS.value
     cloudsmith_api.Configuration.set_default(default)
-    (tmp_path / "cache.json").unlink()
+    assert not (tmp_path / "cache.json").exists()
     launcher = next(_bin_entries(bin_dir))
     settings = parse_launcher_env(launcher.read_text(encoding="utf-8"))
     result = runner.invoke(
@@ -669,6 +672,12 @@ def test_docker_domain_lookups_use_installed_tls_settings(
     )
     assert result.exit_code == 0, result.output
     assert lookups == [("acme", verify, strict)] * 2
+    assert not (tmp_path / "cache.json").exists()
+
+    # A verified lookup must consult the server before trusting the domain.
+    domains.get_workspace_domains("acme")
+    assert lookups[-1] == ("acme", True, True)
+    assert (tmp_path / "cache.json").exists()
 
 
 def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(
@@ -986,6 +995,26 @@ def test_docker_custom_paths_need_no_writable_home(tmp_path, monkeypatch):
     assert not home.exists()
 
 
+def test_docker_explicit_paths_without_a_home(tmp_path, monkeypatch):
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", staticmethod(no_home))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    with pytest.raises(HelperScopeConflict):
+        installer.uninstall(bin_dir=str(bin_dir), workspace="acme")
+    installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+    assert not list(_bin_entries(bin_dir))
+
+
 def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):
     """The future launcher wins on PATH, but cannot be uninstalled before it exists."""
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
@@ -1001,7 +1030,16 @@ def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):
     installer.install(discover=False)
     [status] = installer.statuses()
     assert status["launcher"] == str(target / "docker-credential-cloudsmith")
-    assert (old / "docker-credential-cloudsmith").exists()
+    old_launcher = old / "docker-credential-cloudsmith"
+    config_path = tmp_path / ".docker" / "config.json"
+    original = config_path.read_bytes()
+    preview = installer.uninstall(bin_dir=str(old), dry_run=True)
+    assert old_launcher.exists()
+    assert any("keep" in action and "credHelpers" in action for action in preview)
+    installer.uninstall(bin_dir=str(old))
+    assert not old_launcher.exists()
+    assert (target / "docker-credential-cloudsmith").exists()
+    assert config_path.read_bytes() == original
 
 
 def test_docker_uses_the_launcher_directory_on_path(tmp_path, monkeypatch):

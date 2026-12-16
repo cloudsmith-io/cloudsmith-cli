@@ -211,9 +211,14 @@ def _precedes_on_path(target_dir: Path, existing_dir: Path) -> bool:
 
 
 def _check_scope_of_name(
-    target_dir: Path, helper: str, scope: tuple[str | None, ...], *, installing: bool
-) -> None:
-    """Raise :class:`HelperScopeConflict` if another scope uses the name *helper*.
+    target_dir: Path,
+    helper: str,
+    scope: tuple[str | None, ...],
+    *,
+    installing: bool,
+    allow_shadowed: bool = False,
+) -> Path | None:
+    """Check ownership and return the active launcher when removing a shadowed copy.
 
     Docker finds the helper by its name on PATH, so a launcher in another
     directory also owns the name.  A file on PATH that is not a launcher, such
@@ -223,8 +228,12 @@ def _check_scope_of_name(
     _check_scope(target, scope)
     # Docker Desktop can still see a default launcher after it loses all
     # mappings or disappears from this shell's PATH.
-    default_dir = resolve_bin_dir()
-    if default_dir != target_dir:
+    try:
+        default_dir = resolve_bin_dir()
+    except RuntimeError:
+        # Path.home() is unavailable for some container users.
+        default_dir = None
+    if default_dir is not None and default_dir != target_dir:
         _check_scope(_launcher_path(default_dir, helper), scope)
 
     on_path = _launcher_on_path(helper)
@@ -233,7 +242,10 @@ def _check_scope_of_name(
         _check_scope(on_path, scope)
         # which() only sees launchers that exist before the install.
         if installing and _precedes_on_path(target_dir, on_path.parent):
-            return
+            return None
+        # A symlink on PATH that points at the selected file still needs it.
+        if allow_shadowed and _is_launcher(target) and on_path.resolve() != target:
+            return on_path
         raise HelperScopeConflict(
             f"Docker finds {on_path} on PATH instead of {target}. "
             f"Use --bin-dir {_shell_quote(str(on_path.parent))} to manage that "
@@ -253,18 +265,22 @@ def _check_scope_of_name(
             "of the existing launcher. If the launcher was deleted, remove its "
             "stale credHelpers entries before reinstalling."
         )
+    return None
+
+
+def _is_launcher(path: Path) -> bool:
+    """Return whether the file runs the Docker helper, ignoring version manager shims."""
+    try:
+        return " credential-helper docker" in path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _launcher_on_path(helper: str) -> Path | None:
-    """Find the Docker launcher, ignoring unrelated version manager shims."""
+    """Find the Docker launcher that the current shell would run."""
     executable = shutil.which(_launcher_name(helper))
-    if executable:
-        path = Path(executable)
-        try:
-            if " credential-helper docker" in path.read_text(encoding="utf-8"):
-                return path
-        except (OSError, UnicodeDecodeError):
-            return None
+    if executable and _is_launcher(Path(executable)):
+        return Path(executable)
     return None
 
 
@@ -582,8 +598,17 @@ class DockerInstaller:
         actions: list[str] = []
         launcher_path = _launcher_path(target_dir, helper)
 
+        def active_launcher():
+            return _check_scope_of_name(
+                target_dir,
+                helper,
+                scope,
+                installing=False,
+                allow_shadowed=bin_dir is not None,
+            )
+
         if dry_run:
-            _check_scope_of_name(target_dir, helper, scope, installing=False)
+            active = active_launcher()
             if launcher_path.exists():
                 actions.append(f"would remove launcher {launcher_path}")
             else:
@@ -591,6 +616,9 @@ class DockerInstaller:
                     f"launcher not found at {launcher_path} (nothing to remove)"
                 )
 
+            if active:
+                actions.append(f"would keep credHelpers entries for {active}")
+                return actions
             would_change = config_path.exists() and merge_config_file(
                 config_path, mutate, dry_run=True
             )
@@ -607,11 +635,12 @@ class DockerInstaller:
             config_locked,
             bin_locked,
         ):
-            _check_scope_of_name(target_dir, helper, scope, installing=False)
+            active = active_launcher()
             # Keep the launcher available until Docker stops referring to it.
             # If removal fails, uninstall can safely be retried.
             changed = (
-                config_locked
+                not active
+                and config_locked
                 and config_path.exists()
                 and merge_config_file(config_path, mutate)
             )
@@ -621,7 +650,9 @@ class DockerInstaller:
         else:
             actions.append(f"launcher not found at {launcher_path} (nothing to remove)")
 
-        if changed:
+        if active:
+            actions.append(f"kept credHelpers entries for {active}")
+        elif changed:
             actions.append(
                 f"removed credHelpers entries with value {helper!r} from {config_path}"
             )
