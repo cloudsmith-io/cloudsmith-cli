@@ -378,6 +378,24 @@ def _read_docker_cache(
     return records, []
 
 
+def _read_only_docker_cache(
+    path: Path,
+) -> tuple[list[WorkspaceDomain] | None, list[WorkspaceDomain]]:
+    """Use a stable pair on a read-only mount without taking the write lock.
+
+    Writers atomically replace each file. A revocation can change either file
+    without changing the snapshot ID, so compare the validated results of two
+    complete reads. Retry once after a change, then fail closed on churn.
+    """
+    previous = _read_docker_cache(path)
+    for _ in range(2):
+        current = _read_docker_cache(path)
+        if current == previous:
+            return current
+        previous = current
+    return None, []
+
+
 def _revoke_removed_hosts(ordinary: Path, data: dict, *, prune: bool) -> None:
     """An ordinary listing can remove verified Docker hosts, never add them."""
     path = ordinary.with_suffix(".docker.json")
@@ -713,10 +731,11 @@ def _lookup_workspace_domains(
     with _workspace_lock(cache_path, optional=ordinary_refresh) as enabled:
         cached = None
         fallback = []
-        if enabled and not refresh:
+        if not refresh:
             if require_verified:
-                cached, fallback = _read_docker_cache(cache_path)
-            else:
+                read = _read_docker_cache if enabled else _read_only_docker_cache
+                cached, fallback = read(cache_path)
+            elif enabled:
                 cached = read_cache(cache_path)
         if cached is not None:
             logger.debug("Using cached domains for %s", workspace)

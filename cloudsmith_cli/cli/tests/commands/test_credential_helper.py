@@ -1322,3 +1322,79 @@ def test_failed_reservation_only_allows_verified_survivors(monkeypatch, prior):
         get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST)
         == expected[prior]
     )
+
+
+@pytest.mark.parametrize("state", ["warm", "revoked", "expired", "missing", "refresh"])
+def test_docker_read_only_cache_validates_both_files(monkeypatch, state):
+    import filelock
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    write_cache(
+        docker, "acme", [keep, _server_domain("removed.example", "NATIVE_DOCKER")]
+    )
+    if state == "revoked":
+        write_cache(ordinary, "acme", [keep])
+    elif state == "expired":
+        os.utime(docker, (0, 0))
+    elif state == "missing":
+        ordinary.unlink()
+
+    def read_only(*args, **kwargs):
+        raise PermissionError("read-only cache")
+
+    monkeypatch.setattr(filelock.FileLock, "acquire", read_only)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unreserved request"),
+    )
+    if state == "refresh":
+        with pytest.raises(domains.DomainRefreshError):
+            get_format_domains(
+                "acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True, strict=True
+            )
+        return
+    expected = {
+        "warm": ["keep.example", "removed.example"],
+        "revoked": ["keep.example"],
+    }
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST
+    ) == expected.get(state, [])
+
+
+def test_docker_read_only_cache_rechecks_concurrent_revocation(monkeypatch):
+    import filelock
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    write_cache(
+        docker, "acme", [keep, _server_domain("removed.example", "NATIVE_DOCKER")]
+    )
+    read = domains._read_cache_data
+    revoked = False
+
+    def read_only(*args, **kwargs):
+        raise PermissionError("read-only mount")
+
+    def read_then_revoke(path):
+        nonlocal revoked
+        data = read(path)
+        if path == ordinary and not revoked:
+            revoked = True
+            # A writer on a different mount records a revocation while the
+            # read-only client is still processing the old companion.
+            data_new = dict(data, revoked_hosts=["removed.example"])
+            domains.atomic_write_json(path, data_new)
+        return data
+
+    monkeypatch.setattr(filelock.FileLock, "acquire", read_only)
+    monkeypatch.setattr(domains, "_read_cache_data", read_then_revoke)
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "keep.example"
+    ]
+    assert revoked
