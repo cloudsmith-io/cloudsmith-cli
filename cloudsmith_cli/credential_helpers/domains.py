@@ -453,7 +453,7 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
 
 
 @contextmanager
-def _workspace_lock(cache_path: Path, *, fetch: bool = False):
+def _workspace_lock(cache_path: Path, *, fetch: bool = False, optional: bool = False):
     """Serialize cache updates, or elect one Docker caller to fill a cold cache."""
     from filelock import FileLock
 
@@ -469,7 +469,11 @@ def _workspace_lock(cache_path: Path, *, fetch: bool = False):
     try:
         lock.acquire()
     except TimeoutError:
-        # Never race another lookup by continuing without its lock.
+        # An ordinary listing can bypass the cache, but must never write
+        # without the lock.
+        if optional:
+            yield False
+            return
         raise
     except OSError as exc:
         logger.debug("Domain cache unavailable at %s: %s", lock_path, exc)
@@ -550,6 +554,15 @@ def _failed_refresh(strict: bool, reason: str) -> list[WorkspaceDomain]:
     return []
 
 
+def _uncached_listing(payload: list[dict], workspace: str) -> list[WorkspaceDomain]:
+    logger.warning(
+        "Warning: Could not update the domain cache. Showing live results. "
+        "Docker may still trust removed registries. Check cache permissions "
+        "and disk space, then retry with --refresh."
+    )
+    return _domains_from_payload(payload, workspace)
+
+
 class DomainVerificationRequired(Exception):
     """Docker lacks a verified cache entry and cannot make a verified request."""
 
@@ -585,7 +598,8 @@ def get_workspace_domains(
         api_host: Cloudsmith API host URL. Taken from the SDK configuration
             default when not provided.
         refresh: When ``True``, skip the cache read and always fetch from the API.
-            The fresh result is still written to the cache.
+            Saving the result is best effort for ordinary listings. A verified
+            Docker refresh also requires a successful cache update.
         require_verified: Only use verified cache entries or fetch over HTTPS
             with full certificate verification.
         strict: When ``True``, a failed lookup re-raises its ``ApiException``
@@ -695,7 +709,8 @@ def _lookup_workspace_domains(
     tls: DomainTLS | None,
 ) -> list[WorkspaceDomain]:
     ticket = cache_path.with_name(cache_path.name.partition(".")[0] + ".request")
-    with _workspace_lock(cache_path) as enabled:
+    ordinary_refresh = refresh and not require_verified
+    with _workspace_lock(cache_path, optional=ordinary_refresh) as enabled:
         cached = None
         fallback = []
         if enabled and not refresh:
@@ -736,7 +751,7 @@ def _lookup_workspace_domains(
             return []
 
         token = _begin_lookup(ticket) if enabled and verified else None
-        if refresh and verified and token is None:
+        if refresh and require_verified and token is None:
             return _failed_refresh(
                 strict,
                 "Could not reserve the update. Check domain cache permissions and disk space.",
@@ -761,9 +776,13 @@ def _lookup_workspace_domains(
         logger.debug("Failed to fetch domains for %s: HTTP %s", workspace, exc.status)
         return []
 
+    if ordinary_refresh and verified and token is None:
+        return _uncached_listing(payload, workspace)
     if token is not None:
-        with _workspace_lock(cache_path) as enabled:
+        with _workspace_lock(cache_path, optional=ordinary_refresh) as enabled:
             if not enabled:
+                if ordinary_refresh:
+                    return _uncached_listing(payload, workspace)
                 if refresh:
                     return _failed_refresh(
                         strict, "The domain cache became unavailable."
@@ -782,6 +801,8 @@ def _lookup_workspace_domains(
                 return read_cache(cache_path) or []
             published = _write_cache(cache_path, workspace, payload)
             if refresh and not published:
+                if ordinary_refresh:
+                    return _uncached_listing(payload, workspace)
                 return _failed_refresh(
                     strict,
                     "Could not save the domain cache. Check permissions and disk space.",

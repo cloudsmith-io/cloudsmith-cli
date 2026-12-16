@@ -44,10 +44,23 @@ def list_domains(
     if require_strict:
         session.get_adapter("https://").ssl_context_factory = create_strict_ssl_context
     response = v2.request(client, "GET", "workspaces", workspace, "domains")
-    domains = v2.response_json(response).get("results", [])
-
-    while next_url := response.response.links.get("next", {}).get("url"):
+    domains = []
+    while True:
+        try:
+            page = v2.response_json(response)
+        except ValueError as exc:
+            raise ApiException(
+                status=0, detail="Invalid JSON in domain listing."
+            ) from exc
+        results = page.get("results") if isinstance(page, dict) else None
+        # Only an explicit empty list can represent an empty page. Losing a
+        # page would revoke valid registries when the listing is cached.
+        if not isinstance(results, list) or not all(
+            isinstance(item, dict) for item in results
+        ):
+            raise ApiException(status=0, detail="Invalid results in domain listing.")
+        domains.extend(results)
+        next_url = response.response.links.get("next", {}).get("url")
+        if not next_url:
+            return domains
         response = v2.request_url(client, "GET", next_url)
-        domains.extend(v2.response_json(response).get("results", []))
-
-    return domains

@@ -1190,3 +1190,49 @@ def test_concurrent_docker_requests_share_a_cold_lookup(monkeypatch):
             release.set()
         assert first.result() == second.result() == ["cached.example"]
     assert not duplicate.is_set()
+
+
+@pytest.mark.parametrize("require_verified", [True, False])
+@pytest.mark.parametrize("bad_page", [1, 2])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{}",
+        "[]",
+        '{"results": null}',
+        '{"results": {}}',
+        '{"results": [null]}',
+        "invalid",
+    ],
+)
+@httpretty.activate(allow_net_connect=False)
+def test_incomplete_listing_preserves_both_caches(require_verified, bad_page, body):
+    """A malformed response on any page cannot revoke an existing registry."""
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("existing.example", "NATIVE_DOCKER")])
+    before = {p: p.read_bytes() for p in (docker, get_cache_path("acme", API_HOST))}
+    url = f"{API_HOST}/v2/workspaces/acme/domains/"
+
+    def respond(request, uri, headers):
+        if bad_page == 2 and "page=2" not in uri:
+            headers["Link"] = f'<{url}?page=2>; rel="next"'
+            return (
+                200,
+                headers,
+                json.dumps(
+                    {"results": [_server_domain("new.example", "NATIVE_DOCKER")]}
+                ),
+            )
+        return 200, headers, body
+
+    httpretty.register_uri(httpretty.GET, url, body=respond)
+    with pytest.raises(ApiException, match="domain listing"):
+        get_workspace_domains(
+            "acme",
+            api_host=API_HOST,
+            refresh=True,
+            strict=True,
+            require_verified=require_verified,
+        )
+    assert len(httpretty.latest_requests()) == bad_page
+    assert {p: p.read_bytes() for p in before} == before

@@ -455,3 +455,36 @@ def test_page_and_page_all_are_mutually_exclusive(runner, monkeypatch):
 
     assert result.exit_code != 0
     assert "--page-all" in result.output or "page-all" in result.output
+
+
+@pytest.mark.parametrize("failure", ["lock", "reservation", "publish", "timeout"])
+def test_refresh_returns_live_domains_when_cache_is_unwritable(
+    runner, monkeypatch, caplog, failure
+):
+    from ....credential_helpers import domains
+    from filelock import FileLock
+
+    def fail_lock(*args, **kwargs):
+        if failure == "timeout":
+            raise TimeoutError
+        raise PermissionError
+
+    if failure in ("lock", "timeout"):
+        monkeypatch.setattr(FileLock, "acquire", fail_lock)
+    elif failure == "reservation":
+        monkeypatch.setattr(domains, "_begin_lookup", lambda path: None)
+    else:
+        monkeypatch.setattr(domains, "_write_cache", lambda *args: False)
+    with patch(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        return_value=[_payload("live.example", "NATIVE_DOCKER")],
+    ) as lookup:
+        result = runner.invoke(
+            list_domains,
+            ["-w", "acme", "--refresh", *HERMETIC_ARGS],
+            catch_exceptions=False,
+        )
+    assert result.exit_code == 0, result.output
+    assert _hosts(result) == ["live.example"]
+    lookup.assert_called_once()
+    assert "Could not update the domain cache" in caplog.text
