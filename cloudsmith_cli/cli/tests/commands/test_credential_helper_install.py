@@ -910,13 +910,14 @@ from pathlib import Path
 import sys
 from cloudsmith_cli.credential_helpers.docker.installer import _docker_locks
 base = Path(sys.argv[1])
-for config, target in [
-    (base / ".docker", base / "other-bin"),
-    (base / "other-config", base / ".cloudsmith" / "bin"),
-    (base / "other-config", base / "other-bin"),
+for config, target, helper in [
+    (base / ".docker", base / "other-bin", "cloudsmith-other"),
+    (base / "other-config", base / ".cloudsmith" / "bin", "cloudsmith-other"),
+    (base / "other-config", base / "other-bin", "cloudsmith"),
+    (base / "other-config", base / "other-bin", "cloudsmith-other"),
 ]:
     try:
-        with _docker_locks(config, target, create=True, timeout=0):
+        with _docker_locks(config, target, helper, create=True, timeout=0):
             print("acquired")
     except TimeoutError:
         print("locked")
@@ -935,7 +936,7 @@ for config, target in [
     installer = DockerInstaller()
     installer.install(discover=False)
     installer.uninstall()
-    assert attempts == [["locked", "locked", "acquired"]] * 2
+    assert attempts == [["locked", "locked", "locked", "acquired"]] * 2
 
 
 def test_docker_checks_default_launcher_even_without_mappings(tmp_path, monkeypatch):

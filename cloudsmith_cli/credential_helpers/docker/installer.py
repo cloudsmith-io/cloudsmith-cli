@@ -8,6 +8,7 @@ registry hosts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ import shlex
 import shutil
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from typing import TYPE_CHECKING
 
 from ...core.cache_utils import merge_config_file
@@ -39,11 +40,34 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _helper_lock_path(helper: str) -> Path:
+    """Give each user a shared lock for a helper name, independent of both directories."""
+    if os.name == "nt":
+        # Windows provides a per-user temporary directory.
+        directory = Path(gettempdir()) / "cloudsmith-docker"
+        directory.mkdir(exist_ok=True)
+    else:
+        # Keep the location stable across shells with different TMPDIR values.
+        # Never use a symlink or a directory controlled by another user.
+        uid = os.geteuid()
+        directory = Path("/tmp") / f"cloudsmith-docker-{uid}"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if directory.is_symlink() or info.st_uid != uid or info.st_mode & 0o077:
+            raise OSError(f"Unsafe Docker helper lock directory: {directory}")
+    return directory / (hashlib.sha256(helper.encode()).hexdigest() + ".lock")
+
+
 @contextmanager
 def _docker_locks(
-    config_dir: Path, target_dir: Path, *, create: bool, timeout: float = 10
+    config_dir: Path,
+    target_dir: Path,
+    helper: str,
+    *,
+    create: bool,
+    timeout: float = 10,
 ):
-    """Lock both resources in canonical order, even when only one is shared.
+    """Lock the name first, then both directories in canonical order.
 
     Lock files stay alongside the files replaced by the installer so a rename
     cannot invalidate a lock. Uninstall skips missing directories and only
@@ -56,6 +80,16 @@ def _docker_locks(
     directories = {config_dir, target_dir}
     locked = set()
     with ExitStack() as stack:
+        # Two installs can share only a name on PATH. The second must see
+        # the first launcher when it rechecks the scope.
+        stack.enter_context(
+            FileLock(
+                _helper_lock_path(helper),
+                timeout=timeout,
+                mode=0o600,
+                preserve_lock_file=True,
+            )
+        )
         for directory in sorted(directories):
             if create:
                 directory.mkdir(
@@ -456,7 +490,7 @@ class DockerInstaller:
             return actions + replaced
 
         # Discovery can take long enough for another install to claim the name.
-        with _docker_locks(config_path.parent, target_dir, create=True):
+        with _docker_locks(config_path.parent, target_dir, helper, create=True):
             _check_scope_of_name(target_dir, helper, scope, installing=True)
             # Stage the executable beside its destination so Docker never reads a
             # partial launcher. Restore the previous one if config.json cannot be
@@ -569,7 +603,7 @@ class DockerInstaller:
                 actions.append(f"no credHelpers entries to remove from {config_path}")
             return actions
 
-        with _docker_locks(config_path.parent, target_dir, create=False) as (
+        with _docker_locks(config_path.parent, target_dir, helper, create=False) as (
             config_locked,
             bin_locked,
         ):
