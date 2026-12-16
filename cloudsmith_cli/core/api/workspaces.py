@@ -1,23 +1,43 @@
 # Copyright 2026 Cloudsmith Ltd
 """API - Workspace (v2) endpoints."""
 
+from urllib.parse import urlparse
+
 from ..credentials.models import CredentialResult
 from ..session import create_strict_ssl_context
 from . import v2
+from .exceptions import ApiException
 
 
 def list_domains(
-    workspace: str, *, credential: CredentialResult | None, require_strict: bool = False
+    workspace: str,
+    *,
+    credential: CredentialResult | None,
+    require_strict: bool = False,
+    config=None,
 ) -> list[dict]:
     """List the domains that serve a Workspace, most-preferred first.
 
     The list holds Cloudsmith-owned and custom domains. The endpoint pages
     with a ``Link`` header, so this follows each ``next`` link to the end.
     """
-    client = v2.get_client(credential)
+    client = v2.get_client(credential, config=config)
     # These hosts may receive credentials. Never follow a redirect (including
     # a downgrade to HTTP) on the first page or any subsequent page.
     session = client.rest_client.session
+    if config is not None and client.config.host != config.host:
+        raise ApiException(status=0, detail="Domain discovery API host changed.")
+    if (require_strict or client.config.verify_ssl) and not session.verify:
+        raise ApiException(
+            status=0, detail="Domain discovery requires certificate verification."
+        )
+    if require_strict and (
+        urlparse(client.config.host).scheme != "https"
+        or not getattr(client.config, "ssl_verify_strict", True)
+    ):
+        raise ApiException(
+            status=0, detail="Domain discovery requires strict HTTPS verification."
+        )
     session.max_redirects = 0
     # A later Docker invocation may trust this response on a different Python
     # version. Set the flag explicitly before the first connection is pooled.

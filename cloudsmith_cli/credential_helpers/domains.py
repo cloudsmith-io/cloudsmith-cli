@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-# Older versions can conflate distinct Workspace names on disk.
-CACHE_FORMAT_VERSION = 8
+# Each verified snapshot has an ID for revocations recorded in the ordinary file.
+CACHE_FORMAT_VERSION = 9
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -322,8 +322,16 @@ def _read_cache_data(cache_path: Path) -> dict | None:
         )
         return None
 
-    domains = data.get("domains")
-    if not isinstance(domains, list):
+    if not isinstance(data.get("domains"), list):
+        return None
+    if cache_path.name.endswith(".docker.json") and not isinstance(
+        data.get("snapshot"), str
+    ):
+        return None
+    revoked = data.get("revoked_hosts", [])
+    if not isinstance(revoked, list) or not all(
+        isinstance(host, str) for host in revoked
+    ):
         return None
 
     return data
@@ -345,35 +353,59 @@ def _read_docker_cache(
     if data is None:
         return None, []
     records = _domains_from_payload(data["domains"], data.get("workspace", ""))
-    if data.get("needs_refresh"):
-        return None, [d for d in records if d.backend_kind == BackendKind.DOCKER]
+    ordinary = _read_cache_data(path.with_suffix("").with_suffix(".json"))
+    if ordinary is None:
+        # A missing companion may have held a revocation that could not be
+        # written to the verified file. Require a live strict lookup.
+        return None, []
+    revoked = _revoked_hosts(ordinary, data)
+    if data.get("needs_refresh") or revoked:
+        return None, [
+            d
+            for d in records
+            if d.backend_kind == BackendKind.DOCKER and d.host.lower() not in revoked
+        ]
     return records, []
 
 
-def _revoke_removed_hosts(path: Path, workspace: str, payload: list[dict]) -> None:
-    """Ordinary results can remove a verified Docker host, never add one."""
+def _revoked_hosts(ordinary: dict, trusted: dict) -> set[str]:
+    """Revocations only apply to the strict snapshot they were recorded against."""
+    if ordinary.get("revoked_snapshot") != trusted.get("snapshot"):
+        return set()
+    return set(ordinary.get("revoked_hosts", []))
+
+
+def _revoke_removed_hosts(ordinary: Path, data: dict, *, prune: bool) -> None:
+    """An ordinary listing can remove verified Docker hosts, never add them."""
+    path = ordinary.with_suffix(".docker.json")
     trusted = _read_cache_data(path)
     if trusted is None:
         return
-    hosts = {
+    revoked = _revoked_hosts(_read_cache_data(ordinary) or {}, trusted)
+    workspace = data["workspace"]
+    current = {
         record.host.lower()
-        for record in _domains_from_payload(payload, workspace)
+        for record in _domains_from_payload(data["domains"], workspace)
         if record.backend_kind == BackendKind.DOCKER
     }
     retained = []
     for raw in trusted["domains"]:
         record = domain_from_payload(raw, workspace) if isinstance(raw, dict) else None
-        if (
-            record
-            and record.backend_kind == BackendKind.DOCKER
-            and record.host.lower() not in hosts
-        ):
-            continue
+        if record and record.backend_kind == BackendKind.DOCKER:
+            host = record.host.lower()
+            if host in revoked or host not in current:
+                revoked.add(host)
+                continue
         retained.append(raw)
-    if len(retained) != len(trusted["domains"]):
+    if not revoked:
+        return
+    # Carry revocations forward even when a write or unlink is denied. A
+    # subsequent ordinary listing must never re-authorize these hosts.
+    data["revoked_snapshot"] = trusted["snapshot"]
+    data["revoked_hosts"] = sorted(revoked)
+    if prune and len(retained) != len(trusted["domains"]):
         trusted["domains"] = retained
         trusted["needs_refresh"] = True
-        # The TTL uses mtime. Set it before publishing the replacement.
         _replace_or_invalidate(path, trusted, keep_expiry=True)
 
 
@@ -448,13 +480,14 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
 
 def _replace_or_invalidate(
     path: Path, data: dict, *, keep_expiry: bool = False
-) -> None:
+) -> bool:
     """Prefer a cache miss to an obsolete list of credential recipients."""
     if not _safe_cache_file(path, allow_missing=True):
-        return
+        return False
     try:
         modified = path.stat().st_mtime_ns if keep_expiry else None
         atomic_write_json(path, data, mtime_ns=modified)
+        return True
     except OSError as exc:
         logger.debug("Failed to write cache %s: %s", path, exc)
         try:
@@ -466,6 +499,7 @@ def _replace_or_invalidate(
                 "using credential helpers.",
                 path,
             )
+        return False
 
 
 def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
@@ -479,12 +513,14 @@ def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
     if cache_path.name.endswith(".docker.json"):
         # A strict response covers all formats. Update both files independently
         # so a failure replacing one cannot leave the other stale.
-        _replace_or_invalidate(cache_path, data)
-        cache_path = cache_path.with_suffix("").with_suffix(".json")
-    else:
-        _revoke_removed_hosts(
-            cache_path.with_suffix(".docker.json"), workspace, payload
+        published = _replace_or_invalidate(
+            cache_path, {**data, "snapshot": os.urandom(16).hex()}
         )
+        cache_path = cache_path.with_suffix("").with_suffix(".json")
+        if not published:
+            _revoke_removed_hosts(cache_path, data, prune=False)
+    else:
+        _revoke_removed_hosts(cache_path, data, prune=True)
     _replace_or_invalidate(cache_path, data)
 
 
@@ -550,6 +586,16 @@ def get_workspace_domains(
         Helpers degrade rather than break the tool wrapping them; pass
         ``strict=True`` to fail loudly instead.
     """
+    # Resolve the host once. A cache hit in a standalone helper still
+    # avoids importing the SDK, and an initialized caller keeps its headers.
+    config = None
+    if configure_api:
+        api_host = api_host or _default_api_host()
+    else:
+        from cloudsmith_api import Configuration
+
+        config = Configuration()
+        api_host = config.host
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
     # Hold the same lock from the read through the last API page and the
     # write, so a superseded response cannot be returned or published.
@@ -563,7 +609,7 @@ def get_workspace_domains(
                 refresh=refresh,
                 strict=strict,
                 require_verified=require_verified,
-                configure_api=configure_api,
+                config=config,
                 tls=tls,
             )
     except TimeoutError as exc:
@@ -585,7 +631,7 @@ def _lookup_workspace_domains(
     refresh: bool,
     strict: bool,
     require_verified: bool,
-    configure_api: bool,
+    config,
     tls: DomainTLS | None,
 ) -> list[WorkspaceDomain]:
     cached = None
@@ -605,12 +651,10 @@ def _lookup_workspace_domains(
     from ..core.api.init import initialise_api
     from ..core.api.workspaces import list_domains
 
-    if configure_api:
-        config = initialise_api(host=api_host, credential=credential, **(tls or {}))
-    else:
-        from cloudsmith_api import Configuration
-
-        config = Configuration()
+    if config is None:
+        config = initialise_api(
+            host=api_host, credential=credential, set_default=False, **(tls or {})
+        )
 
     # Docker uses the response to select credential recipients. Refuse an
     # unverified live request before sending any credentials to the API.
@@ -631,7 +675,10 @@ def _lookup_workspace_domains(
 
     try:
         payload = list_domains(
-            workspace, credential=credential, require_strict=require_verified
+            workspace,
+            credential=credential,
+            require_strict=require_verified,
+            config=config,
         )
     except ApiException as exc:
         if fallback and (exc.status == 0 or exc.status >= 500):

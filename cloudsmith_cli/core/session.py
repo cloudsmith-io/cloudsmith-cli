@@ -310,10 +310,13 @@ def create_requests_session(
     retry_after_budget=None,
     user_agent=None,
     headers=None,
+    *,
+    config=None,
 ):
     """Create a requests session that retries some errors."""
     # pylint: disable=too-many-branches
-    config = _sdk_configuration()
+    if config is None:
+        config = _sdk_configuration()
 
     if retries is None:
         retry_max = getattr(config, "error_retry_max", None)

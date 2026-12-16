@@ -807,7 +807,7 @@ def test_domain_cache_does_not_follow_symlinks(tmp_path, directory):
 def test_docker_only_trusts_strict_domain_lookups(monkeypatch):
     calls = []
 
-    def lookup(workspace, *, credential, require_strict=False):
+    def lookup(workspace, *, credential, config, require_strict=False):
         calls.append(require_strict)
         answer = [
             _server_domain("strict.example", "NATIVE_DOCKER"),
@@ -853,7 +853,7 @@ def test_newer_workspace_listing_can_revoke_but_cannot_grant_docker_access(
     os.utime(docker, (earlier, earlier))
     calls = []
 
-    def lookup(workspace, *, credential, require_strict):
+    def lookup(workspace, *, credential, config, require_strict):
         calls.append(require_strict)
         if require_strict:
             return [_server_domain("verified.example", "NATIVE_DOCKER")]
@@ -893,7 +893,7 @@ def test_docker_keeps_unchanged_verified_hosts_when_one_is_removed(monkeypatch, 
         get_cache_path("acme", API_HOST), "acme", listing("keep.example", "new.example")
     )
 
-    def lookup(workspace, *, credential, require_strict):
+    def lookup(workspace, *, credential, config, require_strict):
         assert require_strict and mode != "offline"
         if mode == "unavailable":
             raise ApiException(status=0)
@@ -932,7 +932,7 @@ def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
         "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
     ) == ["keep.example"]
 
-    def refresh(workspace, *, credential, require_strict):
+    def refresh(workspace, *, credential, config, require_strict):
         assert require_strict
         return [keep, revoked]
 
@@ -953,7 +953,7 @@ def test_domain_refresh_serializes_lookup_and_write(monkeypatch, second_is_docke
 
     started, release, waiting, newer = (Event() for _ in range(4))
 
-    def lookup(workspace, *, credential, require_strict):
+    def lookup(workspace, *, credential, config, require_strict):
         if not started.is_set():
             started.set()
             assert release.wait(5)
@@ -994,7 +994,7 @@ def test_strict_docker_refresh_also_updates_ordinary_domains(monkeypatch):
     write_cache(get_cache_path("acme", API_HOST), "acme", [old])
     calls = []
 
-    def lookup(workspace, *, credential, require_strict):
+    def lookup(workspace, *, credential, config, require_strict):
         calls.append(require_strict)
         return [_server_domain("new.example", "NATIVE_NPM")]
 
@@ -1049,6 +1049,21 @@ def test_refresh_invalidates_unwritable_cache(
     assert docker.exists() is not can_remove
     assert ("may still authorize removed registries" in caplog.text) is not can_remove
     assert read_cache(get_cache_path("acme", API_HOST)) == []
+    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    assert not get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    # An ordinary listing cannot undo the recorded revocation.
+    old = [_server_domain("old.example", "NATIVE_DOCKER")]
+    write_cache(get_cache_path("acme", API_HOST), "acme", old)
+    assert not get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    monkeypatch.setattr(domains, "atomic_write_json", write)
+    write_cache(docker, "acme", old)
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["old.example"]
 
 
 @pytest.mark.windows
@@ -1076,3 +1091,35 @@ def test_domain_cache_and_lock_use_exact_workspace_name(first, second):
         other.stem,
     }
     assert docker.name == f"{ordinary.stem}.docker.json"
+
+
+@pytest.mark.parametrize("configure", [True, False])
+@httpretty.activate(allow_net_connect=False)
+def test_domain_request_uses_the_config_that_selected_its_cache(monkeypatch, configure):
+    from ....core.api import workspaces
+
+    other = "https://other.example.com"
+    initialise_api(host=API_HOST)
+    original = workspaces.list_domains
+
+    def changed_defaults(*args, **kwargs):
+        # Another command configures the SDK before the domain request starts.
+        initialise_api(host=other, ssl_verify=False)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workspaces, "list_domains", changed_defaults)
+    for host in (API_HOST, other):
+        httpretty.register_uri(
+            httpretty.GET, f"{host}/v2/workspaces/acme/domains/", body='{"results": []}'
+        )
+    get_workspace_domains(
+        "acme",
+        api_host=API_HOST,
+        credential=CredentialResult(api_key="dummy", source_name="test"),
+        require_verified=True,
+        configure_api=configure,
+        strict=True,
+    )
+    assert httpretty.last_request().headers["Host"] == "api.cloudsmith.io"
+    assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []
+    assert read_cache(get_cache_path("acme", other, require_verified=True)) is None

@@ -140,7 +140,9 @@ def test_domain_tls_does_not_depend_on_python_defaults(
     """Only strict lookups can populate the cache used for Docker credentials."""
     initialise_api(host=API_HOST, ssl_verify_strict=strict)
     client = workspaces.v2.get_client(CREDENTIAL)
-    monkeypatch.setattr(workspaces.v2, "get_client", lambda credential: client)
+    monkeypatch.setattr(
+        workspaces.v2, "get_client", lambda credential, **kwargs: client
+    )
     httpretty.register_uri(httpretty.GET, DOMAINS_URL, body='{"results": []}')
 
     workspaces.list_domains(
@@ -158,3 +160,16 @@ def test_domain_tls_does_not_depend_on_python_defaults(
     assert bool(context.verify_flags & ssl.VERIFY_X509_STRICT) is strict
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
+
+
+def test_domain_request_rejects_unexpected_unverified_session(monkeypatch):
+    client = workspaces.v2.get_client(CREDENTIAL)
+    client.rest_client.session.verify = False
+    monkeypatch.setattr(workspaces.v2, "get_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        workspaces.v2,
+        "request",
+        lambda *args, **kwargs: pytest.fail("unverified request"),
+    )
+    with pytest.raises(ApiException):
+        workspaces.list_domains("acme", credential=CREDENTIAL, require_strict=True)

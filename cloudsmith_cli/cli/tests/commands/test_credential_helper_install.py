@@ -687,9 +687,8 @@ def test_docker_with_relaxed_tls_requires_verified_cached_domains(
     default = cloudsmith_api.Configuration()
     lookups = []
 
-    def list_domains(workspace, *, credential, require_strict):
+    def list_domains(workspace, *, credential, config, require_strict):
         assert require_strict
-        config = cloudsmith_api.Configuration()
         lookups.append(
             (workspace, config.verify_ssl, getattr(config, "ssl_verify_strict", None))
         )
