@@ -14,7 +14,7 @@ import os
 import re
 import shlex
 import shutil
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -39,18 +39,46 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _docker_lock(*, timeout: float = 10):
-    """Serialize all Docker helper changes for this user.
+@contextmanager
+def _docker_locks(
+    config_dir: Path, target_dir: Path, *, create: bool, timeout: float = 10
+):
+    """Lock both resources in canonical order, even when only one is shared.
 
-    Different --bin-dir values can share a Docker config, and different
-    DOCKER_CONFIG directories can share a launcher. Neither file is a stable
-    lock target because both are replaced atomically.
+    Lock files stay alongside the files replaced by the installer so a rename
+    cannot invalidate a lock. Uninstall skips missing directories and only
+    modifies the directories it locked.
     """
     from filelock import FileLock
 
-    directory = Path.home() / ".cloudsmith"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return FileLock(directory / "docker-credential.lock", timeout=timeout, mode=0o600)
+    config_dir = config_dir.resolve()
+    target_dir = target_dir.resolve()
+    directories = {config_dir, target_dir}
+    locked = set()
+    with ExitStack() as stack:
+        for directory in sorted(directories):
+            if create:
+                directory.mkdir(
+                    mode=0o700 if directory == config_dir else 0o755,
+                    parents=True,
+                    exist_ok=True,
+                )
+            elif not directory.exists():
+                continue
+            stack.enter_context(
+                FileLock(
+                    directory / ".cloudsmith-docker.lock",
+                    timeout=timeout,
+                    mode=0o600,
+                    preserve_lock_file=True,
+                )
+            )
+            locked.add(directory)
+        # A concurrent install may have created the skipped directory while
+        # uninstall waited for the other lock. Do not remove half an install.
+        if any(directory.exists() for directory in directories - locked):
+            raise OSError("Docker helper directories changed. Retry the uninstall.")
+        yield config_dir in locked, target_dir in locked
 
 
 def _docker_config_path() -> Path:
@@ -159,8 +187,15 @@ def _check_scope_of_name(
     """
     target = _launcher_path(target_dir, helper)
     _check_scope(target, scope)
+    # Docker Desktop can still see a default launcher after it loses all
+    # mappings or disappears from this shell's PATH.
+    default_dir = resolve_bin_dir()
+    if default_dir != target_dir:
+        _check_scope(_launcher_path(default_dir, helper), scope)
+
     on_path = _launcher_on_path(helper)
-    if on_path and on_path.resolve() != target.resolve():
+    # Replacing a launcher replaces the directory entry, even for a symlink.
+    if on_path and on_path.parent.resolve() / on_path.name != target:
         _check_scope(on_path, scope)
         # which() only sees launchers that exist before the install.
         if installing and _precedes_on_path(target_dir, on_path.parent):
@@ -421,12 +456,11 @@ class DockerInstaller:
             return actions + replaced
 
         # Discovery can take long enough for another install to claim the name.
-        with _docker_lock():
+        with _docker_locks(config_path.parent, target_dir, create=True):
             _check_scope_of_name(target_dir, helper, scope, installing=True)
             # Stage the executable beside its destination so Docker never reads a
             # partial launcher. Restore the previous one if config.json cannot be
             # parsed, backed up or replaced.
-            target_dir.mkdir(parents=True, exist_ok=True)
             launcher_path = _launcher_path(target_dir, helper)
             with TemporaryDirectory(dir=target_dir) as staging, ExitStack() as rollback:
                 staged = write_launcher(
@@ -535,12 +569,19 @@ class DockerInstaller:
                 actions.append(f"no credHelpers entries to remove from {config_path}")
             return actions
 
-        with _docker_lock():
+        with _docker_locks(config_path.parent, target_dir, create=False) as (
+            config_locked,
+            bin_locked,
+        ):
             _check_scope_of_name(target_dir, helper, scope, installing=False)
             # Keep the launcher available until Docker stops referring to it.
             # If removal fails, uninstall can safely be retried.
-            changed = config_path.exists() and merge_config_file(config_path, mutate)
-            removed = remove_launcher(target_dir, launcher_name)
+            changed = (
+                config_locked
+                and config_path.exists()
+                and merge_config_file(config_path, mutate)
+            )
+            removed = bin_locked and remove_launcher(target_dir, launcher_name)
         if removed:
             actions.append(f"removed launcher {launcher_path}")
         else:
