@@ -14,7 +14,9 @@ import os
 import re
 import shlex
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ...core.cache_utils import merge_config_file
@@ -64,12 +66,14 @@ def _helper_name(scope: tuple[str | None, ...]) -> str:
     Each profile and Workspace gets its own launcher, so that installs for
     different configurations can coexist.
     """
+    # A nonempty scope must never select the legacy unscoped launcher, even
+    # when none of its characters survive sanitisation.
     segments = [
-        re.sub(r"[^a-z0-9-]+", "-", value.lower()).strip("-")
+        re.sub(r"[^a-z0-9-]+", "-", value.lower()).strip("-") or "scope"
         for value in scope
         if value
     ]
-    return "-".join(["cloudsmith", *filter(None, segments)])
+    return "-".join(["cloudsmith", *segments])
 
 
 def _shell_quote(value: str) -> str:
@@ -124,10 +128,14 @@ def _check_scope_of_name(
     """
     target = _launcher_path(target_dir, helper)
     _check_scope(target, scope)
-    on_path = shutil.which(_launcher_name(helper))
-    if on_path and _is_launcher(Path(on_path)):
-        _check_scope(Path(on_path), scope)
-        return
+    on_path = _launcher_on_path(helper)
+    if on_path and on_path.resolve() != target.resolve():
+        _check_scope(on_path, scope)
+        raise HelperScopeConflict(
+            f"Docker finds {on_path} on PATH instead of {target}. "
+            f"Use --bin-dir {_shell_quote(str(on_path.parent))} to manage that "
+            "launcher, or update PATH first."
+        )
 
     # Docker Desktop can have a different PATH. A scoped mapping alone does
     # not tell us whether the name belongs to a profile or a Workspace.
@@ -144,12 +152,17 @@ def _check_scope_of_name(
         )
 
 
-def _is_launcher(path: Path) -> bool:
-    """Return whether *path* is a launcher that runs the Docker helper of the CLI."""
-    try:
-        return " credential-helper docker" in path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return False
+def _launcher_on_path(helper: str) -> Path | None:
+    """Find the Docker launcher, ignoring unrelated version manager shims."""
+    executable = shutil.which(_launcher_name(helper))
+    if executable:
+        path = Path(executable)
+        try:
+            if " credential-helper docker" in path.read_text(encoding="utf-8"):
+                return path
+        except (OSError, UnicodeDecodeError):
+            return None
+    return None
 
 
 def _cred_helpers() -> dict:
@@ -166,7 +179,11 @@ def _cred_helpers() -> dict:
 
 
 def _is_cloudsmith_helper(value) -> bool:
-    return value == "cloudsmith" or str(value).startswith("cloudsmith-")
+    # Only use generated helper names from config.json in filesystem lookups.
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"cloudsmith(?:-[a-z0-9-]+)?", value) is not None
+    )
 
 
 def _launcher_name(helper: str) -> str:
@@ -369,17 +386,31 @@ class DockerInstaller:
                     )
             return actions + replaced
 
-        # Real install
-        # The caller resolves -S and CLOUDSMITH_SSL_VERIFY into one
-        # CLOUDSMITH_SSL_VERIFY value, so the launcher keeps the TLS setting
-        # of the install.
-        launcher_path = write_launcher(
-            target_dir, launcher_name, helper_command(self.name), env=launcher_env
-        )
+        # Stage the executable beside its destination so Docker never reads a
+        # partial launcher. Restore the previous one if config.json cannot be
+        # parsed, backed up or replaced.
+        target_dir.mkdir(parents=True, exist_ok=True)
+        launcher_path = _launcher_path(target_dir, helper)
+        with TemporaryDirectory(dir=target_dir) as staging, ExitStack() as rollback:
+            staged = write_launcher(
+                Path(staging),
+                launcher_name,
+                helper_command(self.name),
+                env=launcher_env,
+            )
+            previous = Path(staging) / "previous"
+            if launcher_path.exists() or launcher_path.is_symlink():
+                shutil.copy2(launcher_path, previous, follow_symlinks=False)
+                staged.replace(launcher_path)
+                rollback.callback(previous.replace, launcher_path)
+            else:
+                staged.replace(launcher_path)
+                rollback.callback(launcher_path.unlink)
+            changed = merge_config_file(config_path, mutate)
+            rollback.pop_all()
+
         actions.append(f"wrote launcher {launcher_path}")
         actions.extend(launcher_settings)
-
-        changed = merge_config_file(config_path, mutate)
         if changed:
             actions.extend(
                 f"set credHelpers[{host!r}]={helper!r} in {config_path}"
@@ -469,14 +500,15 @@ class DockerInstaller:
                 actions.append(f"no credHelpers entries to remove from {config_path}")
             return actions
 
-        # Real uninstall
+        # Keep the launcher available until Docker stops referring to it.
+        # If removal fails, uninstall can safely be retried.
+        changed = config_exists and merge_config_file(config_path, mutate)
         removed = remove_launcher(target_dir, launcher_name)
         if removed:
             actions.append(f"removed launcher {launcher_path}")
         else:
             actions.append(f"launcher not found at {launcher_path} (nothing to remove)")
 
-        changed = config_exists and merge_config_file(config_path, mutate)
         if changed:
             actions.append(
                 f"removed credHelpers entries with value {helper!r} from {config_path}"
@@ -518,11 +550,15 @@ class DockerInstaller:
         pattern = _launcher_path(target_dir, "cloudsmith-*")
         for launcher_path in sorted(target_dir.glob(pattern.name)):
             name = launcher_path.name.removesuffix(pattern.suffix)
-            hosts_by_helper.setdefault(name.removeprefix(_launcher_name("")), [])
+            helper = name.removeprefix(_launcher_name(""))
+            if _is_cloudsmith_helper(helper):
+                hosts_by_helper.setdefault(helper, [])
 
         statuses = []
         for helper, hosts in (hosts_by_helper or {"cloudsmith": []}).items():
-            launcher_path = _launcher_path(target_dir, helper)
+            launcher_path = _launcher_on_path(helper) or _launcher_path(
+                target_dir, helper
+            )
             statuses.append(
                 {
                     "name": helper,

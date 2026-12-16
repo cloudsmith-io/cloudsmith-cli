@@ -835,6 +835,97 @@ def test_docker_refuses_a_helper_name_that_another_directory_on_path_uses(
         installer.uninstall(bin_dir=str(other_dir), workspace="acme")
 
 
+def test_docker_sanitisation_keeps_nonempty_profiles_scoped(tmp_path, monkeypatch):
+    """A punctuation-only profile must not take over the unscoped launcher."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    unscoped = bin_dir / "docker-credential-cloudsmith"
+    original = unscoped.read_bytes()
+    installer.install(
+        bin_dir=str(bin_dir), discover=False, launcher_env={"CLOUDSMITH_PROFILE": "___"}
+    )
+    assert unscoped.read_bytes() == original
+    installer.uninstall(bin_dir=str(bin_dir), profile="___")
+    assert list(bin_dir.iterdir()) == [unscoped]
+
+
+def test_docker_uses_the_launcher_directory_on_path(tmp_path, monkeypatch):
+    """A second directory would leave Docker using the first launcher's settings."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    active, other = tmp_path / "active", tmp_path / "other"
+    monkeypatch.setenv("PATH", str(active))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    installer.install(bin_dir=str(active), discover=False, launcher_env=settings)
+
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.install(
+            bin_dir=str(other),
+            discover=False,
+            launcher_env={
+                **settings,
+                "CLOUDSMITH_API_HOST": "https://other.example.com",
+            },
+        )
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall(bin_dir=str(other), profile="acme")
+    [status] = installer.statuses()
+    assert status["launcher"] == str(next(active.iterdir()))
+    assert status["hosts"] == [installer.DEFAULT_HOST]
+    assert not other.exists()
+    installer.uninstall(bin_dir=str(active), profile="acme")
+    assert not list(active.iterdir())
+
+
+@pytest.mark.parametrize("operation", ["install", "reinstall", "uninstall"])
+def test_failed_docker_config_write_preserves_launcher(
+    tmp_path, monkeypatch, operation
+):
+    """A failed config update must leave the previous launcher usable for retries."""
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    config = docker_dir / "config.json"
+    original = None
+    if operation != "install":
+        installer.install(bin_dir=str(bin_dir), discover=False, launcher_env=settings)
+        original = config.read_bytes()
+    before = {p.name: p.read_bytes() for p in bin_dir.glob("*")}
+
+    with (
+        patch(
+            "cloudsmith_cli.core.cache_utils._atomic_write_text",
+            side_effect=OSError("disk full"),
+        ),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        if operation == "uninstall":
+            installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+        else:
+            installer.install(
+                bin_dir=str(bin_dir),
+                discover=False,
+                domains=("new.example.com",),
+                launcher_env={
+                    **settings,
+                    "CLOUDSMITH_API_HOST": "https://new.example.com",
+                },
+            )
+
+    assert {p.name: p.read_bytes() for p in bin_dir.glob("*")} == before
+    assert (config.read_bytes() if config.exists() else None) == original
+    if operation != "install":
+        installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+        assert not list(bin_dir.iterdir())
+
+
 def test_docker_refuses_unverified_mappings_outside_path(tmp_path, monkeypatch):
     """Docker Desktop can see a launcher that is missing from this shell's PATH."""
     docker_dir = tmp_path / ".docker"
@@ -2011,6 +2102,7 @@ def test_docker_unparsable_config_fails_without_write(
     assert str(config_path) in result.output
     assert config_path.read_text(encoding="utf-8") == original_text
     assert not (docker_dir / "config.json.bak").exists()
+    assert not list((tmp_path / "bin").glob("*"))
 
 
 def test_pnpm_install_coerces_malformed_cred_helpers(tmp_path: Path, monkeypatch):
