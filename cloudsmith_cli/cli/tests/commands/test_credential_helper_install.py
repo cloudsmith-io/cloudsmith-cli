@@ -3150,75 +3150,77 @@ def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monke
 
 
 @pytest.mark.windows
-@pytest.mark.parametrize("needs_link", [True, False])
-def test_windows_backup_without_hard_links(tmp_path, monkeypatch, needs_link):
-    from ....credential_helpers.docker import installer
+@pytest.mark.parametrize("config_state", ["existing", "new", "unchanged"])
+def test_failed_launcher_replacement_restores_docker_mappings(
+    tmp_path, monkeypatch, config_state
+):
+    """The new mapping is committed first and rolled back on publication failure."""
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    target = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(target))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    inode = launcher.stat()
+    original = launcher.read_bytes()
+    if config_state == "new":
+        config.unlink()
+    elif config_state == "existing":
+        config.write_bytes(b'{"auths":{"other.example":{}}}')
+    before = config.read_bytes() if config.exists() else None
+    backup = config.with_name("config.json.bak")
+    backup.write_bytes(b"old unrelated backup")
+    host = installer.DEFAULT_HOST if config_state == "unchanged" else "new.example"
+    replace = Path.replace
 
-    launcher = tmp_path / "docker-credential-cloudsmith.cmd"
-    launcher.write_bytes(b"previous launcher")
-    backup = tmp_path / "previous"
-    monkeypatch.setattr(installer, "_windows_backup_needs_link", lambda _: needs_link)
-    with patch.object(Path, "hardlink_to", side_effect=OSError("unsupported")):
-        if needs_link:
-            with pytest.raises(OSError, match="unsupported"):
-                installer._backup_windows_launcher(launcher, backup)
-            assert not backup.exists()
-        else:
-            installer._backup_windows_launcher(launcher, backup)
-            assert backup.read_bytes() == launcher.read_bytes()
-            assert not backup.samefile(launcher)
-    assert launcher.read_bytes() == b"previous launcher"
+    def fail_publish(path, destination):
+        if destination == launcher:
+            assert json.loads(config.read_text())["credHelpers"][host] == "cloudsmith"
+            raise PermissionError("publish denied")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(PermissionError, match="publish denied"):
+        installer.install(bin_dir=str(target), domains=(host,), discover=False)
+    assert (config.read_bytes() if config.exists() else None) == before
+    if config_state != "existing":
+        assert backup.read_bytes() == b"old unrelated backup"
+    assert os.path.samestat(launcher.stat(), inode)
+    assert launcher.read_bytes() == original
+    assert list(_bin_entries(target)) == [launcher]
 
 
 @pytest.mark.windows
-@pytest.mark.skipif(os.name != "nt", reason="Windows volume information")
-@pytest.mark.parametrize(
-    "capabilities,needs_link", [(0, False), (8, True), (0x00400000, True)]
-)
-def test_windows_backup_checks_volume_support(tmp_path, capabilities, needs_link):
-    from ....credential_helpers.docker import installer
-
-    launcher = tmp_path / "launcher.cmd"
-    launcher.touch()
-    with patch(
-        "win32api.GetVolumeInformation",
-        return_value=("test", 1, 255, capabilities, "test"),
-    ) as info:
-        assert installer._windows_backup_needs_link(launcher) is needs_link
-        info.assert_called_once()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="Unix launcher ownership")
-@pytest.mark.parametrize("backup_fails", [False, True])
-def test_unix_docker_rollback_preserves_original_inode(
-    tmp_path, monkeypatch, backup_fails
+def test_docker_reinstall_keeps_old_launcher_until_config_is_saved(
+    tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
-    bin_dir = tmp_path / "bin"
+    from ....credential_helpers.docker import installer as docker
+
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    target = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(target))
     installer = DockerInstaller()
-    installer.install(bin_dir=str(bin_dir), discover=False)
-    [launcher] = _bin_entries(bin_dir)
-    original = launcher.stat()
-    if backup_fails:
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    inode = launcher.stat()
+    merge = docker.merge_config_file
 
-        def denied(*args, **kwargs):
-            raise PermissionError("backup denied")
+    def check_launcher(*args, **kwargs):
+        assert os.path.samestat(launcher.stat(), inode)
+        return merge(*args, **kwargs)
 
-        monkeypatch.setattr(os, "link", denied)
-    with (
-        patch(
-            "cloudsmith_cli.core.cache_utils._atomic_write_text",
-            side_effect=OSError("disk full"),
-        ) as write,
-        pytest.raises(OSError, match="backup denied" if backup_fails else "disk full"),
-    ):
+    monkeypatch.setattr(docker, "merge_config_file", check_launcher)
+    with patch.object(os, "link", side_effect=OSError("hard links unsupported")):
         installer.install(
-            bin_dir=str(bin_dir), discover=False, domains=("new.example.com",)
+            bin_dir=str(target),
+            discover=False,
+            domains=("new.example",),
+            launcher_env={"CLOUDSMITH_API_HOST": "https://new.example"},
         )
-    if backup_fails:
-        write.assert_not_called()
-    assert os.path.samestat(launcher.stat(), original)
-    assert list(_bin_entries(bin_dir)) == [launcher]
+    assert "new.example" in launcher.read_text()
+    assert "new.example" in json.loads(config.read_text())["credHelpers"]
 
 
 def test_docker_discovery_transport_error_is_actionable_and_redacted(
@@ -3335,3 +3337,54 @@ def test_docker_busy_directory_does_not_fall_back_to_a_file(tmp_path):
         with pytest.raises(TimeoutError), _directory_lock(tmp_path, timeout=0):
             pytest.fail("contended directory was bypassed")
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["tls", "transport", "api", "unexpected", "workspace", "credential", "no-discover"],
+)
+def test_failed_docker_discovery_aborts_explicit_reinstall(
+    tmp_path, monkeypatch, failure
+):
+    from ....core.api.exceptions import ApiException
+    from ....credential_helpers.domains import DomainRefreshError
+
+    config = tmp_path / "docker" / "config.json"
+    target = tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setenv("PATH", str(target))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    original = launcher.read_bytes(), config.read_bytes()
+
+    def fail_lookup(*args, **kwargs):
+        if failure == "unexpected":
+            raise ValueError("private.example")
+        assert failure in ("api", "transport")
+        raise ApiException(
+            status=403 if failure == "api" else 0, detail="private.example"
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", fail_lookup)
+    monkeypatch.setattr(
+        "cloudsmith_cli.credential_helpers.domains.get_default_config_path",
+        lambda: str(tmp_path),
+    )
+    with pytest.raises(DomainRefreshError) as error:
+        installer.install(
+            bin_dir=str(target),
+            discover=failure != "no-discover",
+            refresh=True,
+            org=None if failure == "workspace" else "acme",
+            credential=None
+            if failure == "credential"
+            else CredentialResult(api_key="dummy", source_name="test"),
+            api_host="https://api.example",
+            tls={"ssl_verify": failure != "tls", "ssl_verify_strict": True},
+            launcher_env={"CLOUDSMITH_API_HOST": "https://api.example"},
+            domains=("new.example",),
+        )
+    assert "private.example" not in str(error.value)
+    assert (launcher.read_bytes(), config.read_bytes()) == original
+    assert not config.with_name("config.json.bak").exists()

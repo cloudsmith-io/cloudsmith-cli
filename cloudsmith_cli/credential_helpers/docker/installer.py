@@ -19,7 +19,6 @@ import stat
 import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ...core.cache_utils import merge_config_file
@@ -337,34 +336,6 @@ def _shell_quote(value: str) -> str:
     return f'"{value}{trailing_backslashes}"'
 
 
-def _windows_backup_needs_link(launcher: Path) -> bool:
-    """Only use a plain copy on volumes without hard links or persistent ACLs."""
-    import pywintypes
-    import win32api
-    import win32con
-    import win32file
-
-    try:
-        volume = win32file.GetVolumePathName(str(launcher))
-        flags = win32api.GetVolumeInformation(volume)[3]
-    except pywintypes.error:
-        return True
-    return bool(
-        flags & (win32con.FILE_PERSISTENT_ACLS | win32con.FILE_SUPPORTS_HARD_LINKS)
-    )
-
-
-def _backup_windows_launcher(launcher: Path, previous: Path) -> None:
-    """Keep the original security descriptor for rollback on Windows."""
-    try:
-        previous.hardlink_to(launcher)
-    except OSError:
-        if _windows_backup_needs_link(launcher):
-            raise
-        # FAT32 and exFAT have neither hard links nor ACLs to preserve.
-        shutil.copy2(launcher, previous, follow_symlinks=False)
-
-
 def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     """Raise :class:`HelperScopeConflict` if another scope wrote the launcher.
 
@@ -537,6 +508,48 @@ def _launcher_path(target_dir: Path, helper: str) -> Path:
     return target_dir / (f"{name}.cmd" if is_windows() else name)
 
 
+def _publish_launcher(
+    staged: Path, launcher: Path, config: Path, mutate: Callable[[dict], None]
+) -> bool:
+    """Publish a staged launcher and its mappings under the install locks."""
+    if not _entry_exists(launcher):
+        # A first install must never leave Docker pointing at a missing helper.
+        staged.replace(launcher)
+        with ExitStack() as rollback:
+            rollback.callback(launcher.unlink)
+            changed = merge_config_file(config, mutate)
+            rollback.pop_all()
+        return changed
+
+    # Existing mappings can already invoke this name. Keep the old launcher
+    # (including its ownership and ACLs) active until the config write succeeds.
+    existed = config.exists()
+    changed = merge_config_file(config, mutate)
+    try:
+        staged.replace(launcher)
+    except OSError:
+        if changed:
+            # merge_config_file creates the backup only when replacing an
+            # existing file. Never restore an unrelated backup for a new file.
+            backup = config.with_name(config.name + ".bak")
+            try:
+                if existed:
+                    backup.replace(config)
+                else:
+                    config.unlink(missing_ok=True)
+            except OSError as exc:
+                recovery = (
+                    f"Restore {config} from {backup}."
+                    if existed
+                    else f"Check the new mappings in {config}."
+                )
+                raise OSError(
+                    f"Could not replace {launcher} or restore the Docker mappings. {recovery}"
+                ) from exc
+        raise
+    return changed
+
+
 class DockerInstaller:
     """Manages installation of the Docker credential helper for Cloudsmith.
 
@@ -589,11 +602,12 @@ class DockerInstaller:
             default ``docker.cloudsmith.io``).
         discover:
             When ``True`` (default), attempt to auto-discover Docker custom
-            domains via the Cloudsmith API.  Discovery is best-effort and never
-            prevents the defaults from being registered.
+            domains via the Cloudsmith API. Discovery is best-effort unless
+            an explicit refresh is requested.
         refresh:
             When ``True``, bypass the domain cache and fetch fresh data from
-            the API.  Only meaningful when *discover* is also ``True``.
+            the API. Requires discovery, a Workspace and credentials. A failed
+            refresh leaves the launcher and Docker config unchanged.
         org:
             Cloudsmith organisation slug used for custom-domain discovery.
         credential:
@@ -635,7 +649,15 @@ class DockerInstaller:
         hosts: list[str] = [*domains]
         discovered: list[str] = []
 
-        # --- Custom-domain auto-discovery (best-effort) ---
+        def discovery_failed(message: str) -> None:
+            if refresh:
+                raise DomainRefreshError(message) from None
+            actions.append(f"WARNING: {message}")
+
+        if refresh and not discover:
+            raise DomainRefreshError(
+                "Cannot combine --refresh with --no-discover for Docker."
+            )
         if discover:
             if dry_run:
                 # Discovery queries the API and refreshes the on-disk domain
@@ -658,24 +680,22 @@ class DockerInstaller:
                     # No launcher or registry mapping should change on a lost refresh.
                     raise
                 except DomainVerificationRequired as exc:
-                    actions.append(
-                        f"WARNING: Skipped Docker custom-domain discovery. {exc}"
-                    )
+                    discovery_failed(f"Skipped Docker custom-domain discovery. {exc}")
                 except ApiException as exc:
                     # API errors can include credentials or URLs.
                     if exc.status:
-                        actions.append(
-                            f"WARNING: Docker custom-domain discovery failed (status {exc.status})."
+                        discovery_failed(
+                            f"Docker custom-domain discovery failed (status {exc.status})."
                         )
                     else:
-                        actions.append(
-                            "WARNING: Docker custom-domain discovery failed. Check your API "
+                        discovery_failed(
+                            "Docker custom-domain discovery failed. Check your API "
                             "connection and certificate configuration, then retry with --refresh."
                         )
                 except Exception:  # pylint: disable=broad-except
                     # Best-effort discovery must never expose an exception containing a URL.
-                    actions.append(
-                        "WARNING: Docker custom-domain discovery failed. Retry with --refresh."
+                    discovery_failed(
+                        "Docker custom-domain discovery failed. Retry with --refresh."
                     )
                 else:
                     new_hosts = [
@@ -685,6 +705,11 @@ class DockerInstaller:
                     actions.append(
                         f"discovered {len(new_hosts)} new Docker custom domain(s)"
                     )
+            elif refresh:
+                raise DomainRefreshError(
+                    "Docker --refresh requires a Workspace and credentials. "
+                    "Set --workspace and authenticate, then retry."
+                )
             else:
                 logger.debug(
                     "skipped auto-discovery"
@@ -764,34 +789,11 @@ class DockerInstaller:
         # Discovery can take long enough for another install to claim the name.
         with _docker_locks(config_path.parent, target_dir, helper):
             _check_scope_of_name(target_dir, helper, scope, installing=True)
-            # Stage the executable beside its destination so Docker never reads a
-            # partial launcher. Restore the previous one if config.json cannot be
-            # parsed, backed up or replaced.
             launcher_path = _launcher_path(target_dir, helper)
-            with (
-                stage_launcher(
-                    target_dir, helper_command(self.name), env=launcher_env, unset=unset
-                ) as staged,
-                TemporaryDirectory(dir=target_dir) as staging,
-                ExitStack() as rollback,
-            ):
-                previous = Path(staging) / "previous"
-                if launcher_path.exists() or launcher_path.is_symlink():
-                    if os.name != "nt":
-                        # Only a link preserves the original owner, group and
-                        # ACLs. If denied, stop before replacing the launcher.
-                        os.link(launcher_path, previous, follow_symlinks=False)
-                    elif launcher_path.is_symlink():
-                        shutil.copy2(launcher_path, previous, follow_symlinks=False)
-                    else:
-                        _backup_windows_launcher(launcher_path, previous)
-                    staged.replace(launcher_path)
-                    rollback.callback(previous.replace, launcher_path)
-                else:
-                    staged.replace(launcher_path)
-                    rollback.callback(launcher_path.unlink)
-                changed = merge_config_file(config_path, mutate)
-                rollback.pop_all()
+            with stage_launcher(
+                target_dir, helper_command(self.name), env=launcher_env, unset=unset
+            ) as staged:
+                changed = _publish_launcher(staged, launcher_path, config_path, mutate)
 
         actions.append(f"wrote launcher {launcher_path}")
         actions.extend(launcher_settings)

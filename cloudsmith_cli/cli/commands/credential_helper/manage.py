@@ -463,7 +463,9 @@ def install_cmd(
 
     Docker requires verified HTTPS to discover custom registries. With
     verification disabled, only previously verified cache entries can
-    authorize custom registries.
+    authorize custom registries. Docker --refresh requires discovery, a
+    Workspace and credentials. If the refresh fails, the launcher and
+    Docker config stay unchanged.
 
     Important for pnpm: The tokenHelper directive is only honored in the
     user-level ~/.npmrc file, not in a project-level .npmrc. This is a pnpm
