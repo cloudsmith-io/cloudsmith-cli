@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-# Older entries do not record whether the response passed certificate verification.
-CACHE_FORMAT_VERSION = 4
+# Older entries may have been written without strict X.509 validation.
+CACHE_FORMAT_VERSION = 5
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 

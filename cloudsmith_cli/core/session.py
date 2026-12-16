@@ -267,6 +267,13 @@ class SSLContextAdapter(HTTPAdapter):
             raise CABundleNotFoundError(ca_bundle_not_found_message(verify)) from error
 
 
+def create_strict_ssl_context():
+    """Require strict certificate checks even on Python 3.11 and 3.12."""
+    context = create_urllib3_context()
+    context.verify_flags |= ssl.VERIFY_X509_STRICT
+    return context
+
+
 def _create_non_strict_ssl_context():
     return disable_x509_strict(create_urllib3_context())
 

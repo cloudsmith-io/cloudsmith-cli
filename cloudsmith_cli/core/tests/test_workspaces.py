@@ -2,10 +2,12 @@
 """Tests for the v2 Workspace API client."""
 
 import json
+import ssl
 
 import httpretty
 import httpretty.core
 import pytest
+import requests
 
 from .. import keyring
 from ..api import workspaces
@@ -126,3 +128,23 @@ def test_list_domains_rejects_redirects_on_every_page(redirect_page):
         workspaces.list_domains("acme", credential=CREDENTIAL)
 
     assert len(httpretty.latest_requests()) == redirect_page
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@httpretty.activate(allow_net_connect=False)
+def test_domain_tls_does_not_depend_on_python_defaults(monkeypatch, strict):
+    """Only strict lookups can populate the cache used for Docker credentials."""
+    initialise_api(host=API_HOST, ssl_verify_strict=strict)
+    client = workspaces.v2.get_client(CREDENTIAL)
+    monkeypatch.setattr(workspaces.v2, "get_client", lambda credential: client)
+    httpretty.register_uri(httpretty.GET, DOMAINS_URL, body='{"results": []}')
+
+    workspaces.list_domains("acme", credential=CREDENTIAL)
+
+    adapter = client.rest_client.session.get_adapter(DOMAINS_URL)
+    request = requests.Request("GET", DOMAINS_URL).prepare()
+    _, kwargs = adapter.build_connection_pool_key_attributes(request, verify=True)
+    context = kwargs["ssl_context"]
+    assert bool(context.verify_flags & ssl.VERIFY_X509_STRICT) is strict
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
