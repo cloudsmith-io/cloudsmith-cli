@@ -809,11 +809,13 @@ def test_docker_only_trusts_strict_domain_lookups(monkeypatch):
 
     def lookup(workspace, *, credential, require_strict=False):
         calls.append(require_strict)
-        name = "strict.example" if require_strict else "ordinary.example"
-        return [
-            _server_domain(name, "NATIVE_DOCKER"),
+        answer = [
+            _server_domain("strict.example", "NATIVE_DOCKER"),
             _server_domain("npm.example", "NATIVE_NPM"),
         ]
+        if not require_strict:
+            answer.append(_server_domain("ordinary.example", "NATIVE_DOCKER"))
+        return answer
 
     monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
     assert get_format_domains("acme", BackendKind.NPM, api_host=API_HOST) == [
@@ -838,4 +840,41 @@ def test_docker_only_trusts_strict_domain_lookups(monkeypatch):
         "strict.example"
     ]
     assert calls == [False, True, False]
-    assert len(read_all_cached_domains(API_HOST)) == 2
+    assert len(read_all_cached_domains(API_HOST)) == 3
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_newer_workspace_listing_can_revoke_but_cannot_grant_docker_access(
+    monkeypatch, removed
+):
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("old.example", "NATIVE_DOCKER")])
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    calls = []
+
+    def lookup(workspace, *, credential, require_strict):
+        calls.append(require_strict)
+        if require_strict:
+            return [_server_domain("verified.example", "NATIVE_DOCKER")]
+        if removed:
+            return []
+        return [_server_domain("old.example", "NATIVE_NPM")]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    get_workspace_domains("acme", api_host=API_HOST, refresh=True)
+    assert not get_format_domains(
+        "acme",
+        BackendKind.DOCKER,
+        api_host=API_HOST,
+        tls={"ssl_verify": False, "ssl_verify_strict": False},
+    )
+    assert calls == [False]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "verified.example"
+    ]
+    assert calls == [False, True]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "verified.example"
+    ]
+    assert calls == [False, True]

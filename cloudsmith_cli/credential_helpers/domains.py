@@ -326,6 +326,34 @@ def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
     return records
 
 
+def _read_docker_cache(path: Path) -> list[WorkspaceDomain] | None:
+    """A newer ordinary listing can revoke a Docker host, never authorize one."""
+    try:
+        modified = path.lstat().st_mtime_ns
+    except OSError:
+        return None
+    trusted = read_cache(path)
+    if not trusted:
+        return trusted
+    ordinary = path.with_suffix("").with_suffix(".json")
+    try:
+        if ordinary.lstat().st_mtime_ns < modified:
+            return trusted
+    except FileNotFoundError:
+        return trusted
+    except OSError:
+        return None
+    current = read_cache(ordinary)
+    if current is None:
+        return None
+    hosts = {d.host for d in current if d.backend_kind == BackendKind.DOCKER}
+    if any(
+        d.backend_kind == BackendKind.DOCKER and d.host not in hosts for d in trusted
+    ):
+        return None
+    return trusted
+
+
 def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain]:
     """Return every domain in a currently-valid cache entry for an API host.
 
@@ -437,7 +465,8 @@ def get_workspace_domains(
         ``strict=True`` to fail loudly instead.
     """
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
-    cached = None if refresh else read_cache(cache_path)
+    read = _read_docker_cache if require_verified else read_cache
+    cached = None if refresh else read(cache_path)
     if cached is not None:
         logger.debug("Using cached domains for %s", workspace)
         return cached

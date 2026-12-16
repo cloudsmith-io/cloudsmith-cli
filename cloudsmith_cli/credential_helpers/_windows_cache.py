@@ -49,6 +49,9 @@ def is_safe(path: Path, *, ancestor: bool = False) -> bool:
             logger.debug("Missing DACL or unexpected owner on %s", path)
             return False
 
+        # Python creates private directories with an OWNER RIGHTS grant.
+        # It refers to the actual owner, which we have already checked above.
+        trusted += (win32security.ConvertStringSidToSid("S-1-3-4"),)
         unsafe = (
             rights.DELETE
             | rights.WRITE_DAC

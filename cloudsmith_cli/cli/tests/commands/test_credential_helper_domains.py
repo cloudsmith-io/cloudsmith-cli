@@ -288,3 +288,13 @@ def test_windows_cache_rejects_junctions(tmp_path):
         check=True,
     )
     assert read_cache(path) is None
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
+def test_windows_owner_rights_on_private_cache_directory(tmp_path):
+    from ....credential_helpers import _windows_cache
+
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    assert _windows_cache.is_safe(private)
