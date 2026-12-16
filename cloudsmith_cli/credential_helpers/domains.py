@@ -192,13 +192,12 @@ def _cache_dir_name(api_host: str | None) -> str:
 def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
     """Check each ancestor before descending, including the config directory."""
     try:
-        if os.name == "nt":
-            if create:
-                path.mkdir(mode=0o700, parents=True, exist_ok=True)
-            return path.is_dir()
-
-        uid = os.geteuid()
         path = path.absolute()
+        if os.name == "nt":
+            from . import _windows_cache
+
+            if path.drive.startswith("\\"):
+                return False
         for directory in (*reversed(path.parents), path):
             try:
                 info = directory.lstat()
@@ -207,6 +206,14 @@ def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
                     return False
                 directory.mkdir(mode=0o700, exist_ok=True)
                 info = directory.lstat()
+            if os.name == "nt":
+                if (
+                    not stat.S_ISDIR(info.st_mode)
+                    or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not _windows_cache.is_safe(directory, ancestor=directory != path)
+                ):
+                    return False
+                continue
             # macOS places temporary user directories under /var and /tmp,
             # both root-owned links into /private.
             if (
@@ -215,10 +222,9 @@ def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
                 and info.st_uid == 0
                 and stat.S_ISLNK(info.st_mode)
             ):
-                if not _safe_cache_dir(directory.resolve(strict=True)):
-                    return False
-                continue
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, uid):
+                resolved = directory.resolve(strict=True) / path.relative_to(directory)
+                return _safe_cache_dir(resolved, create=create)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()):
                 return False
             # A sticky system temp directory protects its owned children.
             if info.st_mode & 0o022 and not (
@@ -226,7 +232,7 @@ def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
             ):
                 return False
         return True
-    except (OSError, RuntimeError) as exc:
+    except (ImportError, OSError, RuntimeError) as exc:
         logger.debug("Cannot use domain cache directory %s: %s", path, exc)
         return False
 
@@ -241,9 +247,16 @@ def _safe_cache_file(path: Path, *, allow_missing: bool = False) -> bool:
         return allow_missing
     except OSError:
         return False
-    return stat.S_ISREG(info.st_mode) and (
-        os.name == "nt" or (info.st_uid == os.geteuid() and not info.st_mode & 0o022)
-    )
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    if os.name == "nt":
+        from . import _windows_cache
+
+        return (
+            not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and _windows_cache.is_safe(path)
+        )
+    return info.st_uid == os.geteuid() and not info.st_mode & 0o022
 
 
 def get_cache_dir(api_host: str | None = None) -> Path:
@@ -325,14 +338,22 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
     directory = get_cache_dir(api_host)
     if not _safe_cache_dir(directory):
         return []
-    # List each Workspace once, including those only Docker has fetched.
-    names = {path.name.partition(".")[0] for path in directory.glob("*.json")}
-    for name in sorted(names):
-        cached = read_cache(directory / f"{name}.json")
-        if cached is None:
-            cached = read_cache(directory / f"{name}.docker.json")
-        if cached:
-            records.extend(cached)
+    # A Docker refresh and an ordinary refresh may happen in either order.
+    # An empty listing also supersedes any older records for the Workspace.
+    newest: dict[str, tuple[int, list[WorkspaceDomain]]] = {}
+    for path in directory.glob("*.json"):
+        name = path.name.partition(".")[0]
+        try:
+            modified = path.lstat().st_mtime_ns
+        except OSError:
+            continue
+        if name in newest and modified <= newest[name][0]:
+            continue
+        cached = read_cache(path)
+        if cached is not None:
+            newest[name] = (modified, cached)
+    for name in sorted(newest):
+        records.extend(newest[name][1])
     return records
 
 

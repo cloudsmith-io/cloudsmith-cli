@@ -1,7 +1,10 @@
 # Copyright 2026 Cloudsmith Ltd
 """Tests for reading the server's Workspace domain records and caching them."""
 
+import os
 import subprocess
+import tempfile
+from pathlib import Path
 import sys
 from unittest.mock import patch
 
@@ -218,3 +221,69 @@ def test_format_domains_keep_the_server_preference_order():
         hosts = get_format_domains("acme", BackendKind.DOCKER)
 
     assert hosts == ["docker.acme.com", "docker.cloudsmith.io"]
+
+
+@pytest.mark.parametrize("newest", ["docker", "ordinary", "empty", "corrupt"])
+def test_listing_uses_newest_valid_cache_for_each_workspace(newest):
+    ordinary = get_cache_path("acme")
+    docker = get_cache_path("acme", require_verified=True)
+    write_cache(ordinary, "acme", [_payload("ordinary.example", "DOWNLOAD")])
+    write_cache(
+        docker,
+        "acme",
+        [] if newest == "empty" else [_payload("docker.example", "NATIVE_DOCKER")],
+    )
+    older = docker if newest == "ordinary" else ordinary
+    if newest == "corrupt":
+        docker.write_text("{", encoding="utf-8")
+    timestamp = older.stat().st_mtime - 60
+    os.utime(older, (timestamp, timestamp))
+
+    expected = {
+        "docker": ["docker.example"],
+        "ordinary": ["ordinary.example"],
+        "empty": [],
+        "corrupt": ["ordinary.example"],
+    }
+    assert [domain.host for domain in read_all_cached_domains()] == expected[newest]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS system symlinks")
+def test_macos_private_cache_below_tmp(monkeypatch):
+    from ....credential_helpers import domains
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        config = Path("/tmp") / Path(root).name
+        monkeypatch.setattr(domains, "get_default_config_path", lambda: str(config))
+        path = get_cache_path("acme", require_verified=True)
+        write_cache(path, "acme", [])
+        assert read_cache(path) == []
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
+@pytest.mark.parametrize("target", ["directory", "ancestor", "file"])
+def test_windows_cache_rejects_other_writers(target):
+    path = get_cache_path("acme", require_verified=True)
+    write_cache(path, "acme", [])
+    assert read_cache(path) == []
+    shared = {"file": path, "directory": path.parent, "ancestor": path.parents[2]}[
+        target
+    ]
+    subprocess.run(["icacls", str(shared), "/grant", "*S-1-1-0:(M)"], check=True)
+    assert read_cache(path) is None
+    write_cache(path, "acme", [_payload("untrusted.example", "NATIVE_DOCKER")])
+    assert "untrusted.example" not in path.read_text()
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
+def test_windows_cache_rejects_junctions(tmp_path):
+    path = get_cache_path("acme", require_verified=True)
+    write_cache(path, "acme", [])
+    moved = path.parent.rename(tmp_path / "moved")
+    subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(path.parent), str(moved)],
+        check=True,
+    )
+    assert read_cache(path) is None
