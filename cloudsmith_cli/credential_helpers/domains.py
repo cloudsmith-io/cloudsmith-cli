@@ -20,6 +20,7 @@ import os
 import stat
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -140,13 +141,14 @@ def domain_from_payload(raw: dict, workspace: str) -> WorkspaceDomain | None:
     """Build a WorkspaceDomain from one v2 API record, or None to skip it."""
     classified = _classify(raw.get("domain_type"))
     scope = _scope(raw.get("domain_scope"))
-    if classified is None or scope is None or not raw.get("domain_name"):
-        logger.debug("Skipping domain record %r", raw)
+    host = raw.get("domain_name")
+    if classified is None or scope is None or not isinstance(host, str) or not host:
+        logger.debug("Skipping invalid or unsupported domain record")
         return None
 
     domain_type, backend_kind = classified
     return WorkspaceDomain(
-        host=raw["domain_name"],
+        host=host,
         domain_type=domain_type,
         backend_kind=backend_kind,
         scope=scope,
@@ -405,8 +407,44 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
     return records
 
 
+@contextmanager
+def _workspace_lock(cache_path: Path):
+    """Serialize ordinary and Docker lookups across processes for this API and Workspace."""
+    from filelock import FileLock
+
+    name = cache_path.name.partition(".")[0]
+    lock_path = cache_path.with_name(f"{name}.lock")
+    if not _safe_cache_file(lock_path, allow_missing=True):
+        yield False
+        return
+    lock = FileLock(lock_path, mode=0o600, timeout=10, preserve_lock_file=True)
+    try:
+        lock.acquire()
+    except TimeoutError:
+        # Never race another lookup by continuing without its lock.
+        raise
+    except OSError as exc:
+        logger.debug("Domain cache unavailable at %s: %s", lock_path, exc)
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        lock.release()
+
+
 def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
-    """Write a Workspace's domain records, as the server sent them, to the cache."""
+    """Write an already available listing, serializing changes to both caches."""
+    try:
+        with _workspace_lock(cache_path) as enabled:
+            if enabled:
+                _write_cache(cache_path, workspace, payload)
+    except TimeoutError:
+        logger.debug("Timed out waiting to write %s", cache_path)
+
+
+def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
+    """Publish a listing while holding the Workspace lock."""
     if not _safe_cache_file(cache_path, allow_missing=True):
         return
     data = {
@@ -415,21 +453,12 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         "domains": payload,
         "cached_at": time.time(),
     }
-    from filelock import FileLock
-
-    # Serialize both files for this Workspace. A concurrent ordinary refresh
-    # must not overwrite a newer strict result or undo an earlier revocation.
-    name = cache_path.name.partition(".")[0]
-    lock = cache_path.with_name(f"{name}.lock")
-    if not _safe_cache_file(lock, allow_missing=True):
-        return
     try:
-        with FileLock(lock, mode=0o600, timeout=5, preserve_lock_file=True):
-            if not cache_path.name.endswith(".docker.json"):
-                _revoke_removed_hosts(
-                    cache_path.with_suffix(".docker.json"), workspace, payload
-                )
-            atomic_write_json(cache_path, data)
+        if not cache_path.name.endswith(".docker.json"):
+            _revoke_removed_hosts(
+                cache_path.with_suffix(".docker.json"), workspace, payload
+            )
+        atomic_write_json(cache_path, data)
         logger.debug("Wrote %d domains to cache: %s", len(payload), cache_path)
     except OSError as exc:
         logger.debug("Failed to write cache %s: %s", cache_path, exc)
@@ -498,9 +527,46 @@ def get_workspace_domains(
         ``strict=True`` to fail loudly instead.
     """
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
+    # Hold the same lock from the read through the last API page and the
+    # write, so a superseded response cannot be returned or published.
+    try:
+        with _workspace_lock(cache_path) as enabled:
+            return _lookup_workspace_domains(
+                workspace,
+                cache_path if enabled else None,
+                credential=credential,
+                api_host=api_host,
+                refresh=refresh,
+                strict=strict,
+                require_verified=require_verified,
+                configure_api=configure_api,
+                tls=tls,
+            )
+    except TimeoutError as exc:
+        if strict:
+            from ..core.api.exceptions import ApiException
+
+            raise ApiException(
+                status=0, detail="Timed out waiting for domain discovery."
+            ) from exc
+        return []
+
+
+def _lookup_workspace_domains(
+    workspace: str,
+    cache_path: Path | None,
+    *,
+    credential: CredentialResult | None,
+    api_host: str | None,
+    refresh: bool,
+    strict: bool,
+    require_verified: bool,
+    configure_api: bool,
+    tls: DomainTLS | None,
+) -> list[WorkspaceDomain]:
     cached = None
     fallback = []
-    if not refresh:
+    if cache_path is not None and not refresh:
         if require_verified:
             cached, fallback = _read_docker_cache(cache_path)
         else:
@@ -554,8 +620,8 @@ def get_workspace_domains(
     records = _domains_from_payload(payload, workspace)
 
     logger.debug("Fetched %d domains for %s", len(records), workspace)
-    if verified:
-        write_cache(cache_path, workspace, payload)
+    if verified and cache_path is not None:
+        _write_cache(cache_path, workspace, payload)
     return records
 
 

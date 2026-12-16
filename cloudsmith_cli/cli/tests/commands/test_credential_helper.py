@@ -944,3 +944,46 @@ def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
     assert get_format_domains(
         "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
     ) == ["keep.example", "revoked.example"]
+
+
+@pytest.mark.parametrize("second_is_docker", [False, True])
+def test_domain_refresh_serializes_lookup_and_write(monkeypatch, second_is_docker):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release, waiting, newer = (Event() for _ in range(4))
+
+    def lookup(workspace, *, credential, require_strict):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+            return [_server_domain("old.example", "NATIVE_DOCKER")]
+        newer.set()
+        return []
+
+    def refresh():
+        waiting.set()
+        return get_workspace_domains(
+            "acme", api_host=API_HOST, refresh=True, require_verified=second_is_docker
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(
+            get_format_domains,
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            refresh=True,
+        )
+        assert started.wait(5)
+        second = pool.submit(refresh)
+        try:
+            assert waiting.wait(5)
+            assert not newer.wait(0.25)
+        finally:
+            release.set()
+        assert first.result() == ["old.example"]
+        assert second.result() == []
+    assert newer.is_set()
+    assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []

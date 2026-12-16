@@ -298,3 +298,12 @@ def test_windows_owner_rights_on_private_cache_directory(tmp_path):
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     assert _windows_cache.is_safe(private)
+
+
+@pytest.mark.parametrize("name", ["", ["invalid"]])
+def test_malformed_domain_does_not_log_its_contents(caplog, name):
+    payload = _payload(name, "DOWNLOAD")
+    payload["token"] = "private-test-value"
+    with caplog.at_level("DEBUG"):
+        assert domain_from_payload(payload, "acme") is None
+    assert "private-test-value" not in caplog.text
