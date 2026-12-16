@@ -73,9 +73,17 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  pytest-windows:
-    name: Windows unit tests (Python 3.14)
-    runs-on: windows-2025
+  pytest-platform:
+    name: ${{ matrix.name }} (Python 3.14)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            name: Windows unit tests
+          - runner: macos-15
+            name: macOS domain cache tests
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       id-token: write
@@ -105,8 +113,13 @@ jobs:
         with:
           args: --group dev
 
-      - name: Run pytest
+      - name: Run Windows tests
+        if: runner.os == 'Windows'
         run: uv run pytest cloudsmith_cli -m "windows and not integration"
+
+      - name: Run macOS domain cache tests
+        if: runner.os == 'macOS'
+        run: uv run pytest cloudsmith_cli/cli/tests/commands/test_credential_helper_domains.py -m "not integration"
 
   integration-gate:
     name: Check integration credentials

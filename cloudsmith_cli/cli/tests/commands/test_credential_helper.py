@@ -1158,3 +1158,35 @@ def test_cached_docker_lookup_does_not_wait_for_refresh(monkeypatch):
             release.set()
         assert refresh.result() == []
     assert read_cache(docker) == []
+
+
+def test_concurrent_docker_requests_share_a_cold_lookup(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release, duplicate, waiting = (Event() for _ in range(4))
+
+    def lookup(*args, **kwargs):
+        if started.is_set():
+            duplicate.set()
+        started.set()
+        assert release.wait(5)
+        return [_server_domain("cached.example", "NATIVE_DOCKER")]
+
+    def pull():
+        if started.is_set():
+            waiting.set()
+        return get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST)
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(pull)
+        assert started.wait(2)
+        second = pool.submit(pull)
+        try:
+            assert waiting.wait(2)
+            assert not duplicate.wait(0.25)
+        finally:
+            release.set()
+        assert first.result() == second.result() == ["cached.example"]
+    assert not duplicate.is_set()

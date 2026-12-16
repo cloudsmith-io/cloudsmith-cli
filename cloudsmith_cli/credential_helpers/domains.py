@@ -20,7 +20,7 @@ import os
 import stat
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -453,16 +453,19 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
 
 
 @contextmanager
-def _workspace_lock(cache_path: Path):
-    """Serialize ordinary and Docker lookups across processes for this API and Workspace."""
+def _workspace_lock(cache_path: Path, *, fetch: bool = False):
+    """Serialize cache updates, or elect one Docker caller to fill a cold cache."""
     from filelock import FileLock
 
     name = cache_path.name.partition(".")[0]
-    lock_path = cache_path.with_name(f"{name}.lock")
+    suffix = "fetch" if fetch else "lock"
+    lock_path = cache_path.with_name(f"{name}.{suffix}")
     if not _safe_cache_file(lock_path, allow_missing=True):
         yield False
         return
-    lock = FileLock(lock_path, mode=0o600, timeout=10, preserve_lock_file=True)
+    lock = FileLock(
+        lock_path, mode=0o600, timeout=120 if fetch else 10, preserve_lock_file=True
+    )
     try:
         lock.acquire()
     except TimeoutError:
@@ -608,17 +611,30 @@ def get_workspace_domains(
         api_host = config.host
     cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
     try:
-        return _lookup_workspace_domains(
-            workspace,
-            cache_path,
-            credential=credential,
-            api_host=api_host,
-            refresh=refresh,
-            strict=strict,
-            require_verified=require_verified,
-            config=config,
-            tls=tls,
-        )
+        with ExitStack() as stack:
+            if require_verified and not refresh:
+                # Check the cache before joining a cold lookup. Explicit
+                # refreshes and warm reads never wait for the fetch lock.
+                with _workspace_lock(cache_path) as enabled:
+                    if enabled:
+                        cached, _ = _read_docker_cache(cache_path)
+                        if cached is not None:
+                            return cached
+                if enabled:
+                    # Do not hold the update lock while waiting. The next
+                    # caller rechecks the cache after acquiring the fetch lock.
+                    stack.enter_context(_workspace_lock(cache_path, fetch=True))
+            return _lookup_workspace_domains(
+                workspace,
+                cache_path,
+                credential=credential,
+                api_host=api_host,
+                refresh=refresh,
+                strict=strict,
+                require_verified=require_verified,
+                config=config,
+                tls=tls,
+            )
     except TimeoutError as exc:
         if strict:
             from ..core.api.exceptions import ApiException
