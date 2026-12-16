@@ -263,7 +263,8 @@ def test_macos_private_cache_below_tmp(monkeypatch):
 @pytest.mark.windows
 @pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
 @pytest.mark.parametrize("target", ["directory", "ancestor", "file"])
-def test_windows_cache_rejects_other_writers(target):
+def test_windows_cache_rejects_other_writers(target, caplog):
+    caplog.set_level("DEBUG", logger="cloudsmith_cli.credential_helpers")
     path = get_cache_path("acme", require_verified=True)
     write_cache(path, "acme", [])
     assert read_cache(path) == []

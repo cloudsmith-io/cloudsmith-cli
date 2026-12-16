@@ -2,12 +2,14 @@
 """Windows ownership and access checks for credential helper caches."""
 
 import logging
+import sys
 from pathlib import Path
 
-import ntsecuritycon as rights
-import pywintypes
-import win32api
-import win32security
+if sys.platform == "win32":
+    import ntsecuritycon as rights
+    import pywintypes
+    import win32api
+    import win32security
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,11 @@ def _trusted_owners():
         user,
         win32security.CreateWellKnownSid(win32security.WinLocalSystemSid),
         win32security.CreateWellKnownSid(win32security.WinBuiltinAdministratorsSid),
-        win32security.LookupAccountName(None, r"NT SERVICE\TrustedInstaller")[0],
+        # TrustedInstaller owns the system drive. Use the service SID so
+        # validation requires no account name resolution or domain access.
+        win32security.ConvertStringSidToSid(
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+        ),
     )
 
 
@@ -40,6 +46,7 @@ def is_safe(path: Path, *, ancestor: bool = False) -> bool:
         )
         acl = security.GetSecurityDescriptorDacl()
         if acl is None or security.GetSecurityDescriptorOwner() not in trusted:
+            logger.debug("Missing DACL or unexpected owner on %s", path)
             return False
 
         unsafe = (
@@ -62,8 +69,10 @@ def is_safe(path: Path, *, ancestor: bool = False) -> bool:
             if flags & rights.INHERIT_ONLY_ACE or kind == rights.ACCESS_DENIED_ACE_TYPE:
                 continue
             if kind != rights.ACCESS_ALLOWED_ACE_TYPE:
+                logger.debug("Unsupported access control entry %s on %s", kind, path)
                 return False
             if ace[1] & unsafe and ace[2] not in trusted:
+                logger.debug("Untrusted access mask %#x on %s", ace[1] & unsafe, path)
                 return False
         return True
     except (pywintypes.error, OSError, ValueError, NotImplementedError) as exc:
