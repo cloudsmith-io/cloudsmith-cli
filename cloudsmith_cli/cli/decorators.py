@@ -281,16 +281,23 @@ def common_cli_config_options(f):
 
         # A group such as "list" may already have configured the SDK. Each new
         # SDK client copies those defaults, including the host and API key.
-        if opts.api_config is not None and profile != ctx.meta.get("profile"):
+        sources = {
+            "profile": profile,
+            "config_file": config_file,
+            "creds_file": creds_file,
+        }
+        if opts.api_config is not None and any(
+            ctx.meta.get(key) != value for key, value in sources.items()
+        ):
             from cloudsmith_api import Configuration
 
             Configuration.set_default(None)
             opts.api_config = None
 
         # Store in context for subcommands to inherit
-        ctx.meta["profile"] = profile
-        ctx.meta["config_file"] = config_file
-        ctx.meta["creds_file"] = creds_file
+        ctx.meta.update(sources)
+        if config_file or creds_file:
+            ctx.find_root().call_on_close(opts.restore_reader_paths)
 
         opts.load_files(config_file, creds_file, profile)
         usage_capture.record_config(ctx)

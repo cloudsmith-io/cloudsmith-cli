@@ -715,22 +715,38 @@ def test_profile_change_after_repeated_load_drops_parent_credentials(
     assert opts.api_key is None
 
 
+@pytest.mark.parametrize("override", ["profile", "config", "credentials", "both"])
 def test_list_distros_does_not_inherit_the_group_sdk_credentials(
-    telemetry_config_dir, monkeypatch
+    telemetry_config_dir, monkeypatch, tmp_path, override
 ):
     """The SDK copies the defaults set by list when distros loads its profile."""
     from cloudsmith_api import Configuration
 
     from ...core.credentials.models import CredentialResult
 
-    (telemetry_config_dir / "config.ini").write_text(
-        "[profile:a]\napi_host=https://a.example.com\n[profile:b]\n"
-    )
-    (telemetry_config_dir / "credentials.ini").write_text(
-        "[profile:a]\napi_key=dummy-key\n[profile:b]\n"
-    )
+    config = tmp_path / "parent.ini"
+    credentials = tmp_path / "parent-credentials.ini"
+    empty = tmp_path / "empty.ini"
+    empty.write_text("[profile:a]\n")
+    config.write_text("[profile:a]\napi_host=https://a.example.com\n[profile:b]\n")
+    credentials.write_text("[profile:a]\napi_key=dummy-key\n[profile:b]\n")
     for name in ("CLOUDSMITH_API_HOST", "CLOUDSMITH_CREDENTIALS_FILE"):
         monkeypatch.delenv(name, raising=False)
+
+    args = [
+        "--config-file",
+        str(config),
+        "--credentials-file",
+        str(credentials),
+        "list",
+        "distros",
+    ]
+    if override == "profile":
+        args.extend(["-P", "b"])
+    if override in ("config", "both"):
+        args.extend(["--config-file", str(empty)])
+    if override in ("credentials", "both"):
+        args.extend(["--credentials-file", str(empty)])
 
     def from_file(context):
         if context.api_key_from_file:
@@ -755,12 +771,18 @@ def test_list_distros_does_not_inherit_the_group_sdk_credentials(
         ),
     ):
         result = click.testing.CliRunner().invoke(
-            main, ["list", "distros", "-P", "b"], env={"CLOUDSMITH_PROFILE": "a"}
+            main, args, env={"CLOUDSMITH_PROFILE": "a"}
         )
     assert result.exit_code == 0, result.output
+    expected_key = "dummy-key" if override == "config" else None
+    expected_host = (
+        "https://a.example.com"
+        if override == "credentials"
+        else "https://api.cloudsmith.io"
+    )
     assert [call.args[0].api_key_from_file for call in resolve.call_args_list] == [
         "dummy-key",
-        None,
+        expected_key,
     ]
-    assert clients[0].host == "https://api.cloudsmith.io"
-    assert "X-Api-Key" not in clients[0].api_key
+    assert clients[0].host == expected_host
+    assert clients[0].api_key.get("X-Api-Key") == expected_key

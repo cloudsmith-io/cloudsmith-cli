@@ -493,6 +493,7 @@ class Options:  # pylint: disable=too-many-public-methods
         self.opts = {}
         self.config_keys_in_effect = {}
         self._before_files = {}
+        self._reader_paths = {}
         self._loading_files = False
         for k, v in kwargs.items():
             setattr(self, k, v)
@@ -512,8 +513,26 @@ class Options:  # pylint: disable=too-many-public-methods
         """Get the credentials config reader class."""
         return CredentialsReader
 
+    def restore_reader_paths(self):
+        """Discard the explicit paths that load_config prepended to each reader."""
+        for reader, paths in self._reader_paths.items():
+            reader.config_files, reader.config_searchpath = paths
+        self._reader_paths.clear()
+
     def load_files(self, config_file, creds_file, profile):
         """Reload both files without inheriting settings from a previous profile."""
+        self.restore_reader_paths()
+        for reader, path in (
+            (self.get_config_reader(), config_file),
+            (self.get_creds_reader(), creds_file),
+        ):
+            if path:
+                self._reader_paths[reader] = (
+                    reader.config_files,
+                    reader.config_searchpath,
+                )
+                reader.config_files = list(reader.config_files)
+                reader.config_searchpath = list(reader.config_searchpath)
         self.opts.update(self._before_files)
         self._before_files.clear()
         self.config_keys_in_effect.clear()
