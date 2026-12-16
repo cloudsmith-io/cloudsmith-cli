@@ -987,3 +987,65 @@ def test_domain_refresh_serializes_lookup_and_write(monkeypatch, second_is_docke
         assert second.result() == []
     assert newer.is_set()
     assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []
+
+
+def test_strict_docker_refresh_also_updates_ordinary_domains(monkeypatch):
+    old = _server_domain("old.example", "NATIVE_NPM")
+    write_cache(get_cache_path("acme", API_HOST), "acme", [old])
+    calls = []
+
+    def lookup(workspace, *, credential, require_strict):
+        calls.append(require_strict)
+        return [_server_domain("new.example", "NATIVE_NPM")]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    assert (
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True)
+        == []
+    )
+    assert get_format_domains("acme", BackendKind.NPM, api_host=API_HOST) == [
+        "new.example"
+    ]
+    assert [d.host for d in get_workspace_domains("acme", api_host=API_HOST)] == [
+        "new.example"
+    ]
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("strict_lookup", [False, True])
+@pytest.mark.parametrize("can_remove", [False, True])
+def test_refresh_invalidates_unwritable_cache(
+    monkeypatch, caplog, strict_lookup, can_remove
+):
+    from pathlib import Path
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("old.example", "NATIVE_DOCKER")])
+    write = domains.atomic_write_json
+    unlink = Path.unlink
+
+    def fail_docker_write(path, data, **kwargs):
+        if path == docker:
+            raise OSError("disk full")
+        write(path, data, **kwargs)
+
+    def remove(path, **kwargs):
+        if path == docker and not can_remove:
+            raise PermissionError("read only")
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(domains, "atomic_write_json", fail_docker_write)
+    monkeypatch.setattr(Path, "unlink", remove)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains", lambda *a, **k: []
+    )
+    assert (
+        get_workspace_domains(
+            "acme", api_host=API_HOST, refresh=True, require_verified=strict_lookup
+        )
+        == []
+    )
+    assert docker.exists() is not can_remove
+    assert ("may still authorize removed registries" in caplog.text) is not can_remove
+    assert read_cache(get_cache_path("acme", API_HOST)) == []

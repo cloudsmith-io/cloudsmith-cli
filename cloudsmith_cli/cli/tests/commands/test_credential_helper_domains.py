@@ -228,11 +228,14 @@ def test_listing_uses_newest_valid_cache_for_each_workspace(newest):
     ordinary = get_cache_path("acme")
     docker = get_cache_path("acme", require_verified=True)
     write_cache(ordinary, "acme", [_payload("ordinary.example", "DOWNLOAD")])
+    previous = ordinary.read_bytes()
     write_cache(
         docker,
         "acme",
         [] if newest == "empty" else [_payload("docker.example", "NATIVE_DOCKER")],
     )
+    # Simulate different listings even though strict refresh updates both.
+    ordinary.write_bytes(previous)
     older = docker if newest == "ordinary" else ordinary
     if newest == "corrupt":
         docker.write_text("{", encoding="utf-8")

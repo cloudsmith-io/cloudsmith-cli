@@ -371,7 +371,7 @@ def _revoke_removed_hosts(path: Path, workspace: str, payload: list[dict]) -> No
         trusted["domains"] = retained
         trusted["needs_refresh"] = True
         # The TTL uses mtime. Set it before publishing the replacement.
-        atomic_write_json(path, trusted, mtime_ns=path.stat().st_mtime_ns)
+        _replace_or_invalidate(path, trusted, keep_expiry=True)
 
 
 def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain]:
@@ -443,25 +443,46 @@ def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         logger.debug("Timed out waiting to write %s", cache_path)
 
 
+def _replace_or_invalidate(
+    path: Path, data: dict, *, keep_expiry: bool = False
+) -> None:
+    """Prefer a cache miss to an obsolete list of credential recipients."""
+    if not _safe_cache_file(path, allow_missing=True):
+        return
+    try:
+        modified = path.stat().st_mtime_ns if keep_expiry else None
+        atomic_write_json(path, data, mtime_ns=modified)
+    except OSError as exc:
+        logger.debug("Failed to write cache %s: %s", path, exc)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "WARNING: Could not update or remove %s. The stale domain cache "
+                "may still authorize removed registries. Remove the file before "
+                "using credential helpers.",
+                path,
+            )
+
+
 def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
     """Publish a listing while holding the Workspace lock."""
-    if not _safe_cache_file(cache_path, allow_missing=True):
-        return
     data = {
         "format_version": CACHE_FORMAT_VERSION,
         "workspace": workspace,
         "domains": payload,
         "cached_at": time.time(),
     }
-    try:
-        if not cache_path.name.endswith(".docker.json"):
-            _revoke_removed_hosts(
-                cache_path.with_suffix(".docker.json"), workspace, payload
-            )
-        atomic_write_json(cache_path, data)
-        logger.debug("Wrote %d domains to cache: %s", len(payload), cache_path)
-    except OSError as exc:
-        logger.debug("Failed to write cache %s: %s", cache_path, exc)
+    if cache_path.name.endswith(".docker.json"):
+        # A strict response covers all formats. Update both files independently
+        # so a failure replacing one cannot leave the other stale.
+        _replace_or_invalidate(cache_path, data)
+        cache_path = cache_path.with_suffix("").with_suffix(".json")
+    else:
+        _revoke_removed_hosts(
+            cache_path.with_suffix(".docker.json"), workspace, payload
+        )
+    _replace_or_invalidate(cache_path, data)
 
 
 class DomainVerificationRequired(Exception):
