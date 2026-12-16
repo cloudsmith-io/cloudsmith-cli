@@ -9,6 +9,17 @@ from . import v2
 from .exceptions import ApiException
 
 
+def _valid_domain(record) -> bool:
+    """Require the fields used for discovery without restricting future enums."""
+    if not isinstance(record, dict):
+        return False
+    for field in ("domain_name", "domain_type", "domain_scope"):
+        value = record.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return False
+    return True
+
+
 def list_domains(
     workspace: str,
     *,
@@ -56,7 +67,7 @@ def list_domains(
         # Only an explicit empty list can represent an empty page. Losing a
         # page would revoke valid registries when the listing is cached.
         if not isinstance(results, list) or not all(
-            isinstance(item, dict) for item in results
+            _valid_domain(item) for item in results
         ):
             raise ApiException(status=0, detail="Invalid results in domain listing.")
         domains.extend(results)

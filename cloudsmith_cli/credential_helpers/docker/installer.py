@@ -193,28 +193,44 @@ def _helper_lock(helper: str, timeout: float):
 
 @contextmanager
 def _directory_lock(directory: Path, timeout: float):
-    """Lock the directory itself on Unix so shared installs leave no private lock."""
+    """Use directory locks on Unix where supported, otherwise a writable file."""
+    import errno
     import time
 
     from filelock import FileLock, lock_descriptor
 
+    path = directory / ".cloudsmith-docker.lock"
     if os.name == "nt":
         # Windows uses the directory's inherited ACL for new files.
-        with FileLock(
-            directory / ".cloudsmith-docker.lock",
-            timeout=timeout,
-            preserve_lock_file=True,
-        ):
+        with FileLock(path, timeout=timeout, preserve_lock_file=True):
             yield
         return
 
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        try:
+            locked = lock_descriptor(fd, blocking=False)
+        except OSError as exc:
+            # Linux NFS implements flock using a write lock, which a read-only
+            # directory descriptor cannot take. Only fall back for unsupported
+            # operations, never on contention, timeout or a caller's exception.
+            if exc.errno not in (
+                errno.EBADF,
+                errno.EISDIR,
+                errno.EINVAL,
+                errno.ENOTSUP,
+            ):
+                raise
+            mode = 0o660 if os.fstat(fd).st_mode & stat.S_IWGRP else 0o600
+            with FileLock(path, mode=mode, timeout=timeout, preserve_lock_file=True):
+                yield
+            return
         deadline = time.monotonic() + timeout
-        while not lock_descriptor(fd, blocking=False):
+        while not locked:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Docker helper directory is busy: {directory}")
             time.sleep(0.05)
+            locked = lock_descriptor(fd, blocking=False)
         yield
     finally:
         os.close(fd)

@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
 # Each verified snapshot has an ID for revocations recorded in the ordinary file.
-CACHE_FORMAT_VERSION = 9
+CACHE_FORMAT_VERSION = 10
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -338,7 +338,7 @@ def _read_cache_data(cache_path: Path) -> dict | None:
         data.get("snapshot"), str
     ):
         return None
-    revoked = data.get("revoked_hosts", [])
+    revoked = data.get("revoked_hosts") if "docker_snapshot" in data else []
     if not isinstance(revoked, list) or not all(
         isinstance(host, str) for host in revoked
     ):
@@ -364,11 +364,11 @@ def _read_docker_cache(
         return None, []
     records = _domains_from_payload(data["domains"], data.get("workspace", ""))
     ordinary = _read_cache_data(path.with_suffix("").with_suffix(".json"))
-    if ordinary is None:
-        # A missing companion may have held a revocation that could not be
+    if ordinary is None or ordinary.get("docker_snapshot") != data["snapshot"]:
+        # A missing or mismatched companion may have held a revocation that could not be
         # written to the verified file. Require a live strict lookup.
         return None, []
-    revoked = _revoked_hosts(ordinary, data)
+    revoked = set(ordinary["revoked_hosts"])
     if data.get("needs_refresh") or revoked:
         return None, [
             d
@@ -378,20 +378,20 @@ def _read_docker_cache(
     return records, []
 
 
-def _revoked_hosts(ordinary: dict, trusted: dict) -> set[str]:
-    """Revocations only apply to the strict snapshot they were recorded against."""
-    if ordinary.get("revoked_snapshot") != trusted.get("snapshot"):
-        return set()
-    return set(ordinary.get("revoked_hosts", []))
-
-
 def _revoke_removed_hosts(ordinary: Path, data: dict, *, prune: bool) -> None:
     """An ordinary listing can remove verified Docker hosts, never add them."""
     path = ordinary.with_suffix(".docker.json")
     trusted = _read_cache_data(path)
     if trusted is None:
         return
-    revoked = _revoked_hosts(_read_cache_data(ordinary) or {}, trusted)
+    previous = _read_cache_data(ordinary)
+    if previous is None or previous.get("docker_snapshot") != trusted["snapshot"]:
+        # Only a strict lookup can pair these files. If either is lost, the
+        # new ordinary listing must leave the entire old snapshot unusable.
+        return
+    revoked = set(previous["revoked_hosts"])
+    data["docker_snapshot"] = trusted["snapshot"]
+    data["revoked_hosts"] = previous["revoked_hosts"]
     workspace = data["workspace"]
     current = {
         record.host.lower()
@@ -411,7 +411,6 @@ def _revoke_removed_hosts(ordinary: Path, data: dict, *, prune: bool) -> None:
         return
     # Carry revocations forward even when a write or unlink is denied. A
     # subsequent ordinary listing must never re-authorize these hosts.
-    data["revoked_snapshot"] = trusted["snapshot"]
     data["revoked_hosts"] = sorted(revoked)
     if prune and len(retained) != len(trusted["domains"]):
         trusted["domains"] = retained
@@ -531,11 +530,12 @@ def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> bool:
     if cache_path.name.endswith(".docker.json"):
         # A strict response covers all formats. Update both files independently
         # so a failure replacing one cannot leave the other stale.
-        published = _replace_or_invalidate(
-            cache_path, {**data, "snapshot": os.urandom(16).hex()}
-        )
+        snapshot = os.urandom(16).hex()
+        published = _replace_or_invalidate(cache_path, {**data, "snapshot": snapshot})
         cache_path = cache_path.with_suffix("").with_suffix(".json")
-        if not published:
+        if published:
+            data.update(docker_snapshot=snapshot, revoked_hosts=[])
+        else:
             _revoke_removed_hosts(cache_path, data, prune=False)
     else:
         _revoke_removed_hosts(cache_path, data, prune=True)

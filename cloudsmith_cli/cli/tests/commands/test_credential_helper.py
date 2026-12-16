@@ -1202,6 +1202,9 @@ def test_concurrent_docker_requests_share_a_cold_lookup(monkeypatch):
         '{"results": null}',
         '{"results": {}}',
         '{"results": [null]}',
+        '{"results": [{"domain_type":"NATIVE_DOCKER","domain_scope":"GLOBAL"}]}',
+        '{"results": [{"domain_name":"registry.example","domain_type":"   ","domain_scope":"GLOBAL"}]}',
+        '{"results": [{"domain_name":"registry.example","domain_type":"NATIVE_DOCKER","domain_scope":1}]}',
         "invalid",
     ],
 )
@@ -1236,3 +1239,56 @@ def test_incomplete_listing_preserves_both_caches(require_verified, bad_page, bo
         )
     assert len(httpretty.latest_requests()) == bad_page
     assert {p: p.read_bytes() for p in before} == before
+
+
+@pytest.mark.parametrize(
+    "loss", ["deleted", "corrupt", "missing_revocations", "unreadable_docker"]
+)
+def test_ordinary_refresh_cannot_repair_lost_docker_revocations(monkeypatch, loss):
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    records = [
+        _server_domain(host, "NATIVE_DOCKER")
+        for host in ("keep.example", "revoked.example")
+    ]
+    write_cache(docker, "acme", records)
+    # Simulate the case where a revocation was only persisted in the companion.
+    replace = domains._replace_or_invalidate
+
+    def write_ordinary(path, data, **kwargs):
+        return path != docker and replace(path, data, **kwargs)
+
+    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+
+    def cached():
+        return get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+        )
+
+    with monkeypatch.context() as patch_cache:
+        patch_cache.setattr(domains, "_replace_or_invalidate", write_ordinary)
+        write_cache(ordinary, "acme", records[:1])
+        assert cached() == ["keep.example"]
+        if loss == "deleted":
+            ordinary.unlink()
+        elif loss == "corrupt":
+            ordinary.write_bytes(b"{")
+        elif loss == "missing_revocations":
+            data = json.loads(ordinary.read_text())
+            del data["revoked_hosts"]
+            ordinary.write_text(json.dumps(data))
+        else:
+            read = domains._read_cache_data
+            patch_cache.setattr(
+                domains,
+                "_read_cache_data",
+                lambda path: None if path == docker else read(path),
+            )
+        write_cache(ordinary, "acme", records)
+    assert cached() == []
+    write_cache(ordinary, "acme", records)
+    assert cached() == []
+    write_cache(docker, "acme", records)
+    assert cached() == ["keep.example", "revoked.example"]

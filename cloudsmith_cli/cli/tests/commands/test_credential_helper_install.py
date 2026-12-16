@@ -3296,3 +3296,42 @@ def test_failed_explicit_refresh_leaves_docker_unchanged(
     assert "retry" in result.stderr.lower()
     assert config.read_bytes() == original
     assert not list(_bin_entries(tmp_path / "bin"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory locking")
+def test_docker_directory_lock_on_nfs(tmp_path, monkeypatch):
+    """Simulate Linux NFS denying a write lock on a directory descriptor."""
+    import errno
+    import filelock
+    from ....credential_helpers.docker.installer import _directory_lock
+
+    def reject_directory(fd, *, blocking):
+        assert stat.S_ISDIR(os.fstat(fd).st_mode)
+        raise OSError(errno.EBADF, "read-only directory descriptor")
+
+    monkeypatch.setattr(filelock, "lock_descriptor", reject_directory)
+    config, target = tmp_path / "docker", tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    monkeypatch.setenv("PATH", str(target))
+    target.mkdir()
+    target.chmod(0o775)
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    for directory, mode in [(config, 0o600), (target, 0o660)]:
+        path = directory / ".cloudsmith-docker.lock"
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+        with filelock.FileLock(path, preserve_lock_file=True):
+            with pytest.raises(TimeoutError), _directory_lock(directory, timeout=0):
+                pytest.fail("contended lock was bypassed")
+    installer.uninstall(bin_dir=str(target))
+    assert not list(_bin_entries(target))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory locking")
+def test_docker_busy_directory_does_not_fall_back_to_a_file(tmp_path):
+    from ....credential_helpers.docker.installer import _directory_lock
+
+    with _directory_lock(tmp_path, timeout=0):
+        with pytest.raises(TimeoutError), _directory_lock(tmp_path, timeout=0):
+            pytest.fail("contended directory was bypassed")
+    assert not list(tmp_path.iterdir())

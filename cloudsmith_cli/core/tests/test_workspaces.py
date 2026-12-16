@@ -173,3 +173,12 @@ def test_domain_request_rejects_unexpected_unverified_session(monkeypatch):
     )
     with pytest.raises(ApiException):
         workspaces.list_domains("acme", credential=CREDENTIAL, require_strict=True)
+
+
+@httpretty.activate(allow_net_connect=False)
+def test_domain_listing_allows_unknown_type_and_scope():
+    future = _domain("new.example", "FUTURE_TYPE", "FUTURE_SCOPE")
+    httpretty.register_uri(
+        httpretty.GET, DOMAINS_URL, body=json.dumps({"results": [future]})
+    )
+    assert workspaces.list_domains("acme", credential=CREDENTIAL) == [future]
