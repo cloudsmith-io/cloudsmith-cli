@@ -1510,7 +1510,9 @@ def test_docker_explicit_paths_without_a_home(tmp_path, monkeypatch):
     assert not list(_bin_entries(bin_dir))
 
 
-def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):
+@pytest.mark.windows
+@pytest.mark.parametrize("malformed", [False, True])
+def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch, malformed):
     """The future launcher wins on PATH, but cannot be uninstalled before it exists."""
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
@@ -1524,16 +1526,30 @@ def test_docker_upgrade_to_an_earlier_path_directory(tmp_path, monkeypatch):
     assert not target.exists()
     installer.install(discover=False)
     [status] = installer.statuses()
-    assert status["launcher"] == str(target / "docker-credential-cloudsmith")
-    old_launcher = old / "docker-credential-cloudsmith"
+    name = _launcher_filename("docker-credential-cloudsmith", windows=os.name == "nt")
+    assert Path(status["launcher"]) == target / name
+    old_launcher = old / name
     config_path = tmp_path / ".docker" / "config.json"
+    if malformed:
+        config_path.write_text("{")
     original = config_path.read_bytes()
+    # Only the shadowed file needs to be touched. The config belongs to the
+    # active launcher and may be read-only or broken.
+    from ....credential_helpers.docker import installer as docker
+
+    lock = docker._directory_lock
+
+    def lock_launcher_only(directory, timeout):
+        assert directory == old.resolve()
+        return lock(directory, timeout)
+
+    monkeypatch.setattr(docker, "_directory_lock", lock_launcher_only)
     preview = installer.uninstall(bin_dir=str(old), dry_run=True)
     assert old_launcher.exists()
     assert any("keep" in action and "credHelpers" in action for action in preview)
     installer.uninstall(bin_dir=str(old))
     assert not old_launcher.exists()
-    assert (target / "docker-credential-cloudsmith").exists()
+    assert (target / name).exists()
     assert config_path.read_bytes() == original
 
 

@@ -799,9 +799,6 @@ class DockerInstaller:
         actions: list[str] = []
         launcher_path = _launcher_path(target_dir, helper)
 
-        def config_will_change():
-            return merge_config_file(config_path, mutate, dry_run=True)
-
         def active_launcher():
             if remove_stale_mappings:
                 _check_missing_launcher(target_dir, helper)
@@ -812,6 +809,13 @@ class DockerInstaller:
                 scope,
                 installing=False,
                 allow_shadowed=bin_dir is not None,
+            )
+
+        def config_will_change():
+            # Called under the helper-name lock. Removing a shadowed copy
+            # never needs to open the active launcher's Docker config.
+            return not active_launcher() and merge_config_file(
+                config_path, mutate, dry_run=True
             )
 
         if dry_run:
@@ -826,7 +830,7 @@ class DockerInstaller:
             if active:
                 actions.append(f"would keep credHelpers entries for {active}")
                 return actions
-            if config_will_change():
+            if merge_config_file(config_path, mutate, dry_run=True):
                 actions.append(
                     f"would remove credHelpers entries with value"
                     f" {helper!r} from {config_path}"
