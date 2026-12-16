@@ -607,27 +607,28 @@ jobs:
           # Immutable Cloudsmith repo: push the tag only if absent (inspect runs
           # post-auth, so non-zero = not present). Docker Hub is mutable.
           CLOUDSMITH_IMAGE="docker.cloudsmith.io/${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}/cloudsmith-cli:${VERSION}"
-          TAGS=()
           if docker buildx imagetools inspect "${CLOUDSMITH_IMAGE}" >/dev/null 2>&1; then
             echo "skip (already published): ${CLOUDSMITH_IMAGE}"
-          else
-            TAGS+=(-t "${CLOUDSMITH_IMAGE}")
-          fi
-          # Docker Hub (mutable): pinned tag here. The promote-channels job
-          # moves the floating tags (latest/major/major.minor).
-          # Cloudsmith (immutable) keeps only the pinned :${VERSION} tag.
-          if [ "${HAS_DOCKERHUB}" = "true" ]; then
-            TAGS+=(-t "${DOCKERHUB_REPOSITORY}:${VERSION}")
-          fi
-
-          if [ "${#TAGS[@]}" -eq 0 ]; then
-            echo "image ${VERSION} already published; skipping"
             DIGEST="$(docker buildx imagetools inspect "${CLOUDSMITH_IMAGE}" --format '{{json .Manifest}}' | jq -r .digest)"
+            # Copy the published image instead of rebuilding it, so both
+            # registries hold the same digest and one attestation covers both.
+            if [ "${HAS_DOCKERHUB}" = "true" ]; then
+              docker buildx imagetools create \
+                -t "${DOCKERHUB_REPOSITORY}:${VERSION}" \
+                "${CLOUDSMITH_IMAGE%:*}@${DIGEST}"
+            fi
             {
               echo "name=${CLOUDSMITH_IMAGE%:*}"
               echo "digest=${DIGEST}"
             } >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          TAGS=(-t "${CLOUDSMITH_IMAGE}")
+          # Docker Hub (mutable): pinned tag here. The promote-channels job
+          # moves the floating tags (latest/major/major.minor).
+          # Cloudsmith (immutable) keeps only the pinned :${VERSION} tag.
+          if [ "${HAS_DOCKERHUB}" = "true" ]; then
+            TAGS+=(-t "${DOCKERHUB_REPOSITORY}:${VERSION}")
           fi
 
           docker buildx build \
