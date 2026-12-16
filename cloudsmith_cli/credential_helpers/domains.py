@@ -751,11 +751,15 @@ def _lookup_workspace_domains(
             return []
 
         token = _begin_lookup(ticket) if enabled and verified else None
-        if refresh and require_verified and token is None:
-            return _failed_refresh(
-                strict,
-                "Could not reserve the update. Check domain cache permissions and disk space.",
-            )
+        if require_verified and token is None:
+            # Without a ticket we cannot tell whether a later lookup revoked
+            # any hosts in a live response. Use only the verified survivors.
+            reason = "Could not reserve the update. Check domain cache permissions and disk space."
+            if refresh:
+                return _failed_refresh(strict, reason)
+            if strict and not fallback:
+                raise DomainVerificationRequired(reason)
+            return fallback
 
     try:
         payload = list_domains(

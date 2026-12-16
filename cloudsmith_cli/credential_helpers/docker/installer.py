@@ -20,6 +20,7 @@ import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from ...core.cache_utils import merge_config_file
 from ..backends import BackendKind
@@ -523,30 +524,21 @@ def _publish_launcher(
 
     # Existing mappings can already invoke this name. Keep the old launcher
     # (including its ownership and ACLs) active until the config write succeeds.
-    existed = config.exists()
     changed = merge_config_file(config, mutate)
     try:
         staged.replace(launcher)
-    except OSError:
-        if changed:
-            # merge_config_file creates the backup only when replacing an
-            # existing file. Never restore an unrelated backup for a new file.
-            backup = config.with_name(config.name + ".bak")
-            try:
-                if existed:
-                    backup.replace(config)
-                else:
-                    config.unlink(missing_ok=True)
-            except OSError as exc:
-                recovery = (
-                    f"Restore {config} from {backup}."
-                    if existed
-                    else f"Check the new mappings in {config}."
-                )
-                raise OSError(
-                    f"Could not replace {launcher} or restore the Docker mappings. {recovery}"
-                ) from exc
-        raise
+    except OSError as exc:
+        if not changed:
+            raise
+        # Docker does not participate in our lock. Even comparing contents
+        # before a rename cannot rule out a concurrent login or config edit.
+        # The text backup also cannot restore all the original metadata.
+        raise OSError(
+            f"Saved Docker mappings in {config} but could not replace {launcher}. "
+            f"The old launcher is still active. Check launcher permissions and "
+            f"retry the install before using Docker. To undo the change, review "
+            f"credHelpers in {config} and revert only the affected entries."
+        ) from exc
     return changed
 
 
@@ -654,16 +646,29 @@ class DockerInstaller:
                 raise DomainRefreshError(message) from None
             actions.append(f"WARNING: {message}")
 
-        if refresh and not discover:
-            raise DomainRefreshError(
-                "Cannot combine --refresh with --no-discover for Docker."
-            )
+        can_discover = bool(org and org.strip() and credential and credential.api_key)
+        if refresh:
+            if not discover:
+                raise DomainRefreshError(
+                    "Cannot combine --refresh with --no-discover for Docker."
+                )
+            if not can_discover:
+                raise DomainRefreshError(
+                    "Docker --refresh requires a Workspace and credentials. "
+                    "Set --workspace and authenticate, then retry."
+                )
+            if (api_host and urlparse(api_host).scheme != "https") or (
+                tls and not (tls["ssl_verify"] and tls["ssl_verify_strict"])
+            ):
+                raise DomainRefreshError(
+                    "Use HTTPS with full certificate verification and retry with --refresh."
+                )
         if discover:
             if dry_run:
                 # Discovery queries the API and refreshes the on-disk domain
                 # cache, neither of which a "no changes" preview may do.
                 actions.append("skipped custom-domain auto-discovery (dry run)")
-            elif org and credential and credential.api_key:
+            elif can_discover and org:
                 from ...core.api.exceptions import ApiException
 
                 try:
@@ -705,11 +710,6 @@ class DockerInstaller:
                     actions.append(
                         f"discovered {len(new_hosts)} new Docker custom domain(s)"
                     )
-            elif refresh:
-                raise DomainRefreshError(
-                    "Docker --refresh requires a Workspace and credentials. "
-                    "Set --workspace and authenticate, then retry."
-                )
             else:
                 logger.debug(
                     "skipped auto-discovery"

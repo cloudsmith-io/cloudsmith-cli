@@ -1292,3 +1292,33 @@ def test_ordinary_refresh_cannot_repair_lost_docker_revocations(monkeypatch, los
     assert cached() == []
     write_cache(docker, "acme", records)
     assert cached() == ["keep.example", "revoked.example"]
+
+
+@pytest.mark.parametrize("prior", ["cold", "warm", "revoked"])
+def test_failed_reservation_only_allows_verified_survivors(monkeypatch, prior):
+    from ....credential_helpers import domains
+
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    if prior != "cold":
+        write_cache(
+            get_cache_path("acme", API_HOST, require_verified=True),
+            "acme",
+            [keep, _server_domain("removed.example", "NATIVE_DOCKER")],
+        )
+    if prior == "revoked":
+        write_cache(get_cache_path("acme", API_HOST), "acme", [keep])
+
+    monkeypatch.setattr(domains, "_begin_lookup", lambda path: None)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unreserved request"),
+    )
+    expected = {
+        "cold": [],
+        "warm": ["keep.example", "removed.example"],
+        "revoked": ["keep.example"],
+    }
+    assert (
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST)
+        == expected[prior]
+    )

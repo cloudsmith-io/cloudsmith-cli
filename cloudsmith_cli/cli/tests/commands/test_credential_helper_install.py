@@ -3151,10 +3151,10 @@ def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monke
 
 @pytest.mark.windows
 @pytest.mark.parametrize("config_state", ["existing", "new", "unchanged"])
-def test_failed_launcher_replacement_restores_docker_mappings(
+def test_failed_launcher_replacement_preserves_concurrent_docker_edits(
     tmp_path, monkeypatch, config_state
 ):
-    """The new mapping is committed first and rolled back on publication failure."""
+    """Docker can update its config after our write without taking our locks."""
     config = tmp_path / "docker" / "config.json"
     monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
     target = tmp_path / "bin"
@@ -3168,7 +3168,7 @@ def test_failed_launcher_replacement_restores_docker_mappings(
         config.unlink()
     elif config_state == "existing":
         config.write_bytes(b'{"auths":{"other.example":{}}}')
-    before = config.read_bytes() if config.exists() else None
+    concurrent = b'{\r\n  "auths": {"concurrent.example": {}}\r\n}\r\n'
     backup = config.with_name("config.json.bak")
     backup.write_bytes(b"old unrelated backup")
     host = installer.DEFAULT_HOST if config_state == "unchanged" else "new.example"
@@ -3177,13 +3177,19 @@ def test_failed_launcher_replacement_restores_docker_mappings(
     def fail_publish(path, destination):
         if destination == launcher:
             assert json.loads(config.read_text())["credHelpers"][host] == "cloudsmith"
+            config.write_bytes(concurrent)
             raise PermissionError("publish denied")
         return replace(path, destination)
 
     monkeypatch.setattr(Path, "replace", fail_publish)
-    with pytest.raises(PermissionError, match="publish denied"):
+    with pytest.raises(OSError) as exc:
         installer.install(bin_dir=str(target), domains=(host,), discover=False)
-    assert (config.read_bytes() if config.exists() else None) == before
+    assert config.read_bytes() == concurrent
+    if config_state == "unchanged":
+        assert "publish denied" in str(exc.value)
+    else:
+        assert "retry the install" in str(exc.value)
+        assert "credHelpers" in str(exc.value)
     if config_state != "existing":
         assert backup.read_bytes() == b"old unrelated backup"
     assert os.path.samestat(launcher.stat(), inode)
@@ -3388,3 +3394,39 @@ def test_failed_docker_discovery_aborts_explicit_reinstall(
     assert "private.example" not in str(error.value)
     assert (launcher.read_bytes(), config.read_bytes()) == original
     assert not config.with_name("config.json.bak").exists()
+
+
+@pytest.mark.parametrize(
+    "missing", ["workspace", "credential", "verification", "discovery", None]
+)
+def test_docker_refresh_preview_validates_without_discovery(
+    tmp_path, monkeypatch, missing
+):
+    from ....credential_helpers.domains import DomainRefreshError
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "docker"))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(
+        _INSTALLER_GET_FORMAT_DOMAINS,
+        lambda *args, **kwargs: pytest.fail("live discovery"),
+    )
+
+    def preview():
+        return DockerInstaller().install(
+            bin_dir=str(tmp_path / "bin"),
+            dry_run=True,
+            refresh=True,
+            discover=missing != "discovery",
+            org=None if missing == "workspace" else "acme",
+            credential=None
+            if missing == "credential"
+            else CredentialResult(api_key="dummy", source_name="test"),
+            tls={"ssl_verify": missing != "verification", "ssl_verify_strict": True},
+        )
+
+    if missing:
+        with pytest.raises(DomainRefreshError):
+            preview()
+    else:
+        assert any("dry run" in action for action in preview())
+    assert not list(tmp_path.iterdir())
