@@ -150,8 +150,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sbom
+          # uv.lock names PyPI, so check it against PyPI. The export sends no request.
           uv export --format cyclonedx1.5 --preview-features sbom-export \
-            --locked --no-dev --extra all \
+            --locked --offline --default-index https://pypi.org/simple --no-dev --extra all \
             --output-file sbom/cloudsmith-cli.cdx.json >/dev/null
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -621,6 +622,11 @@ jobs:
 
           if [ "${#TAGS[@]}" -eq 0 ]; then
             echo "image ${VERSION} already published; skipping"
+            DIGEST="$(docker buildx imagetools inspect "${CLOUDSMITH_IMAGE}" --format '{{json .Manifest}}' | jq -r .digest)"
+            {
+              echo "name=${CLOUDSMITH_IMAGE%:*}"
+              echo "digest=${DIGEST}"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
