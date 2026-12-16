@@ -37,6 +37,8 @@ ENV PATH="/opt/cloudsmith:${PATH}"
 
 COPY --from=unpack /opt/cloudsmith /opt/cloudsmith
 
+# The pinned base image can lag the Alpine security fixes.
+RUN apk upgrade --no-cache
 RUN adduser -D -u 1000 cloudsmith
 USER cloudsmith
 

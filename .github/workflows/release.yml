@@ -503,7 +503,7 @@ jobs:
   publish-containers:
     needs: [validate, stage-github]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
@@ -599,6 +599,13 @@ jobs:
             --build-arg "VCS_REF=${GITHUB_SHA}" \
             "${TAGS[@]}" \
             --push .
+
+      # A failure here keeps the GitHub release a draft and leaves the floating tags in place.
+      - name: Fail on fixable critical or high vulnerabilities in the image
+        run: |
+          bash .github/scripts/check-image-scan.sh \
+            "${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}" \
+            "docker.cloudsmith.io/${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}/cloudsmith-cli:${VERSION}"
 
   notify-downstream-repos:
     # Sends a cloudsmith-cli-release event with the version to each repository
