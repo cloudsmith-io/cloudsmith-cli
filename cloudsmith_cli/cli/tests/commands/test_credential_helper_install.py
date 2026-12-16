@@ -842,7 +842,7 @@ def test_docker_launcher_isolates_partial_scope(
 def test_docker_launcher_lifecycle(
     tmp_path, monkeypatch, scope, collision, workspace, key
 ):
-    """Run install, get and uninstall offline in separate processes."""
+    """Exercise install, upgrade, lookup, revocation and uninstall in separate processes."""
     from ....credential_helpers import domains
 
     for name in list(os.environ):
@@ -882,8 +882,6 @@ def test_docker_launcher_lifecycle(
                 "credential-helper",
                 operation,
                 "docker",
-                "--bin-dir",
-                str(bin_dir),
                 *flags,
             ],
             cwd=tmp_path,
@@ -892,8 +890,7 @@ def test_docker_launcher_lifecycle(
             timeout=30,
         )
 
-    installed = manage(
-        "install",
+    install_flags = (
         *scope,
         "--config-file",
         str(config),
@@ -904,17 +901,31 @@ def test_docker_launcher_lifecycle(
         "--no-discover",
         "-S",
     )
+    custom = ("--bin-dir", str(bin_dir))
+    installed = manage("install", *custom, *install_flags)
     assert installed.returncode == 0, installed.stderr
     mapping = json.loads(config_path.read_text())["credHelpers"]
     launcher = bin_dir / _launcher_filename(
         "docker-credential-" + mapping[registry], windows=os.name == "nt"
     )
 
+    # Upgrade to the default directory while the old launcher is on PATH.
+    default = resolve_bin_dir()
+    original_path = os.environ["PATH"]
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join((str(default), str(bin_dir), original_path))
+    )
+    upgraded = manage("install", *install_flags)
+    assert upgraded.returncode == 0, upgraded.stderr
+    old_launcher = launcher
+    launcher = default / launcher.name
+    assert launcher.exists() and old_launcher.exists()
+
     # Docker and the uninstall command run in a different shell.
     monkeypatch.setenv("CLOUDSMITH_PROFILE", "other")
     monkeypatch.setenv("CLOUDSMITH_WORKSPACE", "other")
     monkeypatch.setenv("CLOUDSMITH_ORG", "legacy")
-    monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
+    monkeypatch.setenv("PATH", original_path)
 
     def get():
         return subprocess.run(
@@ -956,6 +967,24 @@ def test_docker_launcher_lifecycle(
         assert rejected.returncode == 1, rejected.stderr
         assert "different profile or Workspace" in rejected.stderr
         assert (launcher.read_bytes(), config_path.read_bytes()) == before
+
+    # Removing the old copy must leave the off-PATH default usable with the
+    # installed scope, including the same verified registry and credentials.
+    removed_old = manage("uninstall", *custom, *scope)
+    assert removed_old.returncode == 0, removed_old.stderr
+    assert not old_launcher.exists()
+    assert json.loads(config_path.read_text())["credHelpers"] == mapping
+    remaining = get()
+    assert remaining.returncode == 0, remaining.stderr
+    assert json.loads(remaining.stdout) == json.loads(allowed.stdout)
+
+    domains.write_cache(
+        domains.get_cache_path(workspace, "https://api.cloudsmith.io"), workspace, []
+    )
+    revoked = get()
+    assert revoked.returncode == 1, revoked.stderr
+    assert revoked.stdout.strip() == "credentials not found in native keychain"
+    assert key not in revoked.stderr
 
     removed = manage("uninstall", *scope)
     assert removed.returncode == 0, removed.stderr
