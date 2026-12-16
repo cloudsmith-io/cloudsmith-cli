@@ -492,34 +492,30 @@ def test_color_choices_are_text_for_click_before_8_2():
     assert result.output == "False\n"
 
 
-@pytest.mark.parametrize("option", ["--api-host", "--proxy"])
-def test_malformed_url_is_a_usage_error(option):
+@pytest.mark.parametrize(
+    "option,setting", [("--api-host", "api_host"), ("--proxy", "proxy")]
+)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[bad",
+        "https://user:dummy-secret@[bad",
+        "https://user:dummy-secret.example.com",
+    ],
+)
+def test_malformed_url_is_a_usage_error_without_echoing_input(option, setting, url):
     @click.command()
     @initialise_session
     def command(opts):
         pass
 
-    result = click.testing.CliRunner().invoke(
-        command, [option, "http://[bad"], obj=Options()
-    )
+    result = click.testing.CliRunner().invoke(command, [option, url], obj=Options())
 
     assert result.exit_code == 2, result.output
-    assert '"http://[bad" is not a valid URL' in result.output
-
-
-@pytest.mark.parametrize("option", ["--api-host", "--proxy"])
-def test_malformed_url_does_not_echo_credentials(option):
-    @click.command()
-    @initialise_session
-    def command(opts):
-        pass
-
-    result = click.testing.CliRunner().invoke(
-        command, [option, "https://user:dummy-secret@[bad"], obj=Options()
+    assert (
+        f"{setting} is not a valid URL. Check the host and the port." in result.output
     )
-
-    assert result.exit_code == 2, result.output
-    assert "not a valid URL" in result.output
+    assert url not in result.output
     assert "dummy-secret" not in result.output
 
 
@@ -530,7 +526,8 @@ def test_malformed_proxy_in_cwd_config_is_a_usage_error(tmp_path, monkeypatch):
     result = click.testing.CliRunner().invoke(main, ["whoami"])
 
     assert result.exit_code == 2, result.output
-    assert '"http://[bad" is not a valid URL' in result.output
+    assert "proxy is not a valid URL. Check the host and the port." in result.output
+    assert "http://[bad" not in result.output
 
 
 @pytest.fixture

@@ -899,6 +899,27 @@ def test_docker_rechecks_scope_after_domain_discovery(tmp_path, monkeypatch):
     assert config["credHelpers"] == {installer.DEFAULT_HOST: "cloudsmith-acme"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX runtime directory permissions")
+def test_linux_helper_lock_uses_private_runtime_directory(tmp_path, monkeypatch):
+    """Use a stable private directory, falling back only when it is absent."""
+    from ....credential_helpers.docker import installer as docker
+
+    runtime = Path(f"/run/user/{os.geteuid()}")
+    local = tmp_path / "runtime"
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "other"))
+    monkeypatch.setattr(
+        docker, "Path", lambda path: local if Path(path) == runtime else Path(path)
+    )
+
+    assert docker._user_lock_dir() is None
+    local.mkdir(mode=0o700)
+    assert docker._user_lock_dir() == local / "cloudsmith-docker"
+    local.chmod(0o777)
+    with pytest.raises(OSError, match="Unsafe runtime directory"):
+        docker._user_lock_dir()
+
+
 @pytest.mark.windows
 def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
     """Both operations hold the same process lock while committing Docker config."""

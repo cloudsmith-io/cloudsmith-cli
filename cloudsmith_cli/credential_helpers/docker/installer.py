@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -82,7 +83,7 @@ def _windows_helper_lock(name: str, timeout: float):
         kernel.CloseHandle(handle)
 
 
-def _user_lock_dir() -> Path:
+def _user_lock_dir() -> Path | None:
     """Use the OS-managed user directory, independent of shell temp settings."""
     if sys.platform == "darwin":
         import subprocess
@@ -97,10 +98,19 @@ def _user_lock_dir() -> Path:
             raise OSError("Unable to locate the per-user temporary directory.")
         return Path(result.stdout.strip()) / "cloudsmith-docker"
 
-    # Other Unix systems with a private runtime directory.
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.geteuid()}")
-    info = runtime.lstat()
-    if not runtime.is_dir() or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+    # Always choose the same directory on Linux, even across login shells
+    # and services that set (or omit) XDG_RUNTIME_DIR differently.
+    uid = os.geteuid()
+    runtime = Path(f"/run/user/{uid}")
+    if sys.platform != "linux" and os.environ.get("XDG_RUNTIME_DIR"):
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    try:
+        info = runtime.lstat()
+    except FileNotFoundError:
+        if sys.platform == "linux":
+            return None
+        raise
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
         raise OSError(f"Unsafe runtime directory: {runtime}")
     return runtime / "cloudsmith-docker"
 
@@ -114,7 +124,8 @@ def _helper_lock(helper: str, timeout: float):
             yield
         return
 
-    if sys.platform == "linux":
+    directory = _user_lock_dir()
+    if directory is None:
         import errno
         import socket
         import time
@@ -141,7 +152,6 @@ def _helper_lock(helper: str, timeout: float):
 
     from filelock import FileLock
 
-    directory = _user_lock_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with FileLock(
         directory / f"{name}.lock", timeout=timeout, mode=0o600, preserve_lock_file=True

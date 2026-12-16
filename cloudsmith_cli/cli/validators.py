@@ -143,12 +143,11 @@ def validate_url(name: str, url: str | None) -> None:
         return
     try:
         parse_url(url)
-    except ValueError as error:
-        # A malformed URL cannot be reliably parsed to remove secrets.
-        display = "" if any(c in url for c in "@?#") else f' "{url}"'
+    except ValueError:
+        # Neither the malformed input nor the parser error can be safely redacted.
         raise click.UsageError(
-            f"{name}{display} is not a valid URL. Check the host and the port."
-        ) from error
+            f"{name} is not a valid URL. Check the host and the port."
+        ) from None
 
 
 def validate_untrusted_api_host(host, extra_suffixes=()):
