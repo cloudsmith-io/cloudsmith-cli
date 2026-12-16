@@ -41,17 +41,49 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@contextmanager
+def _windows_helper_lock(name: str, timeout: float):
+    """Use one mutex per Windows account and name across login sessions."""
+    import ctypes
+    from ctypes import wintypes
+
+    # NameSamCompatible includes the domain and is independent of the
+    # environment, even with a redirected or read-only user profile.
+    account = ctypes.create_unicode_buffer(512)
+    size = wintypes.ULONG(len(account))
+    get_name = ctypes.WinDLL("secur32", use_last_error=True).GetUserNameExW
+    get_name.restype = wintypes.BOOLEAN
+    get_name.argtypes = [ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG)]
+    if not get_name(2, account, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    user = hashlib.sha256(account.value.casefold().encode()).hexdigest()
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateMutexW(None, False, f"Global\\CloudsmithDocker-{user}-{name}")
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        result = kernel.WaitForSingleObject(handle, int(timeout * 1000))
+        if result == 0x102:  # WAIT_TIMEOUT
+            raise TimeoutError("Docker helper is busy. Retry later.")
+        if result not in (0, 0x80):  # WAIT_OBJECT_0 or WAIT_ABANDONED
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def _user_lock_dir() -> Path:
     """Use the OS-managed user directory, independent of shell temp settings."""
-    if os.name == "nt":
-        import ctypes
-
-        # CSIDL_LOCAL_APPDATA, even if TEMP or USERPROFILE was overridden.
-        path = ctypes.create_unicode_buffer(260)
-        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001C, None, 0, path):
-            raise OSError("Unable to locate the local application data directory.")
-        return Path(path.value) / "Cloudsmith" / "Locks"
-
     if sys.platform == "darwin":
         import subprocess
 
@@ -77,6 +109,11 @@ def _user_lock_dir() -> Path:
 def _helper_lock(helper: str, timeout: float):
     """Serialize a name even across different Docker configs and bin directories."""
     name = hashlib.sha256(helper.encode()).hexdigest()
+    if os.name == "nt":
+        with _windows_helper_lock(name, timeout):
+            yield
+        return
+
     if sys.platform == "linux":
         import errno
         import socket
