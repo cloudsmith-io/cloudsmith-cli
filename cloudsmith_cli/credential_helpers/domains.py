@@ -515,7 +515,7 @@ def _replace_or_invalidate(
         return False
 
 
-def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
+def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> bool:
     """Publish a listing while holding the Workspace lock."""
     data = {
         "format_version": CACHE_FORMAT_VERSION,
@@ -523,6 +523,7 @@ def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
         "domains": payload,
         "cached_at": time.time(),
     }
+    published = True
     if cache_path.name.endswith(".docker.json"):
         # A strict response covers all formats. Update both files independently
         # so a failure replacing one cannot leave the other stale.
@@ -534,7 +535,19 @@ def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
             _revoke_removed_hosts(cache_path, data, prune=False)
     else:
         _revoke_removed_hosts(cache_path, data, prune=True)
-    _replace_or_invalidate(cache_path, data)
+    return _replace_or_invalidate(cache_path, data) and published
+
+
+class DomainRefreshError(OSError):
+    """The requested domain refresh could not be committed safely."""
+
+
+def _failed_refresh(strict: bool, reason: str) -> list[WorkspaceDomain]:
+    message = f"Domain refresh failed. {reason} Retry with --refresh."
+    if strict:
+        raise DomainRefreshError(message)
+    logger.warning(message)
+    return []
 
 
 class DomainVerificationRequired(Exception):
@@ -636,6 +649,8 @@ def get_workspace_domains(
                 tls=tls,
             )
     except TimeoutError as exc:
+        if refresh:
+            return _failed_refresh(strict, "Timed out waiting for the domain cache.")
         if strict:
             from ..core.api.exceptions import ApiException
 
@@ -721,6 +736,11 @@ def _lookup_workspace_domains(
             return []
 
         token = _begin_lookup(ticket) if enabled and verified else None
+        if refresh and verified and token is None:
+            return _failed_refresh(
+                strict,
+                "Could not reserve the update. Check domain cache permissions and disk space.",
+            )
 
     try:
         payload = list_domains(
@@ -744,15 +764,28 @@ def _lookup_workspace_domains(
     if token is not None:
         with _workspace_lock(cache_path) as enabled:
             if not enabled:
+                if refresh:
+                    return _failed_refresh(
+                        strict, "The domain cache became unavailable."
+                    )
                 return []
             if not _still_current(ticket, token):
+                if refresh:
+                    return _failed_refresh(
+                        strict, "Another lookup superseded the request."
+                    )
                 # A newer request took precedence. Never publish or use
                 # this response, even if the newer request is still running.
                 if require_verified:
                     cached, remaining = _read_docker_cache(cache_path)
                     return cached if cached is not None else remaining
                 return read_cache(cache_path) or []
-            _write_cache(cache_path, workspace, payload)
+            published = _write_cache(cache_path, workspace, payload)
+            if refresh and not published:
+                return _failed_refresh(
+                    strict,
+                    "Could not save the domain cache. Check permissions and disk space.",
+                )
 
     return _domains_from_payload(payload, workspace)
 

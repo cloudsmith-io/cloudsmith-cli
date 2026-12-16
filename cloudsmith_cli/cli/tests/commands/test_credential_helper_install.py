@@ -3239,3 +3239,60 @@ def test_docker_discovery_transport_error_is_actionable_and_redacted(
     message = " ".join(actions)
     assert "API connection" in message and "certificate" in message
     assert "status 0" not in message and "secret.example" not in message
+
+
+@pytest.mark.parametrize("failure", ["reservation", "superseded", "publish"])
+def test_failed_explicit_refresh_leaves_docker_unchanged(
+    tmp_path, monkeypatch, runner, failure
+):
+    from ....credential_helpers import domains
+
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("CLOUDSMITH_API_KEY", "dummy")
+    monkeypatch.setenv("CLOUDSMITH_API_HOST", "https://api.cloudsmith.io")
+    docker = domains.get_cache_path(
+        "acme", "https://api.cloudsmith.io", require_verified=True
+    )
+    domains.write_cache(
+        docker,
+        "acme",
+        [
+            {
+                "domain_name": "stale.example",
+                "domain_scope": "WORKSPACE",
+                "domain_type": "NATIVE_DOCKER",
+            }
+        ],
+    )
+    config = tmp_path / ".docker" / "config.json"
+    config.parent.mkdir()
+    original = b'{"credHelpers":{"unrelated.example":"other"}}'
+    config.write_bytes(original)
+    if failure == "reservation":
+        monkeypatch.setattr(domains, "_begin_lookup", lambda path: None)
+    elif failure == "superseded":
+        monkeypatch.setattr(domains, "_still_current", lambda *args: False)
+    else:
+        monkeypatch.setattr(
+            domains, "_replace_or_invalidate", lambda *args, **kwargs: False
+        )
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains", lambda *args, **kwargs: []
+    )
+    result = runner.invoke(
+        credential_helper,
+        [
+            "install",
+            "docker",
+            "-w",
+            "acme",
+            "--refresh",
+            "--bin-dir",
+            str(tmp_path / "bin"),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "retry" in result.stderr.lower()
+    assert config.read_bytes() == original
+    assert not list(_bin_entries(tmp_path / "bin"))

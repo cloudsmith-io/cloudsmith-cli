@@ -25,7 +25,12 @@ from typing import TYPE_CHECKING
 from ...core.cache_utils import merge_config_file
 from ..backends import BackendKind
 from ..common import path_warning
-from ..domains import DomainTLS, DomainVerificationRequired, get_format_domains
+from ..domains import (
+    DomainRefreshError,
+    DomainTLS,
+    DomainVerificationRequired,
+    get_format_domains,
+)
 from ..launchers import (
     helper_command,
     is_on_path,
@@ -633,6 +638,9 @@ class DockerInstaller:
                         strict=True,
                         tls=tls,
                     )
+                except DomainRefreshError:
+                    # No launcher or registry mapping should change on a lost refresh.
+                    raise
                 except DomainVerificationRequired as exc:
                     actions.append(
                         f"WARNING: Skipped Docker custom-domain discovery. {exc}"
