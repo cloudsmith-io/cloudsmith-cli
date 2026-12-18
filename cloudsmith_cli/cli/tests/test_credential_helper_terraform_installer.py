@@ -4,7 +4,7 @@
 Covers the pure ``terraformrc`` block helpers (add/update/remove/conflict), the
 ``TerraformInstaller`` (launcher into the plugin dir + terraformrc block), and
 the ``credential-helper install/uninstall terraform`` CLI wiring — including
-that the resolved ``--org``/``-P`` land in the terraformrc ``args`` list.
+that the resolved ``-w``/``-P`` land in the terraformrc ``args`` list.
 """
 
 from __future__ import annotations
@@ -52,6 +52,54 @@ def test_render_block_formats_args():
 def test_render_block_empty_args():
     """No args renders an empty list, not a missing key."""
     assert "args = []" in terraformrc.render_block([])
+
+
+@pytest.mark.windows
+def test_render_block_escapes_windows_path_backslashes():
+    """A Windows path keeps its backslashes as valid HCL escapes."""
+    block = terraformrc.render_block(["--config-file", r"C:\Users\jo\config.ini"])
+    assert r'args = ["--config-file", "C:\\Users\\jo\\config.ini"]' in block
+
+
+@pytest.mark.parametrize(
+    ("arg", "rendered"),
+    [
+        ('a"b', r'"a\"b"'),
+        ("a${b}", r'"a\u0024\u007bb}"'),
+        ("a\nb", r'"a\u000ab"'),
+    ],
+)
+def test_render_block_escapes_hcl_specials(arg, rendered):
+    """Quotes, template starts and control characters are escaped."""
+    assert f"args = [{rendered}]" in terraformrc.render_block([arg])
+
+
+@pytest.mark.parametrize("args", ["-w", ["-w", 1]])
+def test_render_block_rejects_non_string_args(args):
+    """A bare string or a non-string item is refused, not rendered."""
+    with pytest.raises(TypeError):
+        terraformrc.render_block(args)
+
+
+def test_update_replaces_block_with_brace_in_quoted_arg():
+    """A `}` after an escaped quote in an arg does not end the block."""
+    existing = 'credentials_helper "cloudsmith" {\n  args = ["-w", "a\\"}b"]\n}\n'
+    new_text, changed = terraformrc.add_or_update_block(existing, ["-w", "x"])
+    assert changed is True
+    assert new_text == terraformrc.render_block(["-w", "x"]) + "\n"
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ['# a " and a }', '// a " and a }', '/* a " and\n  a } */'],
+)
+def test_block_with_quote_in_comment_is_updated_and_removed(comment):
+    """A `"` or `}` in an HCL comment does not hide the block."""
+    existing = f'credentials_helper "cloudsmith" {{\n  {comment}\n  args = []\n}}\n'
+    updated, changed = terraformrc.add_or_update_block(existing, ["-w", "x"])
+    assert changed is True
+    assert updated == terraformrc.render_block(["-w", "x"]) + "\n"
+    assert terraformrc.remove_block(existing) == ("", True)
 
 
 def test_add_block_to_empty_file():
@@ -135,7 +183,7 @@ def test_remove_block_leaves_foreign_helper_untouched():
 
 def test_remove_block_no_block_is_noop():
     """Removing from a file without our block reports no change."""
-    new_text, changed = terraformrc.remove_block("disable_checkpoint = true\n")
+    _, changed = terraformrc.remove_block("disable_checkpoint = true\n")
     assert changed is False
 
 
@@ -402,8 +450,14 @@ def test_installer_status_type_contract(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_cli_install_bakes_org_and_profile_into_args(runner, tmp_path, monkeypatch):
-    """`install terraform --org --P` writes those into the terraformrc args list."""
+@pytest.mark.parametrize("workspace_flag", [["-w", "acme"], ["--org=acme"]])
+def test_cli_install_bakes_workspace_and_profile_into_args(
+    runner, tmp_path, monkeypatch, workspace_flag
+):
+    """`install terraform -w -P` writes `-w` and `-P` into the terraformrc args.
+
+    The legacy `--org` alias is written as `-w` too.
+    """
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.delenv("TF_CLI_CONFIG_FILE", raising=False)
 
@@ -413,7 +467,7 @@ def test_cli_install_bakes_org_and_profile_into_args(runner, tmp_path, monkeypat
         install_cmd,
         [
             "terraform",
-            "--org=acme",
+            *workspace_flag,
             "-P",
             "ci",
             "--no-discover",
@@ -425,7 +479,95 @@ def test_cli_install_bakes_org_and_profile_into_args(runner, tmp_path, monkeypat
 
     assert result.exit_code == 0, result.output
     rc = (tmp_path / ".terraformrc").read_text(encoding="utf-8")
-    assert 'args = ["--org", "acme", "-P", "ci"]' in rc
+    assert 'args = ["-w", "acme", "-P", "ci"]' in rc
+
+
+def test_cli_install_bakes_api_host_and_proxy_into_args(runner, tmp_path, monkeypatch):
+    """The helper looks up domains on the API host and proxy that the install used."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.delenv("TF_CLI_CONFIG_FILE", raising=False)
+
+    from ...cli.commands.credential_helper.manage import install_cmd
+
+    result = runner.invoke(
+        install_cmd,
+        [
+            "terraform",
+            "-w",
+            "acme",
+            "--api-host",
+            "https://api.example.com",
+            "--proxy",
+            "http://proxy.example.com:3128",
+            "--no-discover",
+            "-k",
+            "k_flag",
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    rc = (tmp_path / ".terraformrc").read_text(encoding="utf-8")
+    assert (
+        'args = ["-w", "acme", "--api-host", "https://api.example.com", '
+        '"--proxy", "http://proxy.example.com:3128"]'
+    ) in rc
+
+
+@pytest.mark.parametrize(
+    "proxy_args,env",
+    [
+        (["--proxy", "http://user:s3cret@proxy.example.com:3128"], {}),
+        ([], {"CLOUDSMITH_PROXY": "http://user:s3cret@proxy.example.com:3128"}),
+        ([], {"CLOUDSMITH_API_PROXY": "user:s3cret@proxy.example.com:3128"}),
+    ],
+)
+def test_cli_install_never_bakes_proxy_credentials_into_args(
+    runner, tmp_path, monkeypatch, proxy_args, env
+):
+    """Terraform passes args on the command line, so proxy credentials stay out."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.delenv("TF_CLI_CONFIG_FILE", raising=False)
+    for name in ("CLOUDSMITH_PROXY", "CLOUDSMITH_API_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+
+    from ...cli.commands.credential_helper.manage import install_cmd
+
+    result = runner.invoke(
+        install_cmd,
+        ["terraform", "-w", "acme", *proxy_args, "--no-discover", "-k", "k_flag"],
+        env=env,
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    rc = (tmp_path / ".terraformrc").read_text(encoding="utf-8")
+    assert "s3cret" not in rc
+    assert "--proxy" not in rc
+    assert 'args = ["-w", "acme"]' in rc
+    assert "CLOUDSMITH_PROXY" in result.output
+
+
+def test_cli_install_without_workspace_says_how_to_set_one(
+    runner, tmp_path, monkeypatch
+):
+    """Without a Workspace, the helper cannot match custom domains."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.delenv("TF_CLI_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("CLOUDSMITH_WORKSPACE", raising=False)
+    monkeypatch.delenv("CLOUDSMITH_ORG", raising=False)
+
+    from ...cli.commands.credential_helper.manage import install_cmd
+
+    result = runner.invoke(
+        install_cmd,
+        ["terraform", "--repo", "my-repo", "--no-discover", "-k", "k_flag"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "CLOUDSMITH_WORKSPACE" in result.output
+    assert '"-w", "<your-workspace>"' in result.output
 
 
 @pytest.mark.parametrize(
@@ -452,7 +594,7 @@ def test_cli_install_bakes_repo_into_args(runner, tmp_path, monkeypatch, repo_fl
 
     assert result.exit_code == 0, result.output
     rc = (tmp_path / ".terraformrc").read_text(encoding="utf-8")
-    assert 'args = ["--org", "acme", "-r", "my-repo"]' in rc
+    assert 'args = ["-w", "acme", "-r", "my-repo"]' in rc
 
 
 def test_cli_install_bakes_config_and_credentials_files_into_args(

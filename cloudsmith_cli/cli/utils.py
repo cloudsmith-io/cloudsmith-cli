@@ -5,13 +5,19 @@ import platform
 import sys
 from contextlib import contextmanager
 from datetime import date, datetime
+from typing import TYPE_CHECKING
 
 import click
 from click_spinner import spinner
 
+from ..core import utils as core_utils
 from ..core.api.version import get_version as get_api_version
+from ..core.pagination import PageInfo
 from ..core.version import get_version as get_cli_version
 from .table import make_table
+
+if TYPE_CHECKING:
+    from .config import Options
 
 
 def make_user_agent(prefix=None):
@@ -20,13 +26,18 @@ def make_user_agent(prefix=None):
     return f"cloudsmith-cli/{prefix} cli:{get_cli_version()} api:{get_api_version()}"
 
 
-def pretty_print_list_info(num_results, page_info=None, suffix="", page_all=False):
+def pretty_print_list_info(
+    num_results: int,
+    page_info: PageInfo | None = None,
+    suffix: str = "",
+    page_all: bool = False,
+) -> None:
     """Print information about list results."""
     if page_all:
         click.echo(f"Results: {num_results} {suffix}")
-    elif page_info and page_info.page is not None and page_info.page_size is not None:
-        start = (page_info.page - 1) * page_info.page_size + 1
-        end = min(start + num_results - 1, page_info.count or 0)
+    elif page_info is not None and page_info.is_valid and num_results > 0:
+        start, end = page_info.calculate_range(num_results)
+        end = min(end, page_info.count)
         click.echo(
             f"Results: {start}-{end} ({num_results}) of {page_info.count} {suffix} "
             f"(page: {page_info.page}/{page_info.page_total}, page size: {page_info.page_size})"
@@ -250,10 +261,36 @@ def get_output_format(opts):
 
 
 def should_use_stderr(opts):
-    """Check if stdout should be avoided for informational messages."""
-    return get_output_format(opts) in ("json", "pretty_json")
+    """Keep the existing CLI utility available using the shared output rule."""
+    return core_utils.should_use_stderr(opts)
+
+
+def echo_skipped_error(opts: "Options") -> None:
+    """Tell the user that --skip-errors ignored the API error printed above."""
+    click.secho(
+        "Skipping error and moving on.", fg="yellow", err=should_use_stderr(opts)
+    )
 
 
 def maybe_print_status_json(opts, status_dict):
     """Maybe print a status dict as JSON."""
     return maybe_print_as_json(opts, status_dict)
+
+
+def load_json_config_file(config_file, param_hint):
+    """Load a JSON object from a config file argument.
+
+    Raise ``click.BadParameter`` instead of an unhandled exception when the
+    file isn't valid JSON or doesn't hold a JSON object.
+    """
+    try:
+        config = json.load(config_file)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise click.BadParameter(f"Invalid JSON: {exc}", param_hint=param_hint)
+
+    if not isinstance(config, dict):
+        raise click.BadParameter(
+            "The file must contain a JSON object.", param_hint=param_hint
+        )
+
+    return config

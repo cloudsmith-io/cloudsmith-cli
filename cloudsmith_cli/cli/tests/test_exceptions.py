@@ -3,10 +3,13 @@
 import json
 from unittest.mock import Mock, patch
 
+import pytest
+
 from cloudsmith_cli.cli.commands.main import main
 from cloudsmith_cli.cli.exceptions import get_401_error_hint, handle_api_exceptions
 from cloudsmith_cli.core.api.exceptions import ApiException
 from cloudsmith_cli.core.credentials.models import CredentialResult
+from cloudsmith_cli.core.tests.test_certificate_errors import certificate_error
 
 API_KEY_HINT = (
     "This usually means your API key is invalid, expired, or lacks access to this "
@@ -33,10 +36,14 @@ class TestGet401ErrorHint:
 
     def test_bearer_credential_suggests_reauthenticating(self):
         credential = CredentialResult(
-            api_key="sso-token", source_name="keyring", auth_type="bearer"
+            api_key="saml-token", source_name="keyring", auth_type="bearer"
         )
 
-        assert "cloudsmith auth" in hint_for(credential)
+        hint = hint_for(credential)
+
+        assert "cloudsmith auth" in hint
+        assert "SAML access token" in hint
+        assert "sso" not in hint.lower()
 
     def test_api_key_credential_does_not_assert_a_permissions_problem(self):
         """A 401 alone cannot establish a specific permissions problem."""
@@ -45,13 +52,21 @@ class TestGet401ErrorHint:
         assert hint_for(credential) == API_KEY_HINT
 
     def test_no_credential_suggests_authenticating(self):
-        assert "cloudsmith token" in hint_for(None)
+        hint = hint_for(None)
 
-    def test_no_credential_on_token_command_reports_a_failed_login(self):
-        assert "login failed" in hint_for(None, info_name="token")
+        assert "CLOUDSMITH_API_KEY" in hint
+        assert "cloudsmith auth" in hint
+        assert "cloudsmith token" not in hint
+        assert "SAML session" in hint
+        assert "log in with SAML." in hint
+        assert "sso" not in hint.lower()
+
+    @pytest.mark.parametrize("info_name", ["login", "token"])
+    def test_no_credential_on_login_command_reports_a_failed_login(self, info_name):
+        assert "login failed" in hint_for(None, info_name=info_name)
 
 
-def invoke_credentialed_401(runner, config_dir, output_format="pretty"):
+def invoke_credentialed_401(runner, config_dir, output_format="pretty", error=None):
     """Raise a translated 401 through the registered command tree.
 
     The config and credentials paths point at an empty directory so a real
@@ -72,7 +87,7 @@ def invoke_credentialed_401(runner, config_dir, output_format="pretty"):
     ]
     with patch(
         "cloudsmith_cli.cli.commands.whoami.get_user_brief",
-        side_effect=ApiException(status=401, detail="Invalid API key"),
+        side_effect=error or ApiException(status=401, detail="Invalid API key"),
     ):
         return runner.invoke(main, args)
 
@@ -92,6 +107,59 @@ class TestCredentialed401Rendering:
         error = json.loads(result.stdout)
         assert error["meta"] == {"code": 401, "description": "Unauthorized"}
         assert error["help"]["hint"] == API_KEY_HINT
+
+
+def test_status_0_certificate_failure_renders_the_hint(runner, tmp_path):
+    error = ApiException(status=0, detail="SSLError")
+    error.__context__ = certificate_error(
+        92, "CA cert does not include key usage extension"
+    )
+
+    result = invoke_credentialed_401(runner, tmp_path, error=error)
+
+    assert "Hint: The TLS certificate failed a strict X.509 check" in result.output
+
+
+class TestNonStringFieldErrors:
+    """Field errors can hold any JSON value, not only lists of strings."""
+
+    def test_text_output_renders_nested_field_errors(self, runner, tmp_path):
+        error = ApiException(
+            status=400,
+            detail="bad",
+            fields={"items": [{"name": ["required"], "price": ["invalid"]}]},
+        )
+
+        result = invoke_credentialed_401(runner, tmp_path, error=error)
+
+        assert "Items Field: name: required; price: invalid" in result.output
+
+    def test_text_output_renders_a_detail_object(self, runner, tmp_path):
+        error = ApiException(status=400, detail={"code": ["invalid"]})
+
+        result = invoke_credentialed_401(runner, tmp_path, error=error)
+
+        assert "Detail: code: invalid" in result.output
+
+    def test_json_output_renders_non_field_error_objects(self, runner, tmp_path):
+        error = ApiException(
+            status=400, detail="bad", fields={"non_field_errors": [{"code": 1}]}
+        )
+
+        result = invoke_credentialed_401(
+            runner, tmp_path, output_format="json", error=error
+        )
+
+        assert json.loads(result.stdout)["detail"] == "bad code: 1"
+
+    def test_json_output_renders_fields_that_are_not_an_object(self, runner, tmp_path):
+        error = ApiException(status=400, detail="bad", fields=["oops"])
+
+        result = invoke_credentialed_401(
+            runner, tmp_path, output_format="json", error=error
+        )
+
+        assert json.loads(result.stdout)["detail"] == "bad oops"
 
 
 class Opts:

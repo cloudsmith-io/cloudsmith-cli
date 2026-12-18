@@ -1,16 +1,26 @@
 """CLI - Configuration."""
 
+import codecs
 import configparser
+import locale
 import os
 import re
+import stat
 import threading
 from typing import ClassVar
 
 import click
-from click_configfile import ConfigFileReader, Param, SectionSchema, matches_section
+from click_configfile import (
+    ConfigFileReader,
+    Param,
+    SectionSchema,
+    generate_configfile_names,
+    matches_section,
+    select_config_sections,
+)
 
 from ..core.utils import get_data_path, read_file
-from . import utils, validators
+from . import deprecation, utils, validators
 
 OPTIONS = threading.local()
 
@@ -63,7 +73,12 @@ class ConfigSchema:
         api_headers = ConfigParam(name="api_headers", type=str)
         api_host = ConfigParam(name="api_host", type=str)
         api_proxy = ConfigParam(name="api_proxy", type=str)
+        proxy = ConfigParam(name="proxy", type=str)
         api_ssl_verify = ConfigParam(name="api_ssl_verify", type=bool, default=True)
+        ssl_verify = ConfigParam(name="ssl_verify", type=bool)
+        ssl_verify_strict = ConfigParam(
+            name="ssl_verify_strict", type=bool, default=True
+        )
         api_user_agent = ConfigParam(name="api_user_agent", type=str)
         mcp_allowed_tools = ConfigParam(name="mcp_allowed_tools", type=str)
         mcp_allowed_tool_groups = ConfigParam(name="mcp_allowed_tool_groups", type=str)
@@ -77,11 +92,27 @@ class ConfigSchema:
         oidc_disabled_detectors = ConfigParam(name="oidc_disabled_detectors", type=str)
         metadata_failure_mode = ConfigParam(name="metadata_failure_mode", type=str)
         check_for_update = ConfigParam(name="check_for_update", type=bool, default=True)
-        telemetry = ConfigParam(name="telemetry", type=bool, default=True)
+        # Strings, not bools: they also take `log` (see telemetry_common).
+        telemetry = ConfigParam(name="telemetry", type=str)
+        telemetry_usage_reporting = ConfigParam(
+            name="telemetry_usage_reporting", type=str
+        )
+        telemetry_error_reporting = ConfigParam(
+            name="telemetry_error_reporting", type=str
+        )
+        telemetry_install_id = ConfigParam(name="telemetry_install_id", type=str)
 
     @matches_section("profile:*")
     class Profile(Default):
-        """Profile-specific configuration schema."""
+        """Profile-specific configuration schema.
+
+        Has no defaults, so a key that a profile leaves out keeps its
+        [default] value instead of being reset to the schema default.
+        """
+
+        api_ssl_verify = ConfigParam(name="api_ssl_verify", type=bool)
+        ssl_verify_strict = ConfigParam(name="ssl_verify_strict", type=bool)
+        check_for_update = ConfigParam(name="check_for_update", type=bool)
 
 
 class ConfigReader(ConfigFileReader):
@@ -99,6 +130,30 @@ class ConfigReader(ConfigFileReader):
             if isinstance(v, ConfigParam):
                 v.ctx = cls
         return section_schema
+
+    @classmethod
+    def read_config(cls) -> dict[str, dict[str, object]]:
+        """Read the config files, each with its own text encoding."""
+        # click_configfile reads all files with the locale encoding only.
+        parser = configparser.ConfigParser()
+        parser.optionxform = str
+        for path in generate_configfile_names(cls.config_files, cls.config_searchpath):
+            encoding = _get_file_encoding(path)
+            try:
+                parser.read(path, encoding=encoding)
+            except UnicodeDecodeError as exc:
+                raise click.ClickException(
+                    f"Cannot read {path} as {encoding} text. Save the file as UTF-8."
+                ) from exc
+
+        if not cls.config_sections:
+            cls.config_sections = cls.collect_config_sections_from_schemas()
+        storage: dict[str, dict[str, object]] = {}
+        for section_name in select_config_sections(
+            parser.sections(), cls.config_sections
+        ):
+            cls.process_config_section(parser[section_name], storage)
+        return storage
 
     @classmethod
     def get_storage_name_for(cls, section_name):
@@ -119,7 +174,9 @@ class ConfigReader(ConfigFileReader):
         return os.path.join(filepath, filename)
 
     @classmethod
-    def create_default_file(cls, data=None, mode=None):
+    def create_default_file(
+        cls, data: dict[str, str | None] | None = None, mode: int | None = None
+    ) -> bool:
         """Create a config file and override data if specified."""
         filepath = cls.get_default_filepath()
         if not filepath:
@@ -142,24 +199,71 @@ class ConfigReader(ConfigFileReader):
         dirpath = os.path.dirname(filepath)
         if not os.path.exists(dirpath):
             os.makedirs(dirpath)
-        with click.open_file(filepath, "w+") as f:
+        file_mode = 0o666 if mode is None else mode
+        with open(
+            filepath, "w+", opener=lambda path, flags: os.open(path, flags, file_mode)
+        ) as f:
             f.write(config)
-
-        if mode is not None:
-            os.chmod(filepath, mode)
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), mode)
 
         return True
 
     @classmethod
-    def has_default_file(cls):
-        """Check if a configuration file exists."""
+    def get_user_filepath(cls):
+        """Get the user-level config file with the highest precedence, existing or not."""
+        user_paths = [
+            os.path.join(searchpath, filename)
+            for searchpath in cls.config_searchpath
+            for filename in cls.config_files
+            if os.path.isabs(os.path.join(searchpath, filename))
+        ]
+        existing_paths = [path for path in user_paths if os.path.isfile(path)]
+        return (existing_paths or user_paths)[0]
+
+    @classmethod
+    def save_workspace(
+        cls, workspace: str, profile: str | None = None, path: str | None = None
+    ) -> str | None:
+        """Write the Workspace to the profile section; return the path if it changed."""
+        if path and os.path.isdir(path):
+            path = os.path.join(path, "config.ini")
+        path = path or cls.get_user_filepath()
+        if os.path.exists(path):
+            with open(path, encoding=_get_file_encoding(path)) as config_file:
+                content = config_file.read()
+        else:
+            content = read_file(get_data_path(), "config.ini")
+
+        section = (
+            f"profile:{profile}" if profile and profile != "default" else "default"
+        )
+        if _get_section_value(content, section, "workspace") == workspace:
+            return None
+        updated = _set_section_value(content, section, "workspace", workspace)
+        if _get_section_value(updated, section, "workspace") != workspace:
+            raise ValueError(f"the CLI cannot change the [{section}] section of {path}")
+
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding=_get_file_encoding(path)) as config_file:
+            config_file.write(updated)
+        return path
+
+    @classmethod
+    def find_default_file(cls) -> str | None:
+        """Return the first configuration file that exists, or None."""
         for filename in cls.config_files:
             for searchpath in cls.config_searchpath:
                 path = os.path.join(searchpath, filename)
                 if os.path.exists(path):
-                    return True
+                    return path
 
-        return False
+        return None
+
+    @classmethod
+    def has_default_file(cls):
+        """Check if a configuration file exists."""
+        return cls.find_default_file() is not None
 
     @classmethod
     def read_relative_config_value(cls, key, profile=None):
@@ -223,6 +327,10 @@ class ConfigReader(ConfigFileReader):
             preferred_workspace = preferred_workspace.strip()
         has_preferred_workspace = bool(preferred_workspace)
         for k, v in values.items():
+            if k == "api_ssl_verify" and values.get("ssl_verify") is not None:
+                continue
+            if k == "api_proxy" and values.get("proxy"):
+                continue
             if has_preferred_workspace and k in ("org", "organization", "oidc_org"):
                 continue
             if v is None:
@@ -237,7 +345,60 @@ class ConfigReader(ConfigFileReader):
             else:
                 if v is None:
                     continue
+            setting = deprecation.CONFIG_KEY_REPLACEMENTS.get(k, k)
+            if setting in deprecation.CONFIG_KEY_REPLACEMENTS.values():
+                # Record which key set the value last, so a profile that sets
+                # the new key clears a deprecated key from [default]. The
+                # schema defaults api_ssl_verify to true, so only false shows
+                # that the key is set, and only false changes the result.
+                is_alias = k != setting and v is not True
+                opts.config_keys_in_effect[setting] = k if is_alias else None
             setattr(opts, k, v)
+
+
+def _get_file_encoding(path: str | os.PathLike[str]) -> str:
+    """Get the text encoding of a config file; a new file is UTF-8."""
+    try:
+        with open(path, "rb") as config_file:
+            data = config_file.read()
+    except OSError:
+        return "utf-8"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        # A file in the locale encoding (for example cp1252 on Windows) must still load.
+        return locale.getpreferredencoding(False)
+    return "utf-8-sig" if data.startswith(codecs.BOM_UTF8) else "utf-8"
+
+
+def _get_section_value(content, section, key):
+    """Get `key` from the INI `section` of `content`, or None if it does not parse."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
+    try:
+        parser.read_string(content)
+    except configparser.Error:
+        return None
+    return parser.get(section, key, fallback=None)
+
+
+def _set_section_value(content, section, key, value):
+    """Set `key` in the INI `section` of `content`, preserving comments and layout."""
+    line = f"{key} = {value}"
+    header = re.search(rf"^\[{re.escape(section)}\].*$", content, re.MULTILINE)
+    if not header:
+        separator = "\n\n" if content.strip() else ""
+        return f"{content.rstrip()}{separator}[{section}]\n{line}\n"
+
+    next_header = re.compile(r"^\[", re.MULTILINE).search(content, header.end())
+    body_end = next_header.start() if next_header else len(content)
+    body = content[header.end() : body_end]
+    entry = re.compile(rf"^{re.escape(key)}[ \t]*[=:].*$", re.MULTILINE)
+    if entry.search(body):
+        body = entry.sub(lambda _: line, body, count=1)
+    else:
+        body = f"\n{line}{body}"
+    return content[: header.end()] + body + content[body_end:]
 
 
 class CredentialsSchema:
@@ -279,27 +440,46 @@ class CredentialsReader(ConfigReader):
         return paths
 
     @classmethod
-    def _set_api_key(cls, path, api_key=""):
+    def _set_api_key(cls, path: str | os.PathLike[str], api_key: str = "") -> None:
         """Write api_key value in a credentials file, preserving structure."""
-        with open(path) as f:
+        # Text mode reads CRLF as LF, so no "\r" reaches the pattern.
+        with open(path, encoding=_get_file_encoding(path)) as f:
             content = f.read()
-        replacement = rf"\1 = {api_key}" if api_key else r"\1 ="
+        line = f"api_key = {api_key}" if api_key else "api_key ="
+        # "[ \t]" and not "\s": "\s" also matches a newline, so an empty
+        # key would consume the next lines and the next section header.
         content = re.sub(
-            r"^(api_key)\s*=\s*.*$",
-            replacement,
+            r"^api_key[ \t]*[=:].*$",
+            lambda _: line,
             content,
             flags=re.MULTILINE,
         )
-        with open(path, "w") as f:
+        if api_key:
+            # The CLI reads [default] when no profile is selected, so a new
+            # key must be saved there even when the file has no api_key line.
+            content = _set_section_value(content, "default", "api_key", api_key)
+        # "r+" keeps a read-only file unchanged. The mode changes through the open
+        # file, so it applies to the file that gets the key.
+        with open(path, "r+", encoding=_get_file_encoding(path)) as f:
+            # Restrict the mode before the write, so the new key is never readable
+            # under the old mode.
+            if hasattr(os, "fchmod"):
+                try:
+                    os.fchmod(f.fileno(), stat.S_IRUSR | stat.S_IWUSR)
+                except PermissionError:
+                    # Only the owner can change the mode. Another user's
+                    # group-shared file still takes the new key.
+                    pass
             f.write(content)
+            f.truncate()
 
     @classmethod
-    def clear_api_key(cls, path):
+    def clear_api_key(cls, path: str | os.PathLike[str]) -> None:
         """Clear api_key values in a credentials file, preserving structure."""
         cls._set_api_key(path)
 
     @classmethod
-    def update_api_key(cls, path, api_key):
+    def update_api_key(cls, path: str | os.PathLike[str], api_key: str) -> None:
         """Update api_key value in an existing credentials file, preserving structure."""
         cls._set_api_key(path, api_key)
 
@@ -311,8 +491,14 @@ class Options:  # pylint: disable=too-many-public-methods
         """Initialise a new Options object."""
         super().__init__(*args, **kwargs)
         self.opts = {}
+        self.config_keys_in_effect = {}
         for k, v in kwargs.items():
             setattr(self, k, v)
+
+    @property
+    def deprecated_config_keys(self):
+        """The deprecated config.ini keys whose values are in effect."""
+        return [key for key in self.config_keys_in_effect.values() if key]
 
     @staticmethod
     def get_config_reader():
@@ -326,6 +512,9 @@ class Options:  # pylint: disable=too-many-public-methods
 
     def load_config_file(self, path, profile=None):
         """Load the standard config file."""
+        # Telemetry reads config.ini again at the end of the run, and must read
+        # the same file and profile (see telemetry_common.read_config_file).
+        self.loaded_config = (path, profile)
         config_cls = self.get_config_reader()
         return config_cls.load_config(self, path, profile=profile)
 
@@ -403,24 +592,54 @@ class Options:  # pylint: disable=too-many-public-methods
         self._set_option("api_key_from_file", value, allow_clear=True)
 
     @property
+    def proxy(self):
+        """Get value for the HTTP proxy."""
+        return self._get_option("proxy")
+
+    @proxy.setter
+    def proxy(self, value):
+        """Set value for the HTTP proxy."""
+        self._set_option("proxy", value)
+
+    @property
     def api_proxy(self):
-        """Get value for API proxy."""
-        return self._get_option("api_proxy")
+        """Get the HTTP proxy using the legacy API-prefixed name."""
+        return self.proxy
 
     @api_proxy.setter
     def api_proxy(self, value):
-        """Set value for API proxy."""
-        self._set_option("api_proxy", value)
+        """Set the HTTP proxy using the legacy API-prefixed name."""
+        self.proxy = value
+
+    @property
+    def ssl_verify(self):
+        """Get value for SSL verification."""
+        return self._get_option("ssl_verify", default=True)
+
+    @ssl_verify.setter
+    def ssl_verify(self, value):
+        """Set value for SSL verification."""
+        self._set_option("ssl_verify", value, allow_clear=False)
 
     @property
     def api_ssl_verify(self):
-        """Get value for API SSL verify."""
-        return self._get_option("api_ssl_verify", default=True)
+        """Get SSL verification using the legacy API-prefixed name."""
+        return self.ssl_verify
 
     @api_ssl_verify.setter
     def api_ssl_verify(self, value):
-        """Set value for API SSL verify."""
-        self._set_option("api_ssl_verify", value, allow_clear=False)
+        """Set SSL verification using the legacy API-prefixed name."""
+        self.ssl_verify = value
+
+    @property
+    def ssl_verify_strict(self):
+        """Get value for strict X.509 SSL verification."""
+        return self._get_option("ssl_verify_strict", default=True)
+
+    @ssl_verify_strict.setter
+    def ssl_verify_strict(self, value):
+        """Set value for strict X.509 SSL verification."""
+        self._set_option("ssl_verify_strict", value, allow_clear=False)
 
     @property
     def api_user_agent(self):
@@ -626,15 +845,54 @@ class Options:  # pylint: disable=too-many-public-methods
 
     @property
     def telemetry(self):
-        """Get value for the telemetry (anonymous error reporting) toggle."""
-        return self._get_option("telemetry", default=True)
+        """Get the telemetry mode for error and usage reporting, as written.
+
+        `telemetry_common.parse_mode` reads it; None when it is not set.
+        """
+        return self._get_option("telemetry")
 
     @telemetry.setter
     def telemetry(self, value):
-        """Set value for the telemetry (anonymous error reporting) toggle."""
+        """Set the telemetry mode for error and usage reporting."""
         if value is None:
             return
-        self._set_option("telemetry", bool(value))
+        self._set_option("telemetry", value)
+
+    @property
+    def telemetry_usage_reporting(self):
+        """Get the usage reporting mode, as written; None when it is not set."""
+        return self._get_option("telemetry_usage_reporting")
+
+    @telemetry_usage_reporting.setter
+    def telemetry_usage_reporting(self, value):
+        """Set the usage reporting mode."""
+        if value is None:
+            return
+        self._set_option("telemetry_usage_reporting", value)
+
+    @property
+    def telemetry_error_reporting(self):
+        """Get the error reporting mode, as written; None when it is not set."""
+        return self._get_option("telemetry_error_reporting")
+
+    @telemetry_error_reporting.setter
+    def telemetry_error_reporting(self, value):
+        """Set the error reporting mode."""
+        if value is None:
+            return
+        self._set_option("telemetry_error_reporting", value)
+
+    @property
+    def telemetry_install_id(self):
+        """Get the install ID switch, as written; None when it is not set."""
+        return self._get_option("telemetry_install_id")
+
+    @telemetry_install_id.setter
+    def telemetry_install_id(self, value):
+        """Set the install ID switch."""
+        if value is None:
+            return
+        self._set_option("telemetry_install_id", value)
 
     @property
     def output(self):

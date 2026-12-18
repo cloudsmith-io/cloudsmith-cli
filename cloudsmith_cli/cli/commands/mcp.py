@@ -16,9 +16,13 @@ import json5
 if TYPE_CHECKING:
     from ...core.mcp import server
     from ...core.mcp.data import OpenAPITool
+    from ..config import Options
 
-from .. import command, decorators, utils
+from .. import command, decorators, telemetry, utils
+from ..exceptions import handle_api_exceptions
 from .main import main
+
+SPEC_LOAD_ERROR_MESSAGE = "Failed to load the Cloudsmith API schema!"
 
 SUPPORTED_MCP_CLIENTS = {
     "claude": "Claude Desktop",
@@ -44,14 +48,22 @@ def mcp_(ctx, opts):  # pylint: disable=unused-argument
 
 
 @mcp_.command(name="start")
+# Long-running: report crashes, not usage.
+@telemetry.send(telemetry.ERRORS)
 @decorators.initialise_api
 @decorators.initialise_mcp
 @click.pass_context
-def start(ctx, opts, mcp_server: server.DynamicMCPServer):
+def start(
+    ctx: click.Context, opts: Options, mcp_server: server.DynamicMCPServer
+) -> None:
     """
     Start the MCP Server
     """
-    mcp_server.run()
+    # Stdout carries the MCP protocol, so errors go to stderr.
+    with handle_api_exceptions(
+        ctx, opts=opts, context_msg=SPEC_LOAD_ERROR_MESSAGE, err=True
+    ):
+        mcp_server.run()
 
 
 @mcp_.command(name="list_tools")
@@ -61,7 +73,9 @@ def start(ctx, opts, mcp_server: server.DynamicMCPServer):
 @decorators.initialise_api
 @decorators.initialise_mcp
 @click.pass_context
-def list_tools(ctx, opts, mcp_server: server.DynamicMCPServer):
+def list_tools(
+    ctx: click.Context, opts: Options, mcp_server: server.DynamicMCPServer
+) -> None:
     """
     List available tools that will be exposed to the MCP Client
     """
@@ -70,7 +84,10 @@ def list_tools(ctx, opts, mcp_server: server.DynamicMCPServer):
     if not use_stderr:
         click.echo("Getting list of tools ... ", nl=False, err=use_stderr)
 
-    with utils.maybe_spinner(opts):
+    with (
+        handle_api_exceptions(ctx, opts=opts, context_msg=SPEC_LOAD_ERROR_MESSAGE),
+        utils.maybe_spinner(opts),
+    ):
         tools = mcp_server.list_tools()
 
     if not use_stderr:
@@ -93,7 +110,9 @@ def list_tools(ctx, opts, mcp_server: server.DynamicMCPServer):
 @decorators.initialise_api
 @decorators.initialise_mcp
 @click.pass_context
-def list_groups(ctx, opts, mcp_server: server.DynamicMCPServer):
+def list_groups(
+    ctx: click.Context, opts: Options, mcp_server: server.DynamicMCPServer
+) -> None:
     """
     List available tool groups and the tools they contain
     """
@@ -102,7 +121,10 @@ def list_groups(ctx, opts, mcp_server: server.DynamicMCPServer):
     if not use_stderr:
         click.echo("Getting list of tool groups ... ", nl=False, err=use_stderr)
 
-    with utils.maybe_spinner(opts):
+    with (
+        handle_api_exceptions(ctx, opts=opts, context_msg=SPEC_LOAD_ERROR_MESSAGE),
+        utils.maybe_spinner(opts),
+    ):
         groups = mcp_server.list_groups()
 
     if not use_stderr:
@@ -196,7 +218,9 @@ def print_groups(group_list: dict[str, list[str]]):
 )
 @decorators.initialise_api
 @click.pass_context
-def configure(ctx, opts, client, is_global):  # pylint: disable=unused-argument
+def configure(  # pylint: disable=unused-argument
+    ctx: click.Context, opts: Options, client: str | None, is_global: bool
+) -> None:
     """
     Configure the Cloudsmith MCP server for supported clients.
 
@@ -253,7 +277,7 @@ def configure(ctx, opts, client, is_global):  # pylint: disable=unused-argument
             if configure_client(client_name, server_config, is_global, profile):
                 if not use_stderr:
                     click.echo(
-                        click.style(f"✓ Configured {client_name.title()}", fg="green")
+                        click.style(f"Configured {client_name.title()}", fg="green")
                     )
                 success_count += 1
                 results.append({"client": client_name, "success": True})
@@ -261,7 +285,7 @@ def configure(ctx, opts, client, is_global):  # pylint: disable=unused-argument
                 if not use_stderr:
                     click.echo(
                         click.style(
-                            f"✗ Failed to configure {client_name.title()}", fg="red"
+                            f"Failed to configure {client_name.title()}", fg="red"
                         )
                     )
                 results.append(
@@ -275,7 +299,7 @@ def configure(ctx, opts, client, is_global):  # pylint: disable=unused-argument
             if not use_stderr:
                 click.echo(
                     click.style(
-                        f"✗ Error configuring {client_name.title()}: {e!s}", fg="red"
+                        f"Error configuring {client_name.title()}: {e!s}", fg="red"
                     )
                 )
             results.append({"client": client_name, "success": False, "error": str(e)})
@@ -286,14 +310,14 @@ def configure(ctx, opts, client, is_global):  # pylint: disable=unused-argument
     if success_count > 0:
         click.echo(
             click.style(
-                f"\n✓ Successfully configured {success_count} client(s)", fg="green"
+                f"\nSuccessfully configured {success_count} client(s)", fg="green"
             )
         )
         click.echo(
             "\nNote: You may need to restart the client application for changes to take effect."
         )
     else:
-        click.echo(click.style("\n✗ No clients were configured successfully", fg="red"))
+        click.echo(click.style("\nNo clients were configured successfully", fg="red"))
 
 
 def _get_server_config(profile=None):
@@ -502,7 +526,7 @@ def _safe_update_json(path: Path, mutate, *, max_retries: int = 3) -> None:
     for _ in range(max_retries):
         if path.exists():
             mtime_before = path.stat().st_mtime_ns
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 content = f.read()
             try:
                 config = json5.loads(content)

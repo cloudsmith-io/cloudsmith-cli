@@ -5,14 +5,15 @@ import webbrowser
 import click
 import requests
 
+from ...core.api.exceptions import ApiException
 from ...core.sso import (
     SsoRenewalStatus,
     get_access_token_expiry,
     renew_sso_session,
 )
-from .. import decorators, utils, validators
+from .. import decorators, deprecation, utils, validators
 from ..exceptions import handle_api_exceptions
-from ..saml import create_configured_session, get_idp_url
+from ..saml import get_idp_url
 from ..webserver import AuthenticationWebRequestHandler, AuthenticationWebServer
 from .main import main
 from .tokens import create, request_api_key
@@ -52,26 +53,33 @@ def _create_auth_server(opts, owner, session, enable_token_creation, profile):
     ) from last_error
 
 
+def _is_outage(error: Exception | None) -> bool:
+    """Return True when the error means Cloudsmith could not serve the request."""
+    if isinstance(error, ApiException):
+        return 500 <= error.status < 600
+    return isinstance(error, requests.RequestException)
+
+
 def _renew_existing_sso_session(opts, profile):
-    """Return a usable existing SSO session, or fall back to browser auth."""
+    """Return a usable existing SAML session, or fall back to browser auth."""
     renewal = renew_sso_session(opts.api_config.host, opts.session, profile=profile)
     if renewal.status in (
         SsoRenewalStatus.RENEWED,
         SsoRenewalStatus.CURRENT,
     ):
         return renewal
-    if renewal.status == SsoRenewalStatus.FAILED and isinstance(
-        renewal.error, requests.RequestException
-    ):
+    if renewal.status == SsoRenewalStatus.FAILED and _is_outage(renewal.error):
         raise click.ClickException(
-            "The SSO session has expired and Cloudsmith could not be reached. "
-            "Check your connection, then run 'cloudsmith auth' again."
+            "The SAML session has expired and Cloudsmith could not be reached: "
+            f"{renewal.error}\n"
+            "Check your connection and https://status.cloudsmith.com, "
+            "then run 'cloudsmith auth' again."
         ) from renewal.error
     return None
 
 
 def _report_active_sso_session(opts, renewal, use_stderr=False):
-    """Report the usable SSO session without exposing its access token."""
+    """Report the usable SAML session without exposing its access token."""
     expires_at = get_access_token_expiry(renewal.access_token)
     data = {
         "authenticated": True,
@@ -84,16 +92,16 @@ def _report_active_sso_session(opts, renewal, use_stderr=False):
         return
 
     if renewal.status == SsoRenewalStatus.RENEWED:
-        click.secho("SSO session renewed.", fg="green", err=use_stderr)
+        click.secho("SAML session renewed.", fg="green", err=use_stderr)
     elif renewal.error:
         click.secho(
-            "The SSO session could not be renewed; the existing access token "
+            "The SAML session could not be renewed; the existing access token "
             "remains active.",
             fg="yellow",
             err=use_stderr,
         )
     else:
-        click.secho("SSO session is active.", fg="green", err=use_stderr)
+        click.secho("SAML session is active.", fg="green", err=use_stderr)
     if expires_at:
         click.echo(
             f"Access token expires at {utils.fmt_datetime(expires_at)}.",
@@ -110,13 +118,13 @@ def _perform_saml_authentication(
     profile=None,
 ):
     """Perform SAML authentication via web browser and local web server."""
-    session = create_configured_session(opts)
+    session = opts.session
     api_host = opts.api_config.host
 
     auth_server, port = _create_auth_server(
         opts, owner, session, enable_token_creation, profile
     )
-    redirect_url = f"http://{AUTH_REDIRECT_HOST}:{port}"
+    redirect_url = f"http://{AUTH_REDIRECT_HOST}:{port}/?state={auth_server.state}"
 
     try:
         click.echo(
@@ -156,9 +164,27 @@ def _perform_saml_authentication(
                     err=use_stderr,
                 )
 
-        auth_server.handle_request()
+        auth_server.wait_for_callback()
+        return auth_server.sso_access_token is not None
     finally:
         auth_server.server_close()
+
+
+def _save_workspace(ctx, opts, workspace, use_stderr):
+    """Save the Workspace to config.ini, or warn when the CLI cannot write it."""
+    try:
+        saved_path = opts.get_config_reader().save_workspace(
+            workspace, profile=ctx.meta.get("profile"), path=ctx.meta.get("config_file")
+        )
+    except (OSError, ValueError) as exc:
+        click.secho(
+            f"Could not save the {workspace} Workspace to config.ini: {exc}",
+            fg="yellow",
+            err=True,
+        )
+        return
+    if saved_path:
+        click.echo(f"Saved the {workspace} Workspace to {saved_path}.", err=use_stderr)
 
 
 @main.command(aliases=["auth"])
@@ -229,28 +255,13 @@ def authenticate(
     use_stderr = request_api_key_flag or json or utils.should_use_stderr(opts)
 
     if token:
-        click.secho(
-            "DEPRECATION WARNING: The `--token` flag is deprecated and will be removed in a future release. "
-            "Please use `--request-api-key` instead.",
-            fg="yellow",
-            err=True,
-        )
+        deprecation.warn_option("--token", "--request-api-key", ctx=ctx)
 
     if force:
-        click.secho(
-            "DEPRECATION WARNING: The `--force` flag is deprecated and will be removed in a future release. "
-            "Please use `--request-api-key` instead (force is implied).",
-            fg="yellow",
-            err=True,
-        )
+        deprecation.warn_option("--force", "--request-api-key", ctx=ctx)
 
     if json and not utils.should_use_stderr(opts):
-        click.secho(
-            "DEPRECATION WARNING: The `--json` flag is deprecated and will be removed in a future release. "
-            "Please use `--output-format json` instead.",
-            fg="yellow",
-            err=True,
-        )
+        deprecation.warn_option("--json", "--output-format json", ctx=ctx)
 
     if not force and not token and not request_api_key_flag:
         session_result = _renew_existing_sso_session(
@@ -270,12 +281,12 @@ def authenticate(
         err=use_stderr,
     )
 
-    # Determine if we need to refresh API after SSO (required for token operations)
+    # Determine if we need to refresh API after SAML (required for token operations)
     enable_token_creation = token or request_api_key_flag
 
-    context_message = "Failed to authenticate via SSO!"
+    context_message = "Failed to authenticate via SAML!"
     with handle_api_exceptions(ctx, opts=opts, context_msg=context_message):
-        _perform_saml_authentication(
+        authenticated = _perform_saml_authentication(
             opts,
             workspace,
             enable_token_creation=enable_token_creation,
@@ -283,6 +294,9 @@ def authenticate(
             no_browser=no_browser,
             profile=ctx.meta.get("profile"),
         )
+
+    if authenticated:
+        _save_workspace(ctx, opts, workspace, use_stderr)
 
     if request_api_key_flag:
         # Non-interactive token retrieval

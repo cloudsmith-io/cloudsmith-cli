@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import json
 import os
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 import semver
 
+from cloudsmith_cli.cli.config import Options
 from cloudsmith_cli.core import update_check
 
 # A fixed "current" version so tests do not break when VERSION is bumped.
 CURRENT_VERSION = "1.26.0"
-NEWER_VERSION = "2.0.0"
-NEWEST_VERSION = "2.1.0"
+NEWER_VERSION = "1.27.0"
+NEWEST_VERSION = "1.28.0"
+NEW_MAJOR = "2.0.0"
 OLDER_VERSION = "1.0.0"
 
 DAY = update_check.DEFAULT_INTERVAL_SECONDS
@@ -41,8 +44,15 @@ def state_path(tmp_path, monkeypatch):
     return path
 
 
-def _write_state(path, *, last_checked_at=None, last_notified_at=None, latest_version):
-    state = {"latest_version": latest_version}
+def _write_state(
+    path,
+    *,
+    last_checked_at=None,
+    last_notified_at=None,
+    latest_version,
+    new_major_version=None,
+):
+    state = {"latest_version": latest_version, "new_major_version": new_major_version}
     if last_checked_at is not None:
         state["last_checked_at"] = last_checked_at
     if last_notified_at is not None:
@@ -69,18 +79,31 @@ class _FakeResponse:
 class _FakeSession:
     """A stand-in requests session recording whether ``get`` was called."""
 
-    def __init__(self, *, version_str=CURRENT_VERSION, fails=False):
+    def __init__(
+        self,
+        *,
+        version_str=CURRENT_VERSION,
+        newest_str=None,
+        fails=False,
+        newest_fails=False,
+    ):
         self.version = version_str
+        self.newest = newest_str or version_str
         self.fails = fails
+        self.newest_fails = newest_fails
         self.called = False
         self.url = None
+        self.urls = []
 
     def get(self, url, timeout=None):
         self.called = True
-        self.url = url
-        if self.fails:
+        self.url = self.url or url
+        self.urls.append(url)
+        is_latest_channel = "/cloudsmith-cli-manifest-" in url
+        if self.fails or (self.newest_fails and is_latest_channel):
             raise requests.ConnectionError("network down")
-        return _FakeResponse(f"schema=1\nversion={self.version}\n")
+        found = self.newest if is_latest_channel else self.version
+        return _FakeResponse(f"schema=1\nversion={found}\n")
 
 
 def _run(session, *, now=NOW, no_check_flag=False, config_value=True, env=None):
@@ -204,6 +227,7 @@ class TestShouldNotify:
     def test_current_version_override(self, state_path):
         state = {
             "latest_version": "1.5.0",
+            "new_major_version": "2.0.0",
             "last_checked_at": NOW,
             "last_notified_at": 0,
         }
@@ -353,6 +377,54 @@ class TestNewerVersionKnown:
 
 
 class TestStatePersistence:
+    def test_late_major_lookup_preserves_concurrent_notification(
+        self, state_path, monkeypatch
+    ):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from cloudsmith_cli.core import cache_utils
+
+        _write_state(
+            state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
+        )
+        writing = threading.Event()
+        release = threading.Event()
+        notifying = threading.Event()
+        write = cache_utils.atomic_write_json
+
+        def pause_lookup(path, state):
+            if state.get("global_checked") and "notified_major" not in state:
+                writing.set()
+                assert release.wait(5)
+            write(path, state)
+
+        def notify():
+            notifying.set()
+            update_check.record_notified(now=NOW, new_major_version=NEW_MAJOR)
+
+        monkeypatch.setattr(cache_utils, "atomic_write_json", pause_lookup)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            lookup = pool.submit(update_check.record_new_major, "2.1.0")
+            try:
+                assert writing.wait(5)
+                notice = pool.submit(notify)
+                assert notifying.wait(5)
+                # Without serialization the notification finishes before the
+                # paused write, which then overwrites it with an older snapshot.
+                with pytest.raises(TimeoutError):
+                    notice.result(timeout=0.1)
+            finally:
+                release.set()
+            lookup.result()
+            notice.result()
+
+        state = _read_state(state_path)
+        assert state["last_notified_at"] == NOW
+        assert state["notified_major"] == 2
+        assert state["new_major_version"] == "2.1.0"
+        assert not update_check.new_major_unreported(state, CURRENT_VERSION)
+
     def test_record_check_preserves_notified(self, state_path):
         _write_state(
             state_path,
@@ -381,7 +453,9 @@ class TestStatePersistence:
             last_notified_at=2.0,
             latest_version=OLDER_VERSION,
         )
-        update_check.record_checked_and_notified(NEWER_VERSION, now=NOW)
+        update_check.record_checked_and_notified(
+            NEWER_VERSION, now=NOW, global_checked=True
+        )
         state = _read_state(state_path)
         assert state["last_checked_at"] == NOW
         assert state["last_notified_at"] == NOW
@@ -390,7 +464,9 @@ class TestStatePersistence:
     def test_record_checked_and_notified_disarms_notice(self, state_path):
         # After an explicit check the background notice must stay silent:
         # last_notified_at is not < last_checked_at.
-        update_check.record_checked_and_notified(NEWER_VERSION, now=NOW)
+        update_check.record_checked_and_notified(
+            NEWER_VERSION, now=NOW, global_checked=True
+        )
         assert update_check.should_notify() is False
 
     def test_read_missing_file_returns_none(self, state_path):
@@ -409,6 +485,10 @@ class TestStatePersistence:
         with open(state_path, "w", encoding="utf-8") as f:
             json.dump([1, 2, 3], f)
         assert update_check.read_cached_state() == {}
+
+    def test_state_file_is_per_major_version(self, monkeypatch):
+        monkeypatch.setattr(update_check.version, "get_version", lambda: "2.4.1")
+        assert update_check.get_state_file_path().endswith("update_check-v2.json")
 
     def test_record_creates_parent_directory(self, tmp_path, monkeypatch):
         path = str(tmp_path / "nested" / "dir" / "update_check.json")
@@ -466,7 +546,17 @@ class TestFetchLatestManifest:
         )
 
     def _url(self, target=update_check.VERSION_PROBE_TARGET):
-        return update_check.MANIFEST_URL_TEMPLATE.format(target=target)
+        return update_check.manifest_url(target)
+
+    @pytest.mark.parametrize(
+        "major, name",
+        [(None, "cloudsmith-cli-manifest"), (1, "cloudsmith-cli-v1-manifest")],
+    )
+    def test_manifest_url_per_channel(self, major, name):
+        assert update_check.manifest_url("macos-arm64", major=major) == (
+            "https://dl.cloudsmith.io/public/cloudsmith/cli/raw/names/"
+            f"{name}-macos-arm64/versions/latest/manifest.txt"
+        )
 
     def test_fetches_and_parses(self):
         import httpretty
@@ -500,6 +590,11 @@ class TestFetchLatestManifest:
             manifest = update_check.fetch_latest_manifest(create_requests_session())
         assert manifest["version"] == "1.27.0"
 
+    def test_rejects_wrong_major_in_scoped_manifest(self):
+        session = _FakeSession(version_str=NEW_MAJOR)
+        with pytest.raises(ValueError, match="expected a 1.x release"):
+            update_check.fetch_latest_manifest(session, major=1)
+
     def test_missing_version_raises(self):
         import httpretty
 
@@ -531,6 +626,26 @@ class TestRunBackgroundCheck:
         assert _read_state(state_path)["latest_version"] == NEWER_VERSION
         assert _read_state(state_path)["last_checked_at"] == NOW
 
+    @pytest.mark.parametrize(
+        "newest, new_major", [(NEW_MAJOR, NEW_MAJOR), ("1.27.0", None)]
+    )
+    def test_records_new_major_from_latest_channel(self, state_path, newest, new_major):
+        session = _FakeSession(version_str="1.27.0", newest_str=newest)
+        update_check.run_background_check(session, now=NOW)
+        assert _read_state(state_path)["new_major_version"] == new_major
+
+    def test_records_running_major_before_the_latest_channel(self, state_path):
+        _write_state(
+            state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
+        )
+        session = _FakeSession(version_str="1.27.0", newest_fails=True)
+        update_check.run_background_check(session, now=NOW)
+        state = _read_state(state_path)
+        assert "/cloudsmith-cli-v1-manifest-" in session.urls[0]
+        assert state["last_checked_at"] == NOW
+        assert state["latest_version"] == "1.27.0"
+        assert state["new_major_version"] == NEW_MAJOR
+
     def test_swallows_network_failure_and_records_nothing(self, state_path):
         update_check.run_background_check(_FakeSession(fails=True), now=NOW)
         assert not os.path.exists(state_path)
@@ -543,7 +658,7 @@ class TestRunBackgroundCheck:
         monkeypatch.setattr(installation, "detect_target", lambda: "macos-arm64")
         session = _FakeSession(version_str=NEWER_VERSION)
         update_check.run_background_check(session, now=NOW)
-        assert "cloudsmith-cli-manifest-macos-arm64" in session.url
+        assert "-manifest-macos-arm64" in session.url
 
     def test_falls_back_to_default_target_when_host_unknown(
         self, state_path, monkeypatch
@@ -554,6 +669,67 @@ class TestRunBackgroundCheck:
         session = _FakeSession(version_str=NEWER_VERSION)
         update_check.run_background_check(session, now=NOW)
         assert update_check.VERSION_PROBE_TARGET in session.url
+
+
+@pytest.mark.parametrize("newest", ["", "invalid", None])
+def test_failed_global_lookup_preserves_explicit_update_major(state_path, newest):
+    session = _FakeSession(version_str=NEWER_VERSION, newest_str=NEW_MAJOR)
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
+    update_check.record_checked_and_notified(
+        manifest["version"], new_major_version=new_major, global_checked=checked
+    )
+
+    session.newest = newest
+    session.newest_fails = newest is None
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
+    assert checked is False
+    assert manifest["version"] == NEWER_VERSION
+    assert new_major == NEW_MAJOR
+
+    update_check.run_background_check(session)
+    assert update_check.read_cached_state()["new_major_version"] == NEW_MAJOR
+
+
+def test_explicit_update_clears_stale_major_after_successful_lookup(state_path):
+    _write_state(
+        state_path, latest_version=CURRENT_VERSION, new_major_version=NEW_MAJOR
+    )
+    session = _FakeSession(version_str=NEWER_VERSION)
+    manifest, new_major, checked = update_check.fetch_update_manifests(
+        session, "macos-arm64"
+    )
+    assert checked is True
+    assert new_major is None
+    update_check.record_checked_and_notified(
+        manifest["version"], new_major_version=new_major, global_checked=checked
+    )
+    assert update_check.read_cached_state()["new_major_version"] is None
+
+
+def test_fetch_waits_for_the_command_connection_settings(monkeypatch):
+    opts = Options()
+    monkeypatch.setattr(update_check, "update_check_disabled", lambda **_: False)
+    monkeypatch.setattr(update_check, "read_last_check_time", lambda: None)
+    start_check = MagicMock()
+    monkeypatch.setattr(update_check, "_start_background_check", start_check)
+    ctx = MagicMock(meta={})
+    update_check.arm(ctx, opts, no_check_flag=False)
+    start_check.assert_not_called()
+
+    opts.proxy = "http://proxy.example.com:3128"
+    opts.ssl_verify = False
+    opts.ssl_verify_strict = False
+    with patch("cloudsmith_cli.core.session.create_requests_session") as create_session:
+        update_check.start(ctx, opts)
+
+    start_check.assert_called_once_with(create_session.return_value)
+    assert create_session.call_args.kwargs["ssl_verify"] is False
+    assert create_session.call_args.kwargs["ssl_verify_strict"] is False
+    assert create_session.call_args.kwargs["proxy"] == opts.proxy
 
 
 class TestProbeTarget:
@@ -580,7 +756,7 @@ class TestUpdateActionLines:
             installation, "detect_channel", lambda: installation.CHANNEL_STANDALONE
         )
         monkeypatch.setattr(installation, "self_update_supported", lambda: True)
-        assert update_check._update_action_lines() == [
+        assert update_check._update_action_lines(NEWER_VERSION) == [
             "Run `cloudsmith update` to update."
         ]
 
@@ -591,17 +767,17 @@ class TestUpdateActionLines:
             installation, "detect_channel", lambda: installation.CHANNEL_STANDALONE
         )
         monkeypatch.setattr(installation, "self_update_supported", lambda: False)
-        lines = update_check._update_action_lines()
-        assert lines[-1].strip() == installation.RELEASES_LATEST_URL
-        assert all("cloudsmith update" not in line for line in lines)
+        assert update_check._update_action_lines(NEWER_VERSION) == [
+            "Download the build and replace your install:",
+            f"  {installation.release_url(NEWER_VERSION)}",
+        ]
 
     @pytest.mark.parametrize(
         "channel, command",
         [
-            ("pip", "pip install --upgrade cloudsmith-cli"),
-            ("pipx", "pipx upgrade cloudsmith-cli"),
+            ("pip", 'pip install --upgrade "cloudsmith-cli<2"'),
+            ("conda", 'conda install -c conda-forge "cloudsmith-cli>=1,<2"'),
             ("homebrew", "brew update && brew upgrade cloudsmith-cli"),
-            ("unknown", "pip install --upgrade cloudsmith-cli"),
         ],
     )
     def test_package_manager_command_on_its_own_line(
@@ -609,8 +785,13 @@ class TestUpdateActionLines:
     ):
         from cloudsmith_cli.core import installation
 
+        monkeypatch.setattr(
+            installation,
+            "get_version_info",
+            lambda: semver.VersionInfo.parse(CURRENT_VERSION),
+        )
         monkeypatch.setattr(installation, "detect_channel", lambda: channel)
-        lines = update_check._update_action_lines()
+        lines = update_check._update_action_lines(NEWER_VERSION, global_checked=True)
         # The command sits alone on the final line (indented) so it copies clean.
         assert lines[0] == "To update, run:"
         assert lines[-1] == f"  {command}"
@@ -657,6 +838,45 @@ class TestFinishAndNotify:
         assert NEWER_VERSION in err
         assert _read_state(state_path)["last_notified_at"] == NOW + 1
 
+    def test_failed_global_check_withholds_homebrew_command(
+        self, state_path, capsys, monkeypatch
+    ):
+        from cloudsmith_cli.core import installation
+
+        monkeypatch.setattr(
+            installation, "detect_channel", lambda: installation.CHANNEL_HOMEBREW
+        )
+        update_check.record_new_major(None)
+        session = _FakeSession(version_str=NEWER_VERSION, newest_fails=True)
+        _, new_major, checked = update_check.fetch_update_manifests(
+            session, "macos-arm64"
+        )
+        assert new_major is None and checked is False
+        update_check.run_background_check(session, now=NOW)
+        update_check._finish_and_notify(None, self._Opts(), "list", now=NOW + 1)
+        err = capsys.readouterr().err
+        assert "Could not check the latest major version" in err
+        assert "brew upgrade" not in err
+
+    def test_new_major_is_suggested_not_installed(self, state_path, capsys):
+        from cloudsmith_cli.core import installation
+
+        _write_state(
+            state_path,
+            last_checked_at=NOW,
+            latest_version=CURRENT_VERSION,
+            new_major_version="2.1.0",
+        )
+        update_check._finish_and_notify(None, self._Opts(), "list", now=NOW + 1)
+        err = capsys.readouterr().err
+        assert "Cloudsmith CLI 2.1.0 is available" in err
+        assert installation.changelog_url(NEW_MAJOR) in err
+        assert "cloudsmith update" not in err
+
+        update_check.record_check(CURRENT_VERSION, now=NOW + DAY)
+        update_check._finish_and_notify(None, self._Opts(), "list", now=NOW + DAY)
+        assert capsys.readouterr().err == ""
+
     def test_silent_and_untouched_when_suppressed(self, state_path, capsys):
         """JSON output suppresses the notice and does not stamp last_notified."""
         _write_state(state_path, last_checked_at=NOW, latest_version=NEWER_VERSION)
@@ -681,3 +901,29 @@ class TestFinishAndNotify:
         thread.start()
         update_check._finish_and_notify(thread, self._Opts(), "list", now=NOW + 1)
         assert NEWER_VERSION in capsys.readouterr().err
+
+
+def test_finish_spends_shared_wait_budget(monkeypatch):
+    import threading
+    import time
+
+    from cloudsmith_cli.core import telemetry_common, update_check
+
+    budget = telemetry_common.WaitBudget.shared()
+    budget.reset(1.0)
+    gate = threading.Event()
+    thread = threading.Thread(target=gate.wait, args=(5,), daemon=True)
+    thread.start()
+    monkeypatch.setattr(update_check, "notice_suppressed", lambda *a: True)
+
+    started = time.monotonic()
+    update_check._finish_and_notify(
+        thread,
+        opts=object(),  # ty: ignore[invalid-argument-type]
+        invoked=None,
+    )
+    elapsed = time.monotonic() - started
+    gate.set()
+
+    assert 0.9 <= elapsed < 1.5
+    assert budget.remaining() < 0.1

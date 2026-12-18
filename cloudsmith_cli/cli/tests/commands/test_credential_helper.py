@@ -15,8 +15,15 @@ from ....core.api.init import initialise_api
 from ....core.credentials.models import CredentialResult
 from ....credential_helpers.backends import BackendKind
 from ....credential_helpers.common import (
+    REFUSAL_MESSAGE,
     is_cloudsmith_domain,
     is_standard_cloudsmith_domain,
+)
+from ....credential_helpers.docker.runtime import (
+    execute,
+)
+from ....credential_helpers.docker.runtime import (
+    get_credentials as helper_get_credentials,
 )
 from ....credential_helpers.domains import (
     CACHE_FORMAT_VERSION,
@@ -26,13 +33,6 @@ from ....credential_helpers.domains import (
     read_all_cached_domains,
     read_cache,
     write_cache,
-)
-from ....credential_helpers.docker.runtime import (
-    _REFUSAL_MESSAGE,
-    execute,
-)
-from ....credential_helpers.docker.runtime import (
-    get_credentials as helper_get_credentials,
 )
 
 API_HOST = "https://api.cloudsmith.io"
@@ -65,8 +65,15 @@ def _server_domain(name, domain_type, scope="WORKSPACE"):
             json.dumps({"Username": "token", "Secret": "k_abc"}),
             None,
         ),
-        # get-refusal: get_credentials returns None → (1, None, refusal)
-        ("get", None, "evil.example.com", 1, None, "Unable to retrieve credentials"),
+        # get-refusal: get_credentials returns None → (1, not-found, refusal)
+        (
+            "get",
+            None,
+            "evil.example.com",
+            1,
+            "credentials not found in native keychain",
+            "Unable to retrieve credentials",
+        ),
         # store: drains stdin, returns (0, None, None)
         ("store", None, '{"ServerURL": "docker.cloudsmith.io"}', 0, None, None),
         # erase: drains stdin, returns (0, None, None)
@@ -133,7 +140,7 @@ def test_execute_get_boundary_guard(scenario):
 
     assert code == 1
     assert stdout is None
-    assert stderr == _REFUSAL_MESSAGE
+    assert stderr == REFUSAL_MESSAGE
 
 
 # ---------------------------------------------------------------------------
@@ -205,13 +212,13 @@ def test_cli_no_arg_defaults_to_get(runner):
     assert json.dumps(fake_creds) in result.stdout
 
 
-def test_execute_get_empty_stdin_returns_exit_1():
-    """execute get with empty stdin → (1, None, 'No server URL...')."""
-    stdin = io.StringIO("")
+def test_execute_get_blank_stdin_returns_exit_1():
+    """execute get with whitespace-only stdin → (1, missing-URL, 'No server URL...')."""
+    stdin = io.StringIO(" \n")
     code, stdout, stderr = execute("get", stdin)
 
     assert code == 1
-    assert stdout is None
+    assert stdout == "no credentials server URL"
     assert "No server URL provided" in stderr
 
 
@@ -396,7 +403,7 @@ def test_get_workspace_domains_bearer_credential_sends_authorization_header(
     """A bearer credential authenticates the lookup with its own header scheme.
 
     The credential object flows through to the API layer unmodified, so an
-    SSO access token goes out as ``Authorization: Bearer``, never ``X-Api-Key``.
+    SAML access token goes out as ``Authorization: Bearer``, never ``X-Api-Key``.
     """
     monkeypatch.setattr(
         "cloudsmith_cli.credential_helpers.domains.get_default_config_path",

@@ -12,14 +12,13 @@ at call time.  Installing therefore registers the
 provider globally — safe because the runtime answers ``url-not-supported`` for
 anything that is not a Cloudsmith registry, so Cargo falls through to the next
 provider — and additionally pins it on any already-configured registry whose
-index points at a known Cloudsmith Cargo host.
+index points at a known Cloudsmith Cargo host and that has no other provider.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,6 +29,7 @@ from ..backends import BackendKind
 from ..common import extract_hostname, path_warning
 from ..domains import get_format_domains
 from ..launchers import (
+    helper_command,
     is_on_path,
     is_windows,
     remove_launcher,
@@ -73,7 +73,6 @@ class CargoInstaller:
     """
 
     LAUNCHER_NAME = "cargo-credential-cloudsmith"
-    TARGET_CMD = "cloudsmith credential-helper cargo"
     #: The value written into Cargo's config.  Cargo resolves a bare name
     #: through ``PATH`` (and requires the ``cargo-credential-`` prefix).
     PROVIDER_VALUE = "cargo-credential-cloudsmith"
@@ -87,30 +86,28 @@ class CargoInstaller:
     name = "cargo"
     summary = "Cargo credential provider for Cloudsmith registries"
 
-    @classmethod
-    def _resolve_target_cmd(cls) -> str:
-        """Return the command the launcher forwards to.
-
-        A pip/source install resolves the bare ``cloudsmith`` command via
-        ``PATH``.  A frozen standalone binary (PyInstaller) is not guaranteed
-        to be on ``PATH`` under that name, so point the launcher at the
-        absolute executable instead — mirroring the frozen handling in
-        :func:`cloudsmith_cli.cli.commands.mcp._get_server_config`.  The path
-        is quoted so a directory containing spaces still execs correctly.
-        """
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}" credential-helper cargo'
-        return cls.TARGET_CMD
-
     # ------------------------------------------------------------------
     # config.toml mutation
     # ------------------------------------------------------------------
 
-    def _add_provider(self, config: dict, hosts: list[str]) -> None:
-        """Register the provider globally and on matching named registries."""
+    def _is_own_provider(self, value: object) -> bool:
+        """Return whether *value* names only this provider, in string or array form."""
+        return value in (self.PROVIDER_VALUE, [self.PROVIDER_VALUE])
+
+    def _add_provider(
+        self, config: dict, hosts: list[str]
+    ) -> tuple[list[str], dict[str, object]]:
+        """Register the provider globally and on matching named registries.
+
+        Return the names of the pinned registries, and the foreign provider of
+        each matching registry that the install does not change.
+        """
         registry = config.get("registry")
         if not isinstance(registry, dict):
-            registry = config["registry"] = {}
+            # tomlkit copies a plain dict into a new Table on assignment, so
+            # read the table back instead of keeping the orphaned literal.
+            config["registry"] = {}
+            registry = config["registry"]
 
         providers = registry.get("global-credential-providers")
         if isinstance(providers, list):
@@ -126,8 +123,17 @@ class CargoInstaller:
 
         # A per-registry `credential-provider` shadows the global list, so pin
         # ours on any registry whose index is a known Cloudsmith Cargo host.
-        for _name, entry in self._cloudsmith_registries(config, hosts):
-            entry["credential-provider"] = self.PROVIDER_VALUE
+        # Keep a provider that the user set, because uninstall cannot restore it.
+        pinned: list[str] = []
+        kept: dict[str, object] = {}
+        for name, entry in self._cloudsmith_registries(config, hosts):
+            current = entry.get("credential-provider")
+            if current is None or self._is_own_provider(current):
+                entry["credential-provider"] = self.PROVIDER_VALUE
+                pinned.append(name)
+            else:
+                kept[name] = current
+        return pinned, kept
 
     def _remove_provider(self, config: dict) -> None:
         """Strip every trace of this provider from a parsed config."""
@@ -150,9 +156,8 @@ class CargoInstaller:
         registries = config.get("registries")
         if isinstance(registries, dict):
             for entry in registries.values():
-                if (
-                    isinstance(entry, dict)
-                    and entry.get("credential-provider") == self.PROVIDER_VALUE
+                if isinstance(entry, dict) and self._is_own_provider(
+                    entry.get("credential-provider")
                 ):
                     del entry["credential-provider"]
 
@@ -292,15 +297,15 @@ class CargoInstaller:
                 deduped.append(h)
         hosts = deduped
 
-        # Recorded for the action log: which named registries get pinned.
+        # Recorded for the action log: which named registries get pinned, and
+        # which keep a provider that the user set.
         pinned: list[str] = []
+        kept: dict[str, object] = {}
 
         def mutate(config: dict) -> None:
-            pinned.clear()
-            pinned.extend(
-                name for name, _ in self._cloudsmith_registries(config, hosts)
-            )
-            self._add_provider(config, hosts)
+            added, skipped = self._add_provider(config, hosts)
+            pinned[:] = added
+            kept.update(skipped)
 
         if dry_run:
             if os.name == "nt":
@@ -332,11 +337,16 @@ class CargoInstaller:
                     f"{self.PROVIDER_VALUE!r} already registered"
                     f" in {config_path} (no change)"
                 )
+            actions.extend(
+                f"WARNING: would not set registries.{name}.credential-provider"
+                f" in {config_path} because it is already set to {value!r}"
+                for name, value in kept.items()
+            )
             return actions
 
         # Real install
         launcher_path = write_launcher(
-            target_dir, self.LAUNCHER_NAME, self._resolve_target_cmd()
+            target_dir, self.LAUNCHER_NAME, helper_command(self.name)
         )
         actions.append(f"wrote launcher {launcher_path}")
 
@@ -357,6 +367,11 @@ class CargoInstaller:
             )
         else:
             actions.append(f"config.toml already up to date ({config_path})")
+        actions.extend(
+            f"WARNING: did not set registries.{name}.credential-provider"
+            f" in {config_path} because it is already set to {value!r}"
+            for name, value in kept.items()
+        )
 
         if not is_on_path(target_dir):
             actions.append(

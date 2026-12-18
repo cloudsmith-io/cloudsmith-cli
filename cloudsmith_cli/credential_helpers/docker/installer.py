@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +19,7 @@ from ..backends import BackendKind
 from ..common import path_warning
 from ..domains import get_format_domains
 from ..launchers import (
+    helper_command,
     is_on_path,
     is_windows,
     remove_launcher,
@@ -61,27 +61,11 @@ class DockerInstaller:
     """
 
     LAUNCHER_NAME = "docker-credential-cloudsmith"
-    TARGET_CMD = "cloudsmith credential-helper docker"
     HELPER_VALUE = "cloudsmith"
     DEFAULT_HOST = "docker.cloudsmith.io"
 
     name = "docker"
     summary = "Docker credential helper for Cloudsmith registries"
-
-    @classmethod
-    def _resolve_target_cmd(cls) -> str:
-        """Return the command the launcher forwards to.
-
-        A pip/source install resolves the bare ``cloudsmith`` command via
-        ``PATH``.  A frozen standalone binary (PyInstaller) is not guaranteed
-        to be on ``PATH`` under that name, so point the launcher at the
-        absolute executable instead — mirroring the frozen handling in
-        :func:`cloudsmith_cli.cli.commands.mcp._get_server_config`.  The path
-        is quoted so a directory containing spaces still execs correctly.
-        """
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}" credential-helper docker'
-        return cls.TARGET_CMD
 
     def install(
         self,
@@ -225,7 +209,7 @@ class DockerInstaller:
 
         # Real install
         launcher_path = write_launcher(
-            target_dir, self.LAUNCHER_NAME, self._resolve_target_cmd()
+            target_dir, self.LAUNCHER_NAME, helper_command(self.name)
         )
         actions.append(f"wrote launcher {launcher_path}")
 
@@ -270,8 +254,10 @@ class DockerInstaller:
         """
         target_dir = resolve_bin_dir(bin_dir)
         config_path = _docker_config_path()
+        # A missing config has no entries. A merge would create an empty file.
+        config_exists: bool = config_path.exists()
 
-        def mutate(config: dict) -> None:
+        def mutate(config: dict[str, object]) -> None:
             helpers = config.get("credHelpers")
             if not isinstance(helpers, dict):
                 return
@@ -296,7 +282,9 @@ class DockerInstaller:
                     f"launcher not found at {launcher_path} (nothing to remove)"
                 )
 
-            would_change = merge_config_file(config_path, mutate, dry_run=True)
+            would_change = config_exists and merge_config_file(
+                config_path, mutate, dry_run=True
+            )
             if would_change:
                 actions.append(
                     f"would remove credHelpers entries with value"
@@ -313,7 +301,7 @@ class DockerInstaller:
         else:
             actions.append(f"launcher not found at {launcher_path} (nothing to remove)")
 
-        changed = merge_config_file(config_path, mutate)
+        changed = config_exists and merge_config_file(config_path, mutate)
         if changed:
             actions.append(
                 f"removed credHelpers entries with value"
@@ -324,7 +312,7 @@ class DockerInstaller:
 
         return actions
 
-    def status(self) -> dict:
+    def status(self) -> dict[str, str | list[str] | None]:
         """Return current installation status.
 
         Returns
@@ -355,8 +343,11 @@ class DockerInstaller:
                 data = json.loads(config_path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     helpers = data.get("credHelpers", {})
-                    hosts = [k for k, v in helpers.items() if v == self.HELPER_VALUE]
-            except (json.JSONDecodeError, OSError):
+                    if isinstance(helpers, dict):
+                        hosts = [
+                            k for k, v in helpers.items() if v == self.HELPER_VALUE
+                        ]
+            except (ValueError, OSError):
                 pass
 
         return {

@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import os
 import sys
+from collections.abc import Iterator
 
 import click
 import requests
@@ -14,6 +15,9 @@ from . import ratelimits, utils
 from .api.exceptions import catch_raise_api_exception
 from .api.packages import get_packages_api, list_packages
 from .session import create_requests_session
+
+# The read timeout limits the wait for each socket read, not the full transfer.
+DOWNLOAD_TIMEOUT_SECONDS: tuple[float, float] = (30.0, 60.0)
 
 
 def resolve_auth(
@@ -112,6 +116,9 @@ def _search_packages(
     # Use server-side filename filtering for exact matches (no wildcards)
     if filename_filter and not any(c in filename_filter for c in "*?["):
         query_parts.append(f"filename:{filename_filter}")
+    # Only a package that finished syncing can be downloaded. A failed duplicate
+    # upload is newer than the package it duplicates, so --yes would pick it.
+    query_parts.append("status:completed")
 
     query = " AND ".join(query_parts)
 
@@ -443,7 +450,7 @@ def stream_download(
 
     if is_basic_endpoint:
         # /basic/ endpoints require Basic Auth with API keys
-        # SSO Bearer tokens cannot be used directly with Basic Auth
+        # SAML Bearer tokens cannot be used directly with Basic Auth
         if "Authorization" in request_headers and request_headers[
             "Authorization"
         ].startswith("Bearer "):
@@ -466,9 +473,16 @@ def stream_download(
 
     # Attempt download with configured auth
     try:
-        response = session.get(url, headers=request_headers, auth=auth, stream=True)
+        response = session.get(
+            url,
+            headers=request_headers,
+            auth=auth,
+            stream=True,
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
         response.raise_for_status()
     except requests.exceptions.HTTPError as e:
+        e.response.close()
         raise click.ClickException(
             f"Failed to download package: HTTP {e.response.status_code}"
         )
@@ -490,7 +504,7 @@ def stream_download(
             with click.progressbar(
                 length=total_size, label="Downloading"
             ) as progress_bar:
-                for chunk in response.iter_content(chunk_size=chunk_size):
+                for chunk in _iter_chunks(response, chunk_size):
                     if chunk:
                         f.write(chunk)
                         downloaded += len(chunk)
@@ -499,21 +513,29 @@ def stream_download(
             # No progress bar for unknown size or quiet mode
             if not quiet:
                 click.echo(f"Downloading to {outfile}...")
-            for chunk in response.iter_content(chunk_size=chunk_size):
+            for chunk in _iter_chunks(response, chunk_size):
                 if chunk:
                     f.write(chunk)
                     downloaded += len(chunk)
 
     if not quiet:
-        click.secho(f"✓ Downloaded {_format_size(downloaded)} to {outfile}", fg="green")
+        click.secho(f"Downloaded {_format_size(downloaded)} to {outfile}", fg="green")
 
     # Verify checksum if available in response headers
     expected_checksum = response.headers.get("etag", "").strip('"')
     if expected_checksum and not quiet:
         if _verify_checksum(outfile, expected_checksum):
-            click.secho("✓ Checksum verified", fg="green")
+            click.secho("Checksum verified", fg="green")
         else:
-            click.secho("⚠ Checksum mismatch", fg="yellow", err=True)
+            click.secho("Warning: Checksum mismatch", fg="yellow", err=True)
+
+
+def _iter_chunks(response: requests.Response, chunk_size: int) -> Iterator[bytes]:
+    """Yield the response body, and raise a ClickException if a read fails."""
+    try:
+        yield from response.iter_content(chunk_size=chunk_size)
+    except requests.exceptions.RequestException as exc:
+        raise click.ClickException(f"Failed to download package: {exc!s}") from exc
 
 
 def _select_best_package(packages: list[dict]) -> dict:
@@ -521,8 +543,8 @@ def _select_best_package(packages: list[dict]) -> dict:
 
     # Sort by version (desc) then by upload date (desc)
     def sort_key(pkg):
-        version = pkg.get("version", "0")
-        uploaded_at = pkg.get("uploaded_at", "")
+        version = pkg.get("version") or "0"
+        uploaded_at = pkg.get("uploaded_at")
 
         # Simple version comparison - split by dots and pad
         version_parts = []
@@ -538,7 +560,7 @@ def _select_best_package(packages: list[dict]) -> dict:
         while len(version_parts) < 4:
             version_parts.append(0)
 
-        return (tuple(version_parts), uploaded_at)
+        return (tuple(version_parts), uploaded_at is not None, uploaded_at)
 
     return max(packages, key=sort_key)
 

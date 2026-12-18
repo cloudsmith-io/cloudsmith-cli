@@ -1,13 +1,13 @@
 # Copyright 2026 Cloudsmith Ltd
 import logging
 import os
-import sys
 from pathlib import Path
 
 from cloudsmith_cli.credential_helpers.backends import BackendKind
 from cloudsmith_cli.credential_helpers.domains import get_format_domains
 from cloudsmith_cli.credential_helpers.generic import PartialInstallError
 from cloudsmith_cli.credential_helpers.launchers import (
+    helper_command,
     remove_launcher,
     resolve_bin_dir,
     write_launcher,
@@ -30,26 +30,10 @@ def _config_path() -> Path:
 
 class PNPMInstaller:
     LAUNCHER_NAME = "pnpm-credential-cloudsmith"
-    TARGET_CMD = "cloudsmith credential-helper pnpm"
     DEFAULT_HOST = "npm.cloudsmith.io"
 
     name = "pnpm"
     summary = "pnpm credential helper for Cloudsmith registries"
-
-    @classmethod
-    def _resolve_target_cmd(cls) -> str:
-        """Return the command the launcher forwards to.
-
-        A pip/source install resolves the bare ``cloudsmith`` command via
-        ``PATH``.  A frozen standalone binary (PyInstaller) is not guaranteed
-        to be on ``PATH`` under that name, so point the launcher at the
-        absolute executable instead — mirroring the frozen handling in
-        :func:`cloudsmith_cli.cli.commands.mcp._get_server_config`.  The path
-        is quoted so a directory containing spaces still execs correctly.
-        """
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}" credential-helper pnpm'
-        return cls.TARGET_CMD
 
     def install(
         self,
@@ -154,7 +138,7 @@ class PNPMInstaller:
 
         # Real install
         launcher_path = write_launcher(
-            target_dir, self.LAUNCHER_NAME, self._resolve_target_cmd(), dry_run=dry_run
+            target_dir, self.LAUNCHER_NAME, helper_command(self.name), dry_run=dry_run
         )
         if dry_run:
             actions.append(f"would write launcher {launcher_path}")
@@ -179,13 +163,11 @@ class PNPMInstaller:
                         )
                     continue
 
-                if dry_run:
-                    if added:
-                        actions.append(f"would set {entry} in {config_path}")
-                    else:
-                        actions.append(
-                            f"{entry} already set in {config_path} (no change)"
-                        )
+                if added:
+                    verb = "would set" if dry_run else "set"
+                    actions.append(f"{verb} {entry} in {config_path}")
+                elif dry_run:
+                    actions.append(f"{entry} already set in {config_path} (no change)")
 
             if rc.failures > 0:
                 raise PartialInstallError(actions)
@@ -202,16 +184,18 @@ class PNPMInstaller:
 
         target_dir = resolve_bin_dir(bin_dir)
 
-        if not config_path.exists():
-            actions.append(".npmrc file doesn't exist, nothing to do")
-            return actions
+        # Open a missing .npmrc read-only, because a modifiable NPMRC creates the file.
+        config_exists: bool = config_path.exists()
+        if not config_exists:
+            actions.append(f"no tokenHelper entries to remove from {config_path}")
 
+        launcher_path: Path
         if os.name == "nt":
             launcher_path = target_dir / f"{self.LAUNCHER_NAME}.cmd"
         else:
             launcher_path = target_dir / self.LAUNCHER_NAME
 
-        with NPMRC(config_path, modifiable=not dry_run) as rc:
+        with NPMRC(config_path, modifiable=config_exists and not dry_run) as rc:
             hosts: list[str] = rc.helped_hosts(str(launcher_path))
             for host in hosts:
                 removed = rc.remove(NPMRC.URLEntry.from_values(host, "tokenHelper"))
@@ -234,7 +218,7 @@ class PNPMInstaller:
 
         return actions
 
-    def status(self) -> dict:
+    def status(self) -> dict[str, str | list[str] | None]:
         """Return current installation status.
 
         Returns
@@ -243,29 +227,29 @@ class PNPMInstaller:
             A dict with keys:
 
             ``"launcher"``
-                The :class:`~pathlib.Path` of the launcher if it exists,
-                else ``None``.
+                The launcher path as a ``str`` if it exists in the bin
+                directory, else ``None``.
             ``"hosts"``
-                List of hostnames in ``config.json``'s ``credHelpers`` block
-                whose value equals ``"cloudsmith"``.
+                List of hostnames in ``.npmrc`` whose ``tokenHelper`` is a
+                pnpm launcher in any directory, also when it is missing.
         """
         target_dir = resolve_bin_dir()
         if os.name == "nt":
-            launcher_path: Path | None = target_dir / f"{self.LAUNCHER_NAME}.cmd"
+            launcher_path: Path = target_dir / f"{self.LAUNCHER_NAME}.cmd"
         else:
             launcher_path = target_dir / self.LAUNCHER_NAME
-
-        if launcher_path is not None and not launcher_path.exists():
-            launcher_path = None
 
         config_path = _config_path()
 
         hosts: list[str] = []
         if config_path.exists():
-            with NPMRC(config_path) as rc:
-                hosts: list[str] = rc.helped_hosts(str(launcher_path))
+            try:
+                with NPMRC(config_path) as rc:
+                    hosts = rc.helped_hosts(str(launcher_path))
+            except (UnicodeDecodeError, OSError):
+                pass
 
         return {
-            "launcher": str(launcher_path) if launcher_path is not None else None,
+            "launcher": str(launcher_path) if launcher_path.exists() else None,
             "hosts": hosts,
         }

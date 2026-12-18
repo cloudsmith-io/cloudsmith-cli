@@ -17,8 +17,11 @@ HEAVY_PREFIXES = (
     "rich",
     "urllib3",
     "semver",
+    "ssl",
     # Error reporting imports it on the error path only.
     "sentry_sdk",
+    # Usage telemetry loads only at the end of a run.
+    "cloudsmith_cli.core.usage",
 )
 
 

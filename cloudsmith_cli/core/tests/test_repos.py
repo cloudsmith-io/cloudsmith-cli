@@ -30,12 +30,10 @@ def _setup_api(monkeypatch):
 
     Mirrors the metadata API test setup: initialise_api() registers custom
     retry attributes on cloudsmith_api.Configuration that create_requests_session
-    expects, and keyring is stubbed so we never touch the user's real SSO tokens
+    expects, and keyring is stubbed so we never touch the user's real SAML tokens
     during a test run.
     """
-    monkeypatch.setattr(keyring, "get_access_token", lambda host: None)
-    monkeypatch.setattr(keyring, "get_refresh_token", lambda host: None)
-    monkeypatch.setattr(keyring, "should_refresh_access_token", lambda host: False)
+    monkeypatch.setattr(keyring, "_get_value", lambda key: None)
     monkeypatch.setattr(
         httpretty.core.fakesock.socket,
         "shutdown",

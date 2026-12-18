@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 import getpass
 import os
@@ -9,10 +10,37 @@ from .utils import controlling_terminal_mode, is_interactive
 ACCESS_TOKEN_KEY = "cloudsmith_cli-access_token-{api_host}"
 
 
+@dataclasses.dataclass(frozen=True)
+class KeyringSettings:
+    """The CLOUDSMITH_*KEYRING* settings that the CLI parsed."""
+
+    no_keyring: bool = False
+    backend: str | None = None
+    key: str | None = None
+    file_path: str | None = None
+    directory: str | None = None
+
+
+class _Current:
+    """The keyring settings of this process."""
+
+    settings = KeyringSettings()
+
+
+def configure(settings):
+    """Use *settings* for the keyring in this process."""
+    _Current.settings = settings
+    _prepare_keyring_backend.cache_clear()
+
+
+def current_settings():
+    """Return the keyring settings of this process."""
+    return _Current.settings
+
+
 def should_use_keyring():
-    """Check if keyring should be used based on CLOUDSMITH_NO_KEYRING env var."""
-    env_value = os.environ.get("CLOUDSMITH_NO_KEYRING", "").strip().lower()
-    return env_value not in ("1", "true", "yes")
+    """Check if keyring should be used based on CLOUDSMITH_NO_KEYRING."""
+    return not _Current.settings.no_keyring
 
 
 ACCESS_TOKEN_REFRESH_ATTEMPTED_AT_KEY = (
@@ -52,27 +80,23 @@ def _get_value_with_fallback(template, api_host, profile):
 
 def _sync_keyring_backend_env():
     """Allow CLOUDSMITH_KEYRING_BACKEND to alias PYTHON_KEYRING_BACKEND."""
-    alias_value = os.environ.get("CLOUDSMITH_KEYRING_BACKEND")
+    alias_value = _Current.settings.backend
     if alias_value and "PYTHON_KEYRING_BACKEND" not in os.environ:
         os.environ["PYTHON_KEYRING_BACKEND"] = alias_value
 
 
 def _sync_keyring_property_env():
     """Allow CLOUDSMITH_KEYRING_KEY to alias KEYRING_PROPERTY_KEYRING_KEY."""
-    alias_value = os.environ.get("CLOUDSMITH_KEYRING_KEY")
+    alias_value = _Current.settings.key
     if alias_value and "KEYRING_PROPERTY_KEYRING_KEY" not in os.environ:
         os.environ["KEYRING_PROPERTY_KEYRING_KEY"] = alias_value
 
 
-def _expand_path(value):
-    return os.path.expanduser(os.path.expandvars(value))
-
-
 def _sync_keyring_file_path_env():
     """Allow CLOUDSMITH_KEYRING_FILE_PATH to alias KEYRING_PROPERTY_FILE_PATH."""
-    alias_value = os.environ.get("CLOUDSMITH_KEYRING_FILE_PATH")
+    alias_value = _Current.settings.file_path
     if alias_value and "KEYRING_PROPERTY_FILE_PATH" not in os.environ:
-        os.environ["KEYRING_PROPERTY_FILE_PATH"] = _expand_path(alias_value)
+        os.environ["KEYRING_PROPERTY_FILE_PATH"] = alias_value
 
 
 def _apply_keyring_file_location(backend):
@@ -89,13 +113,13 @@ def _apply_keyring_file_location(backend):
     if file_path:
         backend.file_path = file_path
         return
-    dir_value = os.environ.get("CLOUDSMITH_KEYRING_DIR")
+    dir_value = _Current.settings.directory
     if not dir_value:
         return
     filename = getattr(backend, "filename", None)
     if not filename:
         return
-    backend.file_path = os.path.join(_expand_path(dir_value), filename)
+    backend.file_path = os.path.join(dir_value, filename)
 
 
 def _refuse_password_prompt():
@@ -153,6 +177,50 @@ def _prepare_keyring_backend():
     _disable_password_prompts(keyring.get_keyring())
 
 
+_KEYRING_NAMES = (
+    ("keyring.backends.Windows", "Windows Credential Manager"),
+    ("keyring.backends.macOS", "The macOS Keychain"),
+    ("keyring.backends.SecretService", "The Secret Service keyring"),
+    ("keyring.backends.libsecret", "The Secret Service keyring"),
+    ("keyring.backends.kwallet", "KWallet"),
+)
+
+
+def _keyring_name():
+    """Return a name for the keyring that stores values, for messages."""
+    module = type(_effective_backend()).__module__
+    for prefix, name in _KEYRING_NAMES:
+        if module.startswith(prefix):
+            return name
+    return "The keyring"
+
+
+def _call_backend(operation, *args):
+    """Call a keyring operation and raise only KeyringError on failure.
+
+    Callers handle KeyringError, but the backends do not always raise it.
+    The Windows backend raises pywintypes.error from CredWrite and CredRead
+    (for example error 1312 in a session that cannot use Credential
+    Manager), and the Linux backends can raise D-Bus errors. Raise those as
+    KeyringError, so that each caller handles them.
+    """
+    from keyring.errors import KeyringError
+
+    try:
+        return operation(*args)
+    except KeyringError:
+        raise
+    except ValueError:
+        # keyrings.cryptfile raises ValueError for an entry that it cannot
+        # decrypt; _get_value handles it.
+        raise
+    except Exception as exc:
+        raise KeyringError(
+            f"{_keyring_name()} isn't available. To use a different keyring, "
+            "set CLOUDSMITH_KEYRING_BACKEND."
+        ) from exc
+
+
 def _get_value(key):
     import keyring
     from keyring.errors import KeyringError
@@ -160,8 +228,14 @@ def _get_value(key):
     username = _get_username()
     try:
         _prepare_keyring_backend()
-        return keyring.get_password(key, username)
+        return _call_backend(keyring.get_password, key, username)
     except KeyringError:
+        return None
+    except ValueError:
+        # keyrings.cryptfile raises ValueError ("MAC check failed") for an
+        # entry that the unlocked file cannot decrypt, for example one written
+        # under another key. Treat the entry as missing, so the caller can
+        # authenticate again and overwrite it.
         return None
 
 
@@ -207,7 +281,7 @@ def _set_value(key, value):
     username = _get_username()
     if _update_keychain_item_in_place(key, username, value):
         return
-    keyring.set_password(key, username, value)
+    _call_backend(keyring.set_password, key, username, value)
 
 
 def store_access_token(api_host, access_token, profile=None):
@@ -219,6 +293,23 @@ def get_access_token(api_host, profile=None):
     if not should_use_keyring():
         return None
     return _get_value_with_fallback(ACCESS_TOKEN_KEY, api_host, profile)
+
+
+def read_sso_token(getter, api_host, profile):
+    """Support host-only token readers without dropping a named profile."""
+    try:
+        return getter(api_host, profile=profile)
+    except TypeError:
+        # Only adapt a signature mismatch. A TypeError inside a reader
+        # that accepts profile must propagate without a second lookup.
+        from inspect import signature
+
+        reader = signature(getter, follow_wrapped=False)
+        try:
+            reader.bind(api_host, profile=profile)
+        except TypeError:
+            return None if _is_scoped_profile(profile) else getter(api_host)
+        raise
 
 
 def update_refresh_attempted_at(api_host, refresh_time=None, profile=None):
@@ -288,7 +379,7 @@ def get_refresh_token(api_host, profile=None):
 
 
 def store_sso_tokens(api_host, access_token, refresh_token, profile=None):
-    """Store SSO tokens in keyring if enabled."""
+    """Store SAML tokens in keyring if enabled."""
     if not should_use_keyring():
         return False
 
@@ -315,14 +406,14 @@ def _delete_value(key):
     username = _get_username()
     try:
         _prepare_keyring_backend()
-        keyring.delete_password(key, username)
+        _call_backend(keyring.delete_password, key, username)
         return True
     except KeyringError:
         return False
 
 
 def _sso_keys(api_host, profile=None, include_legacy=True):
-    """Return the keyring service names for all SSO-related entries.
+    """Return the keyring service names for all SAML-related entries.
 
     For a scoped profile with include_legacy, the list also contains the
     legacy unscoped entries so that the caller removes pre-scoping
@@ -340,14 +431,14 @@ def _sso_keys(api_host, profile=None, include_legacy=True):
 
 
 def has_sso_tokens(api_host, profile=None):
-    """Check if any SSO tokens exist in the keyring for the given host."""
+    """Check if any SAML tokens exist in the keyring for the given host."""
     if not should_use_keyring():
         return False
     return any(_get_value(key) for key in _sso_keys(api_host, profile=profile))
 
 
 def delete_sso_tokens(api_host, profile=None, include_legacy=True):
-    """Delete all SSO tokens from the keyring for the given host.
+    """Delete all SAML tokens from the keyring for the given host.
 
     Set include_legacy to False to keep the legacy unscoped entries,
     which hold the default profile's session.

@@ -7,6 +7,7 @@ import sys
 import click
 
 from ..core.api.exceptions import ApiException
+from ..core.certificate_errors import describe_certificate_error
 
 
 @contextlib.contextmanager
@@ -19,6 +20,7 @@ def handle_api_exceptions(
     reraise_on_error=False,
     error_summaries=None,
     summarise_error=None,
+    err: bool = False,
 ):
     """Context manager that handles API exceptions.
 
@@ -34,12 +36,15 @@ def handle_api_exceptions(
     where the API's field-indexed errors read poorly next to the rest of
     their output; returning ``None`` for statuses it doesn't recognise keeps
     the status code visible where it still matters.
+
+    ``err`` sends every message to stderr, for commands whose stdout is a
+    protocol channel.
     """
     # flake8: ignore=C901
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
     is_json_output = getattr(opts, "output", None) in ("json", "pretty_json")
-    use_stderr = is_json_output
+    use_stderr = is_json_output or err
 
     try:
         yield
@@ -73,13 +78,14 @@ def handle_api_exceptions(
             if metadata_context is not None:
                 error_data["metadata_attachment"] = metadata_context
 
-            # Print to stdout
+            # Print to stdout, or to stderr when err is set
             import json
 
             click.echo(
                 json.dumps(
                     error_data, indent=4 if opts.output == "pretty_json" else None
-                )
+                ),
+                err=err,
             )
 
         else:
@@ -110,10 +116,31 @@ def handle_api_exceptions(
             raise
 
         if exit_on_error:
+            from .usage_capture import record_api_status
+
+            record_api_status(ctx, exc.status)
             ctx.exit(exc.status or 1)
 
 
-def print_error_details(context_msg, exc, detail, fields, hint, use_stderr=False):
+def render_error_value(value: object) -> str:
+    """Render a JSON error value from the API as readable text."""
+    if isinstance(value, dict):
+        return "; ".join(
+            f"{key}: {render_error_value(item)}" for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return " ".join(render_error_value(item) for item in value)
+    return str(value)
+
+
+def print_error_details(
+    context_msg: str,
+    exc: ApiException,
+    detail: object,
+    fields: dict[str, object] | None,
+    hint: str | None,
+    use_stderr: bool = False,
+) -> None:
     """Print the standard context/detail/fields/hint block for an error."""
     click.secho(
         f"{context_msg} (status: {exc.status} - {exc.status_description})",
@@ -127,7 +154,7 @@ def print_error_details(context_msg, exc, detail, fields, hint, use_stderr=False
         if detail:
             click.secho(
                 "Detail: {detail}".format(
-                    detail=click.style(detail, fg="red", bold=False)
+                    detail=click.style(render_error_value(detail), fg="red", bold=False)
                 ),
                 bold=True,
                 err=use_stderr,
@@ -136,14 +163,10 @@ def print_error_details(context_msg, exc, detail, fields, hint, use_stderr=False
         for k, v in (fields or {}).items():
             field = f"{k.capitalize()} Field"
 
-            # Flatten list/tuple error messages for text output
-            if isinstance(v, (list, tuple)):
-                v = " ".join(v)
-
             click.secho(
                 "{field}: {message}".format(
                     field=click.style(field, bold=True),
-                    message=click.style(v, fg="red"),
+                    message=click.style(render_error_value(v), fg="red"),
                 ),
                 err=use_stderr,
             )
@@ -155,7 +178,7 @@ def print_error_details(context_msg, exc, detail, fields, hint, use_stderr=False
         )
 
 
-def get_details(exc):
+def get_details(exc: ApiException) -> tuple[object, dict[str, object]]:
     """Get the details from the exception."""
     detail = None
     fields = collections.OrderedDict()
@@ -163,20 +186,22 @@ def get_details(exc):
     if exc.detail:
         detail = exc.detail
 
-    if exc.fields:
-        for k, v in exc.fields.items():
+    exc_fields = exc.fields
+    if exc_fields and not isinstance(exc_fields, dict):
+        exc_fields = {"non_field_errors": exc_fields}
+
+    if exc_fields:
+        for k, v in exc_fields.items():
             try:
                 field_detail = v["detail"]
             except (TypeError, KeyError):
                 field_detail = v
 
             if k == "non_field_errors":
-                # Ensure we handle list/tuple for non_field_errors details joining
-                if isinstance(field_detail, (list, tuple)):
-                    field_detail = " ".join(field_detail)
+                field_detail = render_error_value(field_detail)
 
                 if detail:
-                    detail += " " + field_detail
+                    detail = f"{render_error_value(detail)} {field_detail}"
                 else:
                     detail = field_detail
                 continue
@@ -195,13 +220,18 @@ def get_error_hint(ctx, opts, exc):
     return None
 
 
+def get_0_error_hint(_ctx, _opts, exc):
+    """Get the hint for a request that failed before the API replied."""
+    return describe_certificate_error(exc)
+
+
 def get_401_error_hint(ctx, opts, exc):
     """Get the hint for a 401/Unauthorised error."""
     # pylint: disable=unused-argument
     credential = getattr(opts, "credential", None)
 
     if credential and credential.auth_type == "bearer":
-        return "Since you have an SSO access token set, this probably means that it has expired. Try getting a new token with 'cloudsmith auth', then try again."
+        return "Since you have a SAML access token set, this probably means that it has expired. Try getting a new token with 'cloudsmith auth', then try again."
 
     if credential:
         return (
@@ -210,8 +240,8 @@ def get_401_error_hint(ctx, opts, exc):
             "try again."
         )
 
-    if ctx.info_name == "token":
-        # This is already the token command
+    if ctx.info_name in ("login", "token"):
+        # This is already the (deprecated) login command
         return (
             "The login failed - Either your email address and/or "
             "your password was incorrect. Please check them and "
@@ -219,15 +249,19 @@ def get_401_error_hint(ctx, opts, exc):
         )
 
     return (
-        "You don't have an API key or access token set, but it seems this action "
-        "requires authentication - Try getting your API key via "
-        "'cloudsmith token', or access token via 'cloudsmith auth', then try again."
+        "This command requires authentication, and no API key or SAML session was "
+        "found. Set `CLOUDSMITH_API_KEY` to your API key, or run "
+        "`cloudsmith auth --workspace <workspace>` to log in with SAML."
     )
 
 
 def get_404_error_hint(ctx, opts, exc):
     """Get the hint for a 404/NotFound error."""
     # pylint: disable=unused-argument
+    if ctx.info_name in ("login", "token"):
+        # The token endpoint itself is gone, not a user/org
+        return None
+
     # pylint: disable=fixme
     # TODO(ls): Expand this to be contextual (we could look at the
     # arguments for the command).

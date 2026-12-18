@@ -1,22 +1,29 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import cloudsmith_api
+import httpx2
 import pytest
+from click.testing import CliRunner
 
 from ....cli.commands.mcp import (
     _atomic_write_json,
     _configure_claude_code,
     _get_server_config,
     _safe_update_json,
+    configure,
     configure_client,
     detect_available_clients,
     list_groups,
     list_tools,
+    start,
 )
+from ....core.api.exceptions import ApiException
 from ....core.mcp.data import OpenAPITool
 from ....core.mcp.server import DynamicMCPServer
 from ....core.version import get_version as get_cli_version
@@ -244,6 +251,68 @@ class TestMCPListGroupsCommand:
         list_groups_mock.assert_called_once()
 
 
+class TestMCPSpecLoadErrors:
+    @pytest.fixture(autouse=True)
+    def isolated_cli(self, monkeypatch, tmp_path, telemetry_config_dir):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("CLOUDSMITH_NO_KEYRING", "1")
+        for name in ("CLOUDSMITH_CONFIG_FILE", "CLOUDSMITH_CREDENTIALS_FILE"):
+            monkeypatch.delenv(name, raising=False)
+
+    @staticmethod
+    def _api_replies(handler):
+        return patch(
+            "cloudsmith_cli.core.mcp.server.create_http_client",
+            return_value=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+        )
+
+    @staticmethod
+    def _unauthorized(_request):
+        return httpx2.Response(401, json={"detail": "Invalid token."})
+
+    def test_list_tools_shows_auth_error(self, runner):
+        with self._api_replies(self._unauthorized):
+            result = runner.invoke(list_tools, ["-k", "badkey"])
+
+        assert result.exit_code == 401
+        assert "Failed to load the Cloudsmith API schema!" in result.stdout
+        assert "Detail: Invalid token." in result.stdout
+        assert "Hint: This usually means your API key is invalid" in result.stdout
+
+    def test_list_tools_prints_json_auth_error(self, runner):
+        with self._api_replies(self._unauthorized):
+            result = runner.invoke(list_tools, ["-k", "badkey", "-F", "json"])
+
+        assert result.exit_code == 401
+        error = json.loads(result.stdout)
+        assert error["detail"] == "Invalid token."
+        assert error["meta"]["code"] == 401
+
+    def test_start_writes_auth_error_to_stderr_only(self, runner):
+        with self._api_replies(self._unauthorized):
+            result = runner.invoke(start)
+
+        assert result.exit_code == 401
+        assert result.stdout == ""
+        assert "Detail: Invalid token." in result.stderr
+
+    def test_connection_error_becomes_api_exception(self):
+        def refuse(request):
+            raise httpx2.ConnectError("Connection refused", request=request)
+
+        api_config = cloudsmith_api.Configuration()
+        api_config.host = "https://api.cloudsmith.io"
+        api_config.headers = {}
+        server = DynamicMCPServer(api_config=api_config)
+
+        with self._api_replies(refuse), pytest.raises(ApiException) as exc_info:
+            server.list_tools()
+
+        assert exc_info.value.status == 0
+        assert exc_info.value.detail == "ConnectError: Connection refused"
+
+
 class TestMCPServerDynamicToolGeneration:
     def test_server_generates_tools_from_openapi_spec(self):
         """Test that MCP server dynamically creates tools from OpenAPI spec."""
@@ -416,6 +485,61 @@ class TestMCPServerLoadOpenAPISpec:
 
         assert server.tools["v1_list"].base_url == "https://api.cloudsmith.io/v1"
         assert server.tools["v2_list"].base_url == "https://api.cloudsmith.io/v2"
+
+
+class TestMCPServerPathParameters:
+    @staticmethod
+    def _request_url(key: str, value: str) -> str:
+        api_config = cloudsmith_api.Configuration()
+        api_config.host = "https://api.cloudsmith.io"
+        tool = OpenAPITool(
+            name="packages_read",
+            description="Get a package",
+            method="GET",
+            path="/packages/{" + key + "}/",
+            parameters={"properties": {key: {"type": "string"}}},
+            base_url="https://api.cloudsmith.io/v1",
+            query_filter=None,
+        )
+        url, _, _ = DynamicMCPServer(api_config=api_config)._get_request_params(
+            tool.base_url + tool.path, tool, {key: value}
+        )
+        return url
+
+    def test_path_parameter_is_percent_encoded(self):
+        assert self._request_url("identifier", "name?a=1#%2e") == (
+            "https://api.cloudsmith.io/v1/packages/name%3Fa%3D1%23%252e/"
+        )
+
+    def test_package_name_can_contain_a_slash(self):
+        assert self._request_url("package_name", "@scope/name") == (
+            "https://api.cloudsmith.io/v1/packages/%40scope%2Fname/"
+        )
+
+    @pytest.mark.parametrize(
+        "key, value, expected_form",
+        [
+            (
+                "identifier",
+                "repo/gpg",
+                "one path segment with no '/' that is not empty, '.' or '..'",
+            ),
+            (
+                "package_name",
+                "a/../b",
+                "a package name with no empty, '.' or '..' part between '/'",
+            ),
+        ],
+    )
+    def test_path_parameter_that_changes_the_endpoint_is_rejected(
+        self, key, value, expected_form
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            self._request_url(key, value)
+
+        assert str(exc_info.value) == (
+            f"Invalid value '{value}' for parameter '{key}'. Expected: {expected_form}"
+        )
 
 
 SERVER_CONFIG = {"command": "cloudsmith", "args": ["mcp", "start"]}
@@ -617,6 +741,15 @@ class TestSafeWriteHelpers:
         with pytest.raises(ValueError, match="Cannot parse config file"):
             _safe_update_json(target, lambda c: c)
 
+    @pytest.mark.windows
+    def test_safe_update_keeps_non_ascii_text(self, tmp_path):
+        target = tmp_path / "config.json"
+        target.write_text('{"note": "✓"}', encoding="utf-8")
+
+        _safe_update_json(target, lambda c: c)
+
+        assert json.loads(target.read_text(encoding="utf-8")) == {"note": "✓"}
+
 
 class TestConfigureClientSafeWrite:
     """Other clients should now use the atomic safe-update path."""
@@ -646,3 +779,57 @@ class TestConfigureClientSafeWrite:
         result = json.loads(config_path.read_text())
         assert result["editor.fontSize"] == 14
         assert result["chat.mcp.servers"]["cloudsmith"] == SERVER_CONFIG
+
+
+class TestMCPConfigureOutput:
+    @pytest.mark.windows
+    def test_configure_prints_on_cp1252_console(self, tmp_path):
+        config_path = tmp_path / "mcp.json"
+        with patch(
+            "cloudsmith_cli.cli.commands.mcp.get_config_path",
+            return_value=config_path,
+        ):
+            result = CliRunner(charset="cp1252").invoke(
+                configure, ["--client", "cursor", "-k", "x"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "Configured Cursor" in result.stdout
+        assert config_path.exists()
+
+
+def test_server_stops_quietly_when_the_client_closes_stdout():
+    """The stdio transport raises the closed pipe inside an ExceptionGroup."""
+    code = """
+import os
+from unittest.mock import patch
+
+import cloudsmith_api
+
+from cloudsmith_cli.core.mcp.server import DynamicMCPServer
+
+read_end, write_end = os.pipe()
+os.close(read_end)
+os.dup2(write_end, 1)
+with patch.object(DynamicMCPServer, "load_openapi_spec"):
+    DynamicMCPServer(api_config=cloudsmith_api.Configuration()).run()
+"""
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        input=json.dumps(initialize) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

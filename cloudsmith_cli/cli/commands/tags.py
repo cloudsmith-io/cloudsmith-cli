@@ -28,13 +28,26 @@ def _print_tags(opts, all_tags, all_immutable_tags):
     if utils.maybe_print_as_json(opts, all_combined_tags):
         return
 
+    # The API normally groups names by type. A flat list has no type
+    # information, so it cannot identify an immutable (type, name) pair.
+    typed = isinstance(all_tags, dict)
+    if typed:
+        groups = sorted(all_tags.items(), key=itemgetter(0))
+    elif isinstance(all_tags, list):
+        groups = [("Unknown", [str(tag) for tag in all_tags])]
+    else:
+        groups = []
+
     headers = ["Tag", "Type", "Immutable"]
 
     rows = []
-    for tag_type, tags in sorted(all_tags.items(), key=itemgetter(0)):
-        immutable_tags = all_immutable_tags.get(tag_type) or []
+    for tag_type, tags in groups:
         for tag in sorted(tags):
-            immutable = "Yes" if tag in immutable_tags else "No"
+            if typed and isinstance(all_immutable_tags, dict):
+                immutable_tags = all_immutable_tags.get(tag_type) or []
+                immutable = "Yes" if tag in immutable_tags else "No"
+            else:
+                immutable = "Unknown"
             rows.append(
                 [
                     click.style(tag, fg="cyan"),
@@ -43,7 +56,7 @@ def _print_tags(opts, all_tags, all_immutable_tags):
                 ]
             )
 
-    if all_tags:
+    if rows:
         click.echo()
         utils.pretty_print_table(headers, rows)
 

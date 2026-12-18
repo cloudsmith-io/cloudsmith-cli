@@ -18,22 +18,51 @@ All dependencies are declared in [pyproject.toml](./pyproject.toml): production 
 
 For most purposes you just want [uv](https://docs.astral.sh/uv/): `uv sync --locked --group dev` creates a virtual environment with the project (editable) and all dev dependencies installed.
 
-Our [direnv config](./.envrc) file codifies the development environment setup which we use internally.
+Our [direnv config](./.envrc) file codifies the development environment setup which we use internally. It installs the Python, uv and [Entire](https://entire.io) versions pinned in [mise.toml](./mise.toml). Install [mise](https://mise.jdx.dev) and [direnv](https://direnv.net), then allow both once:
+
+```bash
+mise trust && direnv allow
+```
+
+If you can read the private checkpoint repository, `.envrc` also turns on Entire and installs its Brain plugin. Build this repository's brain and pull its shared memories once with `entire brain setup && entire brain connect`. To record Codex sessions, trust this project in Codex. Then approve the Entire hooks when Codex asks, or with `/hooks`. Approve them again after an Entire upgrade changes them.
 
 ## Coding Conventions
 
 Please ensure code conforms to [PEP-8](https://www.python.org/dev/peps/pep-0008/) and [PEP-257](https://www.python.org/dev/peps/pep-0257/).
 
 
+## Feature gates
+
+Merge unfinished or upcoming features to `master` behind a version gate, so they ship in every build but stay hidden until the release that includes them:
+
+```python
+from cloudsmith_cli.cli.feature_gate import gate, gate_option
+
+
+@gate(since="1.33")  # above the command decorator
+@main.command()
+@gate_option("--fast", since="1.34", until="2.0", is_flag=True)  # replaces @click.option
+def frobnicate(fast): ...
+```
+
+The range is `since <= version < until` on major and minor only, and either bound is optional. While a gate is closed the command or option is missing from help and shell completion, and using it fails with click's "No such command" or "No such option". A gated option's callback parameter still receives the option's default, so the signature does not change. A closed option also ignores its environment variable and config key.
+
+A build between two tags reports a development version of the previous release (for example `1.32.1.dev3` after `v1.32.0`), so a feature gated `since="1.33"` stays hidden on `master` until you tag `v1.33.0`. To use or test it earlier, set `CLOUDSMITH_FEATURE_VERSION=1.33`. In tests, set the same variable and call `feature_gate.reset_cache()` if you patch the build version.
+
 ## Releasing
 
 To make a new release for `cloudsmith-cli`:
 
+The git tag is the version: setuptools-scm reads it when the package is built, so there is no version file to bump. Choose the version with the breaking change reference in [VERSIONING.md](./VERSIONING.md), then tag the release commit on `master` and push the tag:
+
 ```
-$ bumpversion <major|minor|revision>
+$ git tag v<major>.<minor>.<patch>
+$ git push origin v<major>.<minor>.<patch>
 ```
 
-A tag will automatically created along with the version bump commit. Push the tag with `git push origin {version}`
+Pushing the tag starts the release workflow, which fails unless the built version equals the tag.
+
+Between tags, a build reports a development version such as `1.32.1.dev3+g1a2b3c4`. Reinstall (`uv sync`) after new commits or tags to refresh it.
 
 Please ensure that [CHANGELOG.md](./CHANGELOG.md) is updated appropriately with each release.
 

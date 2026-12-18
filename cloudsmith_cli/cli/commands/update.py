@@ -1,10 +1,9 @@
 # Copyright 2026 Cloudsmith Ltd
-"""CLI/Commands - Update the CLI to the latest released version."""
+"""CLI/Commands - Update the CLI to the latest release of its major version."""
 
 import click
 
 from ...core import installation, self_update, update_check
-from ...core.session import create_requests_session
 from ...core.version import get_version, parse_version
 from .. import decorators, utils
 from ..utils import maybe_spinner
@@ -22,7 +21,7 @@ def _fetch_manifest(opts, session, target):
     target = target or update_check.VERSION_PROBE_TARGET
     try:
         with maybe_spinner(opts):
-            return update_check.fetch_latest_manifest(session, target=target)
+            return update_check.fetch_update_manifests(session, target=target)
     except (requests.RequestException, ValueError) as exc:
         raise click.ClickException(f"Failed to fetch the latest version: {exc}")
 
@@ -86,7 +85,7 @@ def _print_manual_update(opts, current, latest, manifest, data):
     if utils.maybe_print_as_json(opts, data):
         return
     click.echo(
-        f"A new version of the Cloudsmith CLI is available: {current} \u2192 {latest}"
+        f"A new version of the Cloudsmith CLI is available: {current} -> {latest}"
     )
     click.echo(f"See what's changed: {changelog}")
     click.echo("Self-update is not supported for the standalone binary on Windows.")
@@ -108,13 +107,14 @@ def _print_manual_update(opts, current, latest, manifest, data):
 )
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
+@decorators.initialise_session
 @click.pass_context
 def update(ctx, opts, assume_yes):
-    """Update the Cloudsmith CLI to the latest released version.
+    """Update the Cloudsmith CLI to the latest release of its major version.
 
     The check runs on every invocation, independent of the once-a-day
-    background version check. A standalone binary downloads and installs the
-    latest release in place; every other install channel is told the correct
+    background version check. A standalone binary downloads and installs that
+    release in place; every other install channel is told the correct
     upgrade command for that channel.
     """
     # pylint: disable=unused-argument
@@ -126,35 +126,61 @@ def update(ctx, opts, assume_yes):
             "Cannot detect a supported platform for the standalone binary."
         )
 
-    session = create_requests_session(user_agent=opts.api_user_agent)
-    manifest = _fetch_manifest(opts, session, target)
+    session = opts.session
+    manifest, new_major, global_checked = _fetch_manifest(opts, session, target)
     latest = manifest["version"]
 
     # Stamp both timestamps regardless of the outcome: the user has just run an
     # explicit check, so the background notice's daily re-nag is disarmed.
-    update_check.record_checked_and_notified(latest)
+    update_check.record_checked_and_notified(
+        latest, new_major_version=new_major, global_checked=global_checked
+    )
 
     data = {"current_version": current, "latest_version": latest, "channel": channel}
+    if new_major:
+        data["new_major_version"] = new_major
+
+    _update_in_major(opts, session, manifest, data, assume_yes, global_checked)
+    if new_major and not utils.should_use_stderr(opts):
+        click.echo("\n".join(update_check.new_major_lines(new_major)))
+        update_check.record_notified(new_major_version=new_major)
+
+
+def _update_in_major(opts, session, manifest, data, assume_yes, global_checked):
+    """Update the CLI in the running major version, or tell how to update it."""
+    current = data["current_version"]
+    latest = data["latest_version"]
+    channel = data["channel"]
+    new_major = data.get("new_major_version")
 
     if _is_up_to_date(latest, current):
         data["up_to_date"] = True
-        if not utils.maybe_print_as_json(opts, data):
+        if utils.maybe_print_as_json(opts, data):
+            return
+        if new_major:
+            major = parse_version(current).major
+            click.echo(f"The Cloudsmith CLI {current} is the latest {major}.x release.")
+        else:
             click.echo(f"The Cloudsmith CLI is up to date (version {current}).")
         return
 
-    instruction = installation.upgrade_instruction(channel)
-    if instruction is not None:
+    if channel != installation.CHANNEL_STANDALONE:
+        intro, instruction = installation.upgrade_guidance(
+            channel, new_major, global_checked=global_checked
+        )
         changelog = installation.changelog_url(latest)
-        data["upgrade_command"] = instruction
+        if instruction:
+            data["upgrade_command"] = instruction
         data["changelog_url"] = changelog
         if utils.maybe_print_as_json(opts, data):
             return
         click.echo(
-            f"A new version of the Cloudsmith CLI is available: {current} \u2192 {latest}"
+            f"A new version of the Cloudsmith CLI is available: {current} -> {latest}"
         )
         click.echo(f"See what's changed: {changelog}")
-        click.echo(f"The CLI was installed via {channel}. To update, run:")
-        click.echo(f"  {instruction}")
+        click.echo(f"The CLI was installed via {channel}. {intro}")
+        if instruction:
+            click.echo(f"  {instruction}")
         return
 
     if not installation.self_update_supported():

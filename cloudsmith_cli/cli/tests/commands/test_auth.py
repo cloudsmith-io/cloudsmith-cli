@@ -11,16 +11,18 @@ import requests
 
 from ....core.api.exceptions import ApiException
 from ....core.sso import SsoRenewalResult, SsoRenewalStatus
+from ... import deprecation
 from ...commands.auth import _renew_existing_sso_session, authenticate
 from ...commands.main import main
 from .conftest import MockToken
 
 
 @pytest.fixture(autouse=True)
-def no_existing_sso_session(monkeypatch):
-    """Keep browser-flow tests independent of locally stored SSO sessions."""
+def no_existing_sso_session(monkeypatch, telemetry_config_dir):
+    """Keep browser-flow tests independent of locally stored SAML sessions."""
     monkeypatch.delenv("CLOUDSMITH_WORKSPACE", raising=False)
     monkeypatch.delenv("CLOUDSMITH_ORG", raising=False)
+    monkeypatch.delenv("CLOUDSMITH_CONFIG_FILE", raising=False)
     with patch(
         "cloudsmith_cli.cli.commands.auth._renew_existing_sso_session",
         return_value=None,
@@ -31,9 +33,7 @@ def no_existing_sso_session(monkeypatch):
 @pytest.fixture
 def mock_saml_session():
     """Mock the SAML session creation."""
-    with patch(
-        "cloudsmith_cli.cli.commands.auth.create_configured_session"
-    ) as mock_session:
+    with patch("cloudsmith_cli.core.session.create_requests_session") as mock_session:
         mock_session.return_value = MagicMock()
         yield mock_session
 
@@ -119,6 +119,30 @@ class TestAuthenticateCommand:
         assert result.exit_code == 0, result.output
         assert mock_auth_server.call_args.kwargs["owner"] == "test-workspace"
 
+    @pytest.mark.parametrize(
+        "flag,replacement",
+        [
+            ("--token", "--request-api-key"),
+            ("--force", "--request-api-key"),
+            ("--json", "--output-format json"),
+        ],
+    )
+    def test_deprecated_flags_use_the_shared_warning(
+        self,
+        flag,
+        replacement,
+        runner,
+        mock_saml_session,
+        mock_get_idp_url,
+        mock_webbrowser,
+        mock_auth_server,
+    ):
+        result = runner.invoke(authenticate, ["-w", "acme", "--no-browser", flag])
+
+        assert (
+            deprecation.format_warning(f"`{flag}`", f"`{replacement}`") in result.stderr
+        )
+
     def test_auth_command_invokes_webserver(
         self,
         runner,
@@ -168,10 +192,10 @@ class TestAuthenticateCommand:
         mock_get_idp_url.assert_called_once_with(
             ANY,
             "testorg",
-            redirect_url="http://localhost:12402",
+            redirect_url=f"http://localhost:12402/?state={auth_server.state}",
             session=mock_saml_session.return_value,
         )
-        auth_server.handle_request.assert_called_once()
+        auth_server.wait_for_callback.assert_called_once()
         auth_server.server_close.assert_called_once()
 
     def test_auth_command_fails_after_all_redirect_ports_are_unavailable(
@@ -223,7 +247,7 @@ class TestAuthenticateCommand:
         assert result.exit_code != 0
         assert "Waiting for the authentication callback on port 12400" in result.output
         mock_webbrowser.open.assert_not_called()
-        mock_auth_server.return_value.handle_request.assert_not_called()
+        mock_auth_server.return_value.wait_for_callback.assert_not_called()
         mock_auth_server.return_value.server_close.assert_called_once()
 
     def test_auth_command_opens_browser(
@@ -246,7 +270,7 @@ class TestAuthenticateCommand:
         # Verify browser was opened
         assert "Couldn't open a browser automatically" not in result.output
         mock_webbrowser.open.assert_called_once_with("https://idp.example.com/saml")
-        mock_auth_server.return_value.handle_request.assert_called_once()
+        mock_auth_server.return_value.wait_for_callback.assert_called_once()
 
     def test_auth_command_passes_owner_to_webserver(
         self,
@@ -293,7 +317,7 @@ class TestAuthenticateCommand:
 
         assert result.exit_code == 0
         assert result.stdout == (
-            "SSO session renewed.\nAccess token expires at 2030-01-02T03:04:05Z.\n"
+            "SAML session renewed.\nAccess token expires at 2030-01-02T03:04:05Z.\n"
         )
         assert "Workspace" not in result.output
         browser.open.assert_not_called()
@@ -340,11 +364,19 @@ class TestAuthenticateCommand:
                 legacy_result.stderr
             )
 
-    def test_expired_session_offline_has_actionable_error(self, runner):
-        renewal = SsoRenewalResult(
-            status=SsoRenewalStatus.FAILED,
-            error=requests.ConnectionError("offline"),
-        )
+    @pytest.mark.parametrize(
+        "error, reason",
+        [
+            pytest.param(requests.ConnectionError("offline"), "offline", id="offline"),
+            pytest.param(
+                ApiException(503, detail="Service unavailable"),
+                "503 - Service unavailable",
+                id="unavailable",
+            ),
+        ],
+    )
+    def test_expired_session_offline_has_actionable_error(self, runner, error, reason):
+        renewal = SsoRenewalResult(status=SsoRenewalStatus.FAILED, error=error)
         with (
             patch(
                 "cloudsmith_cli.cli.commands.auth.renew_sso_session",
@@ -361,9 +393,55 @@ class TestAuthenticateCommand:
             result = runner.invoke(authenticate, [])
 
         assert result.exit_code == 1
-        assert "Cloudsmith could not be reached" in result.output
+        assert f"Cloudsmith could not be reached: {reason}" in result.output
         assert "Check your connection" in result.output
+        assert "https://status.cloudsmith.com" in result.output
         auth_server.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "args", [[], ["--profile", "default"], ["--profile", "work"]]
+    )
+    def test_host_only_keyring_lookup_falls_back_to_login(
+        self, runner, mock_get_idp_url, mock_auth_server, args
+    ):
+        with (
+            patch("cloudsmith_cli.core.keyring.get_access_token", lambda host: None),
+            patch(
+                "cloudsmith_cli.cli.commands.auth._renew_existing_sso_session",
+                wraps=_renew_existing_sso_session,
+            ),
+        ):
+            result = runner.invoke(
+                main,
+                ["auth", "-w", "acme", "--no-browser", *args],
+                catch_exceptions=False,
+            )
+
+        assert result.exit_code == 0, result.output
+        mock_auth_server.assert_called_once()
+
+    def test_throttled_renewal_falls_back_to_browser_login(
+        self, runner, mock_get_idp_url, mock_auth_server
+    ) -> None:
+        renewal = SsoRenewalResult(
+            status=SsoRenewalStatus.FAILED,
+            error=ApiException(429, detail="Request was throttled."),
+        )
+        with (
+            patch(
+                "cloudsmith_cli.cli.commands.auth.renew_sso_session",
+                return_value=renewal,
+            ),
+            patch(
+                "cloudsmith_cli.cli.commands.auth._renew_existing_sso_session",
+                wraps=_renew_existing_sso_session,
+            ),
+        ):
+            result = runner.invoke(authenticate, ["-w", "acme", "--no-browser"])
+
+        assert result.exit_code == 0, result.output
+        assert "Your Workspace's SAML IDP URL is" in result.output
+        mock_auth_server.assert_called_once()
 
 
 class TestBrowserFallback:
@@ -390,7 +468,7 @@ class TestBrowserFallback:
         assert "Couldn't open a browser automatically" in result.output
         mock_webbrowser.open.assert_called_once_with("https://idp.example.com/saml")
         mock_auth_server.assert_called_once()
-        mock_auth_server.return_value.handle_request.assert_called_once()
+        mock_auth_server.return_value.wait_for_callback.assert_called_once()
 
     def test_false_return_from_open_uses_manual_fallback(
         self,
@@ -412,7 +490,7 @@ class TestBrowserFallback:
         assert result.exit_code == 0
         assert "Couldn't open a browser automatically" in result.output
         mock_webbrowser.open.assert_called_once_with("https://idp.example.com/saml")
-        mock_auth_server.return_value.handle_request.assert_called_once()
+        mock_auth_server.return_value.wait_for_callback.assert_called_once()
 
     def test_generic_exception_from_open_does_not_crash(
         self,
@@ -434,7 +512,7 @@ class TestBrowserFallback:
         assert result.exit_code == 0
         assert "Couldn't open a browser automatically" in result.output
         mock_auth_server.assert_called_once()
-        mock_auth_server.return_value.handle_request.assert_called_once()
+        mock_auth_server.return_value.wait_for_callback.assert_called_once()
 
 
 class TestNoBrowserFlag:
@@ -461,7 +539,7 @@ class TestNoBrowserFlag:
         assert "Opening your Workspace's SAML IDP URL" not in result.output
         assert "Your Workspace's SAML IDP URL is:" in result.output
         mock_auth_server.assert_called_once()
-        mock_auth_server.return_value.handle_request.assert_called_once()
+        mock_auth_server.return_value.wait_for_callback.assert_called_once()
 
 
 class TestRequestApiKeyFlag:
@@ -655,7 +733,7 @@ class TestAuthFailureOutputModes:
         mock_auth_server,
     ):
         """Verify auth failures in -F json emit only JSON on stdout."""
-        mock_auth_server.return_value.handle_request.side_effect = ApiException(
+        mock_auth_server.return_value.wait_for_callback.side_effect = ApiException(
             422, detail="Invalid input."
         )
 
@@ -670,3 +748,104 @@ class TestAuthFailureOutputModes:
         assert payload["meta"]["code"] == 422
         assert "Beginning authentication for the testorg Workspace" in result.stderr
         assert "Beginning authentication for the testorg org" not in result.stdout
+
+
+@pytest.mark.usefixtures(
+    "mock_saml_session", "mock_get_idp_url", "mock_webbrowser", "mock_auth_server"
+)
+class TestSavesWorkspace:
+    """Tests that a SAML login saves the Workspace to the selected profile."""
+
+    def test_creates_default_config_with_workspace(self, runner, telemetry_config_dir):
+        result = runner.invoke(authenticate, ["-w", "acme"], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        config_path = telemetry_config_dir / "config.ini"
+        assert "\nworkspace = acme\n" in config_path.read_text()
+        assert f"Saved the acme Workspace to {config_path}" in result.output
+
+    def test_adds_profile_section_and_keeps_default(self, runner, telemetry_config_dir):
+        config_path = telemetry_config_dir / "config.ini"
+        config_path.write_text("# mine\n[default]\nworkspace = other\n")
+
+        result = runner.invoke(
+            authenticate, ["-w", "acme", "-P", "staging"], catch_exceptions=False
+        )
+
+        assert result.exit_code == 0, result.output
+        assert config_path.read_text() == (
+            "# mine\n[default]\nworkspace = other\n\n"
+            "[profile:staging]\nworkspace = acme\n"
+        )
+
+    def test_replaces_workspace_in_profile_section(self, runner, telemetry_config_dir):
+        config_path = telemetry_config_dir / "config.ini"
+        config_path.write_text(
+            "[default]\nworkspace = other\n\n"
+            "[profile:staging]\napi_host = https://api.example.com\nworkspace = old\n"
+        )
+
+        result = runner.invoke(
+            authenticate, ["-w", "acme", "-P", "staging"], catch_exceptions=False
+        )
+
+        assert result.exit_code == 0, result.output
+        assert config_path.read_text() == (
+            "[default]\nworkspace = other\n\n"
+            "[profile:staging]\napi_host = https://api.example.com\nworkspace = acme\n"
+        )
+
+    def test_replaces_workspace_after_header_comment(
+        self, runner, telemetry_config_dir
+    ):
+        config_path = telemetry_config_dir / "config.ini"
+        config_path.write_text("[default] # mine\nworkspace = other\n")
+
+        result = runner.invoke(authenticate, ["-w", "acme"], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        assert config_path.read_text() == "[default] # mine\nworkspace = acme\n"
+
+    def test_saves_to_explicit_config_directory(
+        self, runner, telemetry_config_dir, tmp_path
+    ):
+        user_config = telemetry_config_dir / "config.ini"
+        user_config.write_text("[default]\nworkspace = other\n")
+
+        result = runner.invoke(
+            authenticate, ["-w", "acme", "-C", str(tmp_path)], catch_exceptions=False
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "\nworkspace = acme\n" in (tmp_path / "config.ini").read_text()
+        assert user_config.read_text() == "[default]\nworkspace = other\n"
+
+    def test_same_workspace_is_not_saved_again(self, runner, telemetry_config_dir):
+        config_path = telemetry_config_dir / "config.ini"
+        config_path.write_text("[default]\nworkspace=acme\n")
+
+        result = runner.invoke(authenticate, ["-w", "acme"], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        assert config_path.read_text() == "[default]\nworkspace=acme\n"
+        assert "Saved the acme Workspace" not in result.output
+
+    def test_warns_when_section_cannot_change(self, runner, telemetry_config_dir):
+        config_path = telemetry_config_dir / "config.ini"
+        config_path.write_text("[default]\n  workspace = other\n")
+
+        result = runner.invoke(authenticate, ["-w", "acme"], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        assert config_path.read_text() == "[default]\n  workspace = other\n"
+        assert "Could not save the acme Workspace" in result.output
+
+    def test_failed_login_does_not_save_workspace(
+        self, runner, telemetry_config_dir, mock_auth_server
+    ):
+        mock_auth_server.return_value.sso_access_token = None
+
+        result = runner.invoke(authenticate, ["-w", "acme"], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        assert not (telemetry_config_dir / "config.ini").exists()

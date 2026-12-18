@@ -23,14 +23,14 @@ import pytest
 from ...core.api.exceptions import ApiException
 from ...core.credentials.models import CredentialResult
 from ...credential_helpers.backends import BackendKind
+from ...credential_helpers.common import REFUSAL_MESSAGE
+from ...credential_helpers.domains import domain_from_payload
 from ...credential_helpers.terraform.runtime import (
     _MISSING_ORG_MESSAGE,
     _MISSING_REPO_MESSAGE,
-    _REFUSAL_MESSAGE,
     execute,
     get_token,
 )
-from ...credential_helpers.domains import domain_from_payload
 from ..commands.credential_helper.terraform import terraform
 
 CLOUDSMITH_HOST = "terraform.cloudsmith.io"
@@ -203,7 +203,7 @@ def test_execute_get_refuses_when_the_domain_scope_lookup_fails(
             repo="myrepo",
         )
 
-    assert (exit_code, stdout, stderr) == (1, None, _REFUSAL_MESSAGE)
+    assert (exit_code, stdout, stderr) == (1, None, REFUSAL_MESSAGE)
 
 
 def test_execute_get_custom_domain_does_not_require_an_org_in_the_token(credential):
@@ -245,7 +245,7 @@ def test_execute_get_refuses_cloudsmith_host_without_credentials():
             "get", CLOUDSMITH_HOST, credential=None, org="acme", repo="myrepo"
         )
 
-    assert (exit_code, stdout, stderr) == (1, None, _REFUSAL_MESSAGE)
+    assert (exit_code, stdout, stderr) == (1, None, REFUSAL_MESSAGE)
 
 
 def test_execute_get_refuses_cloudsmith_host_without_an_org(credential):
@@ -256,6 +256,13 @@ def test_execute_get_refuses_cloudsmith_host_without_an_org(credential):
     )
 
     assert (exit_code, stdout, stderr) == (1, None, _MISSING_ORG_MESSAGE)
+
+
+def test_missing_workspace_message_names_the_workspace_options():
+    """The error names the Workspace option, variable and config key."""
+    assert "--workspace" in _MISSING_ORG_MESSAGE
+    assert "CLOUDSMITH_WORKSPACE" in _MISSING_ORG_MESSAGE
+    assert "'workspace' key in config.ini" in _MISSING_ORG_MESSAGE
 
 
 def test_execute_get_refuses_cloudsmith_host_without_a_repo(credential):
@@ -322,7 +329,7 @@ def test_execute_get_degrades_cleanly_on_domain_lookup_failure(credential):
         )
 
     assert (exit_code, stdout) == (1, None)
-    assert stderr == _REFUSAL_MESSAGE
+    assert stderr == REFUSAL_MESSAGE
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +536,7 @@ def test_cli_org_is_required_for_a_cloudsmith_host(runner):
     """A Cloudsmith host without an org is a non-zero exit, not a token.
 
     The token is scoped as ``{org}/{repo}/{token}``, so an org must be
-    configured (``--org``/``CLOUDSMITH_ORG``/``org`` in config.ini) before a
+    configured (``-w``/``CLOUDSMITH_WORKSPACE``/``workspace`` in config.ini) before a
     credential can be emitted.
     """
     with patch(
@@ -539,14 +546,14 @@ def test_cli_org_is_required_for_a_cloudsmith_host(runner):
         result = runner.invoke(
             terraform,
             args=["-k", "k_abc", "--repo", "myrepo", "get", CLOUDSMITH_HOST],
-            env={"CLOUDSMITH_ORG": ""},
+            env={"CLOUDSMITH_ORG": "", "CLOUDSMITH_WORKSPACE": ""},
             catch_exceptions=False,
         )
 
     assert result.exit_code == 1
     # No token must leak on stdout on the refusal path.
     assert result.stdout == ""
-    assert "organisation" in result.output.lower()
+    assert "workspace" in result.output.lower()
 
 
 def test_cli_repo_from_env_var(runner):

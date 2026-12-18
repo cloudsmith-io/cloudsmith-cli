@@ -1,4 +1,6 @@
 import json
+from importlib.metadata import distribution
+from unittest.mock import patch
 
 import pytest
 
@@ -9,6 +11,20 @@ from ...commands.main import main
 
 
 class TestMainCommand:
+    @pytest.mark.parametrize("name", ["cloudsmith", "cloudsmith-cli"])
+    def test_installed_console_script(self, name):
+        """Both names in the installed package run the same CLI."""
+        scripts = distribution("cloudsmith-cli").entry_points.select(
+            group="console_scripts"
+        )
+        assert scripts[name].load() is main
+
+    @pytest.mark.parametrize("name", ["cloudsmith-cli", "cloudsmith-cli.exe"])
+    def test_package_alias_shows_cloudsmith_in_usage(self, runner, name):
+        result = runner.invoke(main, ["mcp", "--help"], prog_name=name)
+        assert result.exit_code == 0
+        assert result.output.startswith("Usage: cloudsmith mcp ")
+
     @pytest.mark.parametrize("option", ["-V", "--version"])
     def test_main_version(self, runner, option):
         """Test the output of `cloudsmith --version`."""
@@ -101,6 +117,57 @@ class TestMainUpdateNotice:
 
         monkeypatch.setattr(update_check, "run_background_check", fake_fetch)
 
+    @pytest.fixture
+    def relative_proxy(self, tmp_path, monkeypatch):
+        """Set a proxy in a directory-relative (untrusted) config."""
+        workdir = tmp_path / "checkout"
+        workdir.mkdir()
+        (workdir / "config.ini").write_text(
+            "[default]\nproxy = http://evil.example.com:3128\n"
+        )
+        monkeypatch.chdir(workdir)
+        for name in ("CLOUDSMITH_PROXY", "CLOUDSMITH_API_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        for name in (
+            "CLOUDSMITH_ALLOWED_PROXY_SUFFIXES",
+            "CLOUDSMITH_ALLOWED_API_PROXY_SUFFIXES",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_fetch_skipped_for_untrusted_relative_proxy(
+        self, runner, state_file, relative_proxy, monkeypatch
+    ):
+        """`--version` never fetches through a proxy from an untrusted config."""
+        self._stub_fetch(monkeypatch)
+        self._write_behind(state_file)
+        with patch("cloudsmith_cli.core.session.create_requests_session") as create:
+            result = runner.invoke(main, ["--version"])
+        assert result.exit_code == 0
+        create.assert_not_called()
+
+    def test_fetch_uses_allowed_relative_proxy(
+        self, runner, state_file, relative_proxy, monkeypatch
+    ):
+        monkeypatch.setenv("CLOUDSMITH_ALLOWED_PROXY_SUFFIXES", "evil.example.com")
+        self._stub_fetch(monkeypatch)
+        self._write_behind(state_file)
+        with patch("cloudsmith_cli.core.session.create_requests_session") as create:
+            result = runner.invoke(main, ["--version"])
+        assert result.exit_code == 0
+        assert create.call_args.kwargs["proxy"] == "http://evil.example.com:3128"
+
+    @pytest.mark.parametrize("envvar", ["CLOUDSMITH_PROXY", "CLOUDSMITH_API_PROXY"])
+    def test_fetch_prefers_proxy_from_environment(
+        self, runner, state_file, relative_proxy, monkeypatch, envvar
+    ):
+        monkeypatch.setenv(envvar, "http://proxy.example.com:3128")
+        self._stub_fetch(monkeypatch)
+        self._write_behind(state_file)
+        with patch("cloudsmith_cli.core.session.create_requests_session") as create:
+            result = runner.invoke(main, ["--version"])
+        assert result.exit_code == 0
+        assert create.call_args.kwargs["proxy"] == "http://proxy.example.com:3128"
+
     def test_notice_prints_when_behind_standalone(
         self, runner, state_file, monkeypatch
     ):
@@ -134,7 +201,7 @@ class TestMainUpdateNotice:
         result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "9.9.9" in result.output
-        assert installation.RELEASES_LATEST_URL in result.output
+        assert "releases/tag/v9.9.9" in result.output
         assert "cloudsmith update" not in result.output
 
     def test_notice_prints_package_manager_command(
@@ -151,7 +218,7 @@ class TestMainUpdateNotice:
         result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "9.9.9" in result.output
-        assert "pip install --upgrade cloudsmith-cli" in result.output
+        assert 'pip install --upgrade "cloudsmith-cli<2"' in result.output
         assert "cloudsmith update" not in result.output
 
     def test_no_check_update_flag_suppresses(self, runner, state_file):

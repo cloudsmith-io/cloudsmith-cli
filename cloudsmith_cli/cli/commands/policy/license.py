@@ -1,7 +1,5 @@
 """CLI/Commands - create, retrieve, update or delete license policies."""
 
-import json
-
 import click
 
 from ....core.api import orgs as api
@@ -169,19 +167,22 @@ def create(ctx, opts, owner, policy_config_file):
     """
     # Use stderr for messages if the output is something else (e.g. JSON)
     use_stderr = opts.output != "pretty"
-    policy_config = json.load(policy_config_file)
+    policy_config = utils.load_json_config_file(
+        policy_config_file, param_hint="'POLICY_CONFIG_FILE'"
+    )
 
     policy_name = policy_config.get("name", None)
     if policy_name is None:
         raise click.BadParameter(
-            "Name is a required field for creating a license policy.", param="name"
+            "Name is a required field for creating a license policy.",
+            param_hint="'POLICY_CONFIG_FILE'",
         )
 
     spdx_identifiers = policy_config.get("spdx_identifiers", None)
     if spdx_identifiers is None:
         raise click.BadParameter(
             "SPDX Identifiers is a required field for creating a license policy.",
-            param="spdx_identifiers",
+            param_hint="'POLICY_CONFIG_FILE'",
         )
 
     click.secho(
@@ -249,7 +250,9 @@ def update(ctx, opts, owner, identifier, policy_config_file):
     # Use stderr for message if the output is something else (e.g. JSON)
     use_stderr = opts.output != "pretty"
 
-    policy_config = json.load(policy_config_file)
+    policy_config = utils.load_json_config_file(
+        policy_config_file, param_hint="'POLICY_CONFIG_FILE'"
+    )
 
     click.secho(
         f"Updating {click.style(identifier, bold=True)} license policy in the {click.style(owner, bold=True)} namespace ...",

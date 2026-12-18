@@ -11,17 +11,18 @@ import click.testing
 import pytest
 import tomlkit
 
+from ...core import keyring as core_keyring
 from ...core.credentials.models import CredentialResult
 from ...credential_helpers.backends import BackendKind
 from ...credential_helpers.cargo.installer import CargoInstaller
 from ...credential_helpers.cargo.runtime import (
-    _REFUSAL_MESSAGE,
     SUPPORTED_VERSIONS,
     execute,
     get_credentials,
     handle_request,
     hello,
 )
+from ...credential_helpers.common import REFUSAL_MESSAGE
 from ..commands.credential_helper.cargo import cargo
 
 CLOUDSMITH_INDEX = "sparse+https://cargo.cloudsmith.io/acme/repo/"
@@ -155,7 +156,7 @@ def test_index_url_keeps_its_sparse_prefix_out_of_the_host_match(credential):
 
 
 def test_get_returns_bearer_scheme_for_sso_credential():
-    """An SSO credential is returned with the Bearer authorization scheme."""
+    """A SAML credential is returned with the Bearer authorization scheme."""
     credential = CredentialResult(
         api_key="jwt_token",
         source_name="keyring",
@@ -190,7 +191,7 @@ def test_get_reports_not_found_when_no_credential_resolves():
 
     assert messages[1] == {"Err": {"kind": "not-found"}}
     assert code == 1
-    assert stderr == _REFUSAL_MESSAGE
+    assert stderr == REFUSAL_MESSAGE
 
 
 def test_get_reports_not_found_for_a_credential_without_an_api_key():
@@ -299,7 +300,7 @@ def test_transport_failure_degrades_to_a_clean_exit(credential):
     code, stderr = execute(io.StringIO(""), BrokenPipe(), credential=credential)
 
     assert code == 1
-    assert stderr == _REFUSAL_MESSAGE
+    assert stderr == REFUSAL_MESSAGE
 
 
 def test_domain_lookup_failure_degrades_to_a_clean_exit(credential):
@@ -310,7 +311,7 @@ def test_domain_lookup_failure_degrades_to_a_clean_exit(credential):
     ):
         code, stderr, messages = _session(_request(), credential=credential)
 
-    assert (code, stderr) == (1, _REFUSAL_MESSAGE)
+    assert (code, stderr) == (1, REFUSAL_MESSAGE)
     assert messages == [hello()]
 
 
@@ -355,6 +356,7 @@ def test_cli_accepts_the_cargo_plugin_flag_and_extra_provider_args(runner):
 
 def test_cli_exits_non_zero_with_a_hint_when_no_credential_resolves(runner):
     """A refused `get` still answers Cargo in-band, then exits 1 with a hint."""
+    core_keyring.configure(core_keyring.KeyringSettings(no_keyring=True))
     with patch(
         "cloudsmith_cli.credential_helpers.cargo.runtime.is_cloudsmith_domain",
         return_value=True,
@@ -414,7 +416,7 @@ def test_installer_writes_a_launcher_cargo_can_discover(cargo_home, bin_dir):
     launcher = bin_dir / "cargo-credential-cloudsmith"
     assert launcher.name.startswith("cargo-credential-")
     assert launcher.read_text() == (
-        '#!/bin/sh\nexec cloudsmith credential-helper cargo "$@"\n'
+        '#!/usr/bin/env sh\nexec cloudsmith credential-helper cargo "$@"\n'
     )
 
 
@@ -501,6 +503,110 @@ def test_installer_pins_the_provider_on_matching_named_registries(cargo_home, bi
     # A foreign registry is left for its own provider
     assert "credential-provider" not in registries["crates-io-mirror"]
     assert any("registries.acme.credential-provider" in a for a in actions)
+
+
+def test_installer_keeps_a_foreign_registry_provider(cargo_home, bin_dir):
+    """install and uninstall leave a per-registry provider that the CLI did not set."""
+    cargo_home.parent.mkdir(parents=True)
+    cargo_home.write_text(
+        tomlkit.dumps(
+            {
+                "registries": {
+                    "acme": {
+                        "index": CLOUDSMITH_INDEX,
+                        "credential-provider": "cargo:libsecret",
+                    }
+                }
+            }
+        )
+    )
+    installer = CargoInstaller()
+
+    actions = installer.install(bin_dir=str(bin_dir), discover=False)
+
+    acme = tomlkit.loads(cargo_home.read_text())["registries"]["acme"]
+    assert acme["credential-provider"] == "cargo:libsecret"
+    assert (
+        f"WARNING: did not set registries.acme.credential-provider in {cargo_home}"
+        " because it is already set to 'cargo:libsecret'"
+    ) in actions
+    assert not any(a.startswith("set registries.acme") for a in actions)
+
+    installer.uninstall(bin_dir=str(bin_dir))
+
+    acme = tomlkit.loads(cargo_home.read_text())["registries"]["acme"]
+    assert acme["credential-provider"] == "cargo:libsecret"
+
+
+def test_installer_dry_run_warns_about_a_foreign_registry_provider(cargo_home, bin_dir):
+    """--dry-run warns even when the global list needs no change."""
+    cargo_home.parent.mkdir(parents=True)
+    cargo_home.write_text(
+        tomlkit.dumps(
+            {
+                "registry": {"global-credential-providers": [TOKEN_PROVIDER, PROVIDER]},
+                "registries": {
+                    "acme": {
+                        "index": CLOUDSMITH_INDEX,
+                        "credential-provider": ["cargo:libsecret"],
+                    }
+                },
+            }
+        )
+    )
+
+    actions = CargoInstaller().install(bin_dir=str(bin_dir), dry_run=True)
+
+    assert (
+        f"WARNING: would not set registries.acme.credential-provider in {cargo_home}"
+        " because it is already set to ['cargo:libsecret']"
+    ) in actions
+
+
+def test_installer_treats_the_array_form_as_its_own_provider(cargo_home, bin_dir):
+    """A one-item array of the Cloudsmith provider is not a foreign provider."""
+    cargo_home.parent.mkdir(parents=True)
+    cargo_home.write_text(
+        tomlkit.dumps(
+            {
+                "registries": {
+                    "acme": {
+                        "index": CLOUDSMITH_INDEX,
+                        "credential-provider": [PROVIDER],
+                    }
+                }
+            }
+        )
+    )
+    installer = CargoInstaller()
+
+    actions = installer.install(bin_dir=str(bin_dir), discover=False)
+
+    assert not any(a.startswith("WARNING") for a in actions)
+
+    config = tomlkit.loads(cargo_home.read_text())
+    config["registries"]["acme"]["credential-provider"] = [PROVIDER]
+    cargo_home.write_text(tomlkit.dumps(config))
+
+    installer.uninstall(bin_dir=str(bin_dir))
+
+    acme = tomlkit.loads(cargo_home.read_text())["registries"]["acme"]
+    assert "credential-provider" not in acme
+
+
+def test_installer_registers_global_provider_in_existing_config(cargo_home, bin_dir):
+    """An existing config.toml without [registry] must still get the provider."""
+    cargo_home.parent.mkdir(parents=True)
+    cargo_home.write_text("[net]\ngit-fetch-with-cli = true\n")
+
+    CargoInstaller().install(bin_dir=str(bin_dir), discover=False)
+
+    config = tomlkit.loads(cargo_home.read_text())
+    assert config["net"]["git-fetch-with-cli"] is True
+    assert config["registry"]["global-credential-providers"] == [
+        "cargo:token",
+        PROVIDER,
+    ]
 
 
 def test_installer_dry_run_writes_nothing(cargo_home, bin_dir):

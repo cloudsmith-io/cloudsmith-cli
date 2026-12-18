@@ -13,6 +13,10 @@ concurrency:
   group: dev-release-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Dev builds are not user usage: keep them out of CLI telemetry.
+  CLOUDSMITH_NO_TELEMETRY: "1"
+
 jobs:
   binaries:
     name: Binaries
@@ -22,6 +26,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    secrets:
+      CLOUDSMITH_DEPS_API_HOST: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+      CLOUDSMITH_DEPS_ORG: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+      CLOUDSMITH_DEPS_REPO: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+      CLOUDSMITH_DEPS_SERVICE_SLUG: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+      CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
   publish-dev:
     needs: binaries
@@ -33,21 +43,29 @@ jobs:
     env:
       CLOUDSMITH_NAMESPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
       CLOUDSMITH_DEV_REPO: ${{ vars.CLOUDSMITH_DEV_REPO }}
-      CLOUDSMITH_ORG: ${{ vars.CLOUDSMITH_NAMESPACE }}
+      CLOUDSMITH_WORKSPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
       CLOUDSMITH_SERVICE_SLUG: ${{ vars.CLOUDSMITH_SERVICE_SLUG }}
       BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      # The binaries were built with this same version.
+      - id: scm
+        uses: ./.github/actions/scm-version
 
       - id: version
         name: Derive the dev build version
+        env:
+          BASE: ${{ steps.scm.outputs.version }}
         run: |
           set -euo pipefail
-          BASE=$(cat cloudsmith_cli/data/VERSION)
           echo "base=${BASE}" >> "$GITHUB_OUTPUT"
-          echo "dev=${BASE}-dev.${GITHUB_RUN_NUMBER}.g${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          # BASE already names the commit (1.32.1.dev3+g1a2b3c4); the run number
+          # keeps rebuilds of one commit apart. Cloudsmith versions take no "+".
+          echo "dev=${BASE//+/-}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

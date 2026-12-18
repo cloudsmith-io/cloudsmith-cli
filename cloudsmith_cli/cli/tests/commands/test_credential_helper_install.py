@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -17,9 +18,12 @@ import pytest
 from cloudsmith_cli.credential_helpers.generic import PartialInstallError
 from cloudsmith_cli.credential_helpers.pnpm.installer import PNPMInstaller
 
+from ....cli.commands.credential_helper import credential_helper
+from ....core import telemetry
 from ....core.credentials.models import CredentialResult
 from ....credential_helpers.docker.installer import DockerInstaller
 from ....credential_helpers.launchers import (
+    UnsafeLauncherValue,
     _launcher_content,
     _launcher_filename,
     is_on_path,
@@ -42,6 +46,20 @@ def runner():
     return click.testing.CliRunner()
 
 
+@pytest.fixture(autouse=True)
+def clear_cloudsmith_env(monkeypatch):
+    """Keep the CLOUDSMITH_* settings of the developer shell out of the installs."""
+    for name in [name for name in os.environ if name.startswith("CLOUDSMITH_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv(telemetry.NO_TELEMETRY_ENV, "1")
+    monkeypatch.setenv(telemetry.DSN_ENV, "")
+
+
+def test_cleared_install_settings_keep_the_error_report_controls():
+    assert os.environ[telemetry.NO_TELEMETRY_ENV] == "1"
+    assert os.environ[telemetry.DSN_ENV] == ""
+
+
 # ---------------------------------------------------------------------------
 # 1. launcher filename + content (pure, platform-parameterised)
 # ---------------------------------------------------------------------------
@@ -54,7 +72,7 @@ def runner():
             False,
             "docker",
             "docker-credential-cloudsmith",
-            '#!/bin/sh\nexec cloudsmith credential-helper docker "$@"\n',
+            '#!/usr/bin/env sh\nexec cloudsmith credential-helper docker "$@"\n',
         ),
         (
             True,
@@ -66,7 +84,7 @@ def runner():
             False,
             "pnpm",
             "pnpm-credential-cloudsmith",
-            '#!/bin/sh\nexec cloudsmith credential-helper pnpm "$@"\n',
+            '#!/usr/bin/env sh\nexec cloudsmith credential-helper pnpm "$@"\n',
         ),
         (
             True,
@@ -95,6 +113,140 @@ def test_launcher_filename_and_content(
     )
 
 
+@pytest.mark.parametrize(
+    "profile,value,expected",
+    [
+        ("C:\\Users\\jo", "C:\\Users\\jo\\a b&c!", "C:\\Users\\jo\\a b&c!"),
+        (
+            "C:\\Users\\José",
+            "c:\\users\\josé\\cs\\config.ini",
+            "%USERPROFILE%\\cs\\config.ini",
+        ),
+    ],
+)
+def test_windows_launcher_settings_are_ascii(monkeypatch, profile, value, expected):
+    """cmd.exe reads a batch file in the console code page, not UTF-8.
+
+    Only a non-ASCII path under the user profile is written as %USERPROFILE%,
+    because another account that runs the package manager has a different
+    profile.
+    """
+    monkeypatch.setenv("USERPROFILE", profile)
+    content = _launcher_content("cmd", windows=True, env={"CLOUDSMITH_X": value})
+    assert content == (
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\n"
+        f'set "CLOUDSMITH_X={expected}"\r\ncmd %*\r\n'
+    )
+
+
+@pytest.mark.parametrize("value", ["%PATH%", "D:\\Données"])
+def test_windows_launcher_refuses_a_value_a_batch_file_cannot_hold(monkeypatch, value):
+    monkeypatch.setenv("USERPROFILE", "C:\\Users\\José")
+    with pytest.raises(UnsafeLauncherValue, match="CLOUDSMITH_PROFILE"):
+        _launcher_content("cmd", windows=True, env={"CLOUDSMITH_PROFILE": value})
+
+
+@pytest.fixture()
+def launcher_env(monkeypatch):
+    """Register a `settings` helper that keeps install-time settings, and return them."""
+    from ....cli.commands.credential_helper import manage
+
+    launcher_env = {}
+
+    class SettingsInstaller:
+        KEEPS_INSTALL_TIME_SETTINGS = True
+
+        def install(self, **kwargs):
+            launcher_env.update(kwargs["launcher_env"])
+            return []
+
+    monkeypatch.setitem(manage._INSTALLERS, "settings", SettingsInstaller)
+    return launcher_env
+
+
+def test_install_passes_flag_and_environment_settings_to_the_launcher(
+    runner, launcher_env, tmp_path
+):
+    """Settings from flags and CLOUDSMITH_* variables go to the launcher.
+
+    A value read from a config file does not, because the helper reads that
+    file itself.  Secrets and the proxy never go to the launcher.  A flag on
+    the parent command also counts.
+    """
+    from ....cli.commands.main import main
+
+    config = tmp_path / "config.ini"
+    config.write_text("[default]\nssl_verify_strict = false\n")
+    result = runner.invoke(
+        main,
+        args=[
+            "-P",
+            "work",
+            "credential-helper",
+            "install",
+            "settings",
+            "-w",
+            "acme",
+            "--config-file",
+            str(config),
+            "--api-host",
+            "https://api.example.com",
+            "--proxy",
+            "http://proxy.example.com:3128",
+            "-S",
+        ],
+        env={
+            "CLOUDSMITH_API_KEY": "k_secret",
+            "CLOUDSMITH_API_HEADERS": "X-Secret=1",
+            "CLOUDSMITH_KEYRING_KEY": "keyring_secret",
+            "CLOUDSMITH_KEYRING_DIR": "/var/keyring",
+            "CLOUDSMITH_OIDC_AUDIENCE": "cloudsmith-test",
+            "CLOUDSMITH_SERVICE_SLUG": "ci-bot",
+            "CLOUDSMITH_SSL_VERIFY": "1",
+        },
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert launcher_env == {
+        "CLOUDSMITH_WORKSPACE": "acme",
+        "CLOUDSMITH_PROFILE": "work",
+        "CLOUDSMITH_CONFIG_FILE": str(config.resolve()),
+        "CLOUDSMITH_API_HOST": "https://api.example.com",
+        "CLOUDSMITH_SSL_VERIFY": "false",
+        "CLOUDSMITH_OIDC_AUDIENCE": "cloudsmith-test",
+        "CLOUDSMITH_SERVICE_SLUG": "ci-bot",
+        "CLOUDSMITH_KEYRING_DIR": "/var/keyring",
+    }
+
+
+@pytest.mark.parametrize(
+    "args, env, expected",
+    [
+        (["--org", "acme"], {}, {"CLOUDSMITH_WORKSPACE": "acme"}),
+        (
+            [],
+            {"CLOUDSMITH_WITHOUT_API_SSL_VERIFY": "1"},
+            {"CLOUDSMITH_SSL_VERIFY": "false"},
+        ),
+    ],
+)
+def test_install_keeps_a_deprecated_setting_under_its_new_name(
+    runner, launcher_env, args, env, expected
+):
+    from ....cli.commands.main import main
+
+    result = runner.invoke(
+        main,
+        args=["credential-helper", "install", "settings", *args],
+        env=env,
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert launcher_env == expected
+
+
 # ---------------------------------------------------------------------------
 # 2. write_launcher / remove_launcher — end-to-end on the host platform
 # ---------------------------------------------------------------------------
@@ -114,7 +266,7 @@ def test_write_launcher_writes_executable_script(format, tmp_path):
         f"{format}-credential-cloudsmith",
         f"cloudsmith credential-helper {format}",
     )
-    expected = f'#!/bin/sh\nexec cloudsmith credential-helper {format} "$@"\n'
+    expected = f'#!/usr/bin/env sh\nexec cloudsmith credential-helper {format} "$@"\n'
     assert dest.read_text(encoding="utf-8") == expected
     assert stat.S_IMODE(dest.stat().st_mode) == 0o755
 
@@ -303,13 +455,25 @@ def test_pnpm_installer_install(tmp_path: Path, monkeypatch: MonkeyPatch):
     npm_path.write_text("//registry.npmjs.org/:_authToken=abc123")
 
     installer = PNPMInstaller()
-    installer.install(bin_dir=str(bin_dir), domains=("my.registry.example.com",))
+    actions = installer.install(
+        bin_dir=str(bin_dir), domains=("my.registry.example.com",)
+    )
 
     assert (
         npm_path.read_text() == "//registry.npmjs.org/:_authToken=abc123\n"
         f"//npm.cloudsmith.io/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
-        f"//my.registry.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+        f"//my.registry.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
     )
+    assert actions[1:] == [
+        (
+            f"set //npm.cloudsmith.io/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+            f" in {npm_path}"
+        ),
+        (
+            f"set //my.registry.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+            f" in {npm_path}"
+        ),
+    ]
     # Launcher written
     assert (bin_dir / "pnpm-credential-cloudsmith").exists()
 
@@ -425,6 +589,19 @@ def test_pnpm_installer_idempotent(tmp_path, monkeypatch):
     assert any("already up to date" in a for a in actions)
 
 
+def test_pnpm_installer_adds_missing_final_newline(tmp_path, monkeypatch):
+    """A reinstall adds the final newline that an earlier version left out."""
+    npm_path = tmp_path / ".npmrc"
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(npm_path))
+    bin_dir = tmp_path / "bin"
+    entry = f"//npm.cloudsmith.io/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+    npm_path.write_text(entry)
+
+    PNPMInstaller().install(bin_dir=str(bin_dir), discover=False)
+
+    assert npm_path.read_text() == f"{entry}\n"
+
+
 def test_pnpm_installer_updates_tokenhelper_with_different_bin_dir(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ):
@@ -523,6 +700,22 @@ def test_docker_installer_uninstall(tmp_path, monkeypatch):
     assert not launcher.exists()
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_docker_uninstall_without_config_creates_nothing(
+    dry_run, tmp_path, monkeypatch
+):
+    """uninstall with no config.json creates no file and claims no removal."""
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+
+    actions = DockerInstaller().uninstall(
+        bin_dir=str(tmp_path / "bin"), dry_run=dry_run
+    )
+
+    assert not docker_dir.exists()
+    assert any("no credHelpers entries to remove" in a for a in actions)
+
+
 def test_pnpm_installer_uninstall(tmp_path: Path, monkeypatch):
     """uninstall removes only cloudsmith entries (foreign kept) + removes launcher.
 
@@ -547,8 +740,31 @@ def test_pnpm_installer_uninstall(tmp_path: Path, monkeypatch):
     # Uninstall — removes cloudsmith keys and launcher
     installer.uninstall(bin_dir=str(custom_bin_dir))
 
-    assert npm_path.read_text() == "//registry.npmjs.org/:_authToken=abc123"
+    assert npm_path.read_text() == "//registry.npmjs.org/:_authToken=abc123\n"
     assert not launcher.exists()
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "expected_verb"),
+    [(False, "removed"), (True, "would remove")],
+)
+def test_pnpm_uninstall_removes_launcher_without_npmrc(
+    dry_run: bool, expected_verb: str, tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """uninstall removes the launcher and does not create .npmrc when .npmrc is missing."""
+    npm_path = tmp_path / ".npmrc"
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(npm_path))
+    bin_dir = tmp_path / "bin"
+    installer = PNPMInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    npm_path.unlink()
+    launcher = bin_dir / "pnpm-credential-cloudsmith"
+
+    actions = installer.uninstall(bin_dir=str(bin_dir), dry_run=dry_run)
+
+    assert not npm_path.exists()
+    assert launcher.exists() == dry_run
+    assert f"{expected_verb} launcher {launcher}" in actions
 
 
 # ---------------------------------------------------------------------------
@@ -632,6 +848,24 @@ def test_pnpm_installer_status_type_contract(tmp_path: Path, monkeypatch: Monkey
     assert not isinstance(launcher, Path)
 
 
+def test_pnpm_installer_status_lists_hosts_of_a_bin_dir_install(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """status() reports .npmrc hosts whose launcher is not in the default bin dir."""
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(tmp_path / ".npmrc"))
+    bin_dir = tmp_path / "bin"
+    installer = PNPMInstaller()
+    installer.install(bin_dir=str(tmp_path / "custom-bin"))
+
+    with patch(
+        "cloudsmith_cli.credential_helpers.pnpm.installer.resolve_bin_dir",
+        return_value=bin_dir,
+    ):
+        result = installer.status()
+
+    assert result == {"launcher": None, "hosts": [PNPMInstaller.DEFAULT_HOST]}
+
+
 # ---------------------------------------------------------------------------
 # 10. autodiscovery
 # ---------------------------------------------------------------------------
@@ -685,7 +919,7 @@ def test_pnpm_install_uses_the_cloudsmith_owned_host_the_api_lists(
 
     assert npm_path.read_text() == (
         f"//npm.acme.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
-        f"//npm.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+        f"//npm.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
     )
 
 
@@ -885,6 +1119,30 @@ def test_manage_cli_unknown_helper_exits_nonzero(runner):
     for cmd in (install_cmd, uninstall_cmd):
         result = runner.invoke(cmd, ["badhelper"])
         assert result.exit_code != 0
+
+
+@pytest.mark.parametrize(
+    "args,listing",
+    [
+        ([], "Helpers:"),
+        (["install"], "HELPER is the name"),
+        (["uninstall"], "HELPER is the name"),
+    ],
+)
+def test_help_lists_every_helper(runner, args, listing):
+    """The helper list in the help of the group, install and uninstall names every helper."""
+    from ....cli.commands.credential_helper.manage import _INSTALLERS
+
+    result = runner.invoke(
+        credential_helper, [*args, "--help"], terminal_width=200, catch_exceptions=False
+    )
+
+    assert result.exit_code == 0
+    paragraphs = [p for p in result.output.split("\n\n") if listing in p]
+    assert len(paragraphs) == 1, f"--help has no single {listing!r} paragraph"
+    listed = set(re.findall(r"[a-z]+", paragraphs[0]))
+    missing = sorted(set(_INSTALLERS) - listed)
+    assert not missing, f"the {listing!r} list in --help does not name: {missing}"
 
 
 # ---------------------------------------------------------------------------
@@ -1194,6 +1452,37 @@ def test_docker_install_coerces_malformed_cred_helpers(tmp_path, monkeypatch):
     assert cfg["credHelpers"]["docker.cloudsmith.io"] == "cloudsmith"
 
 
+@pytest.mark.parametrize(
+    "cmd_name,cli_args",
+    [
+        ("install_cmd", ["docker", "--no-discover"]),
+        ("uninstall_cmd", ["docker"]),
+    ],
+)
+def test_docker_unparsable_config_fails_without_write(
+    cmd_name, cli_args, runner, tmp_path, monkeypatch
+):
+    """install/uninstall exit non-zero, name the file, and do not write to it."""
+    docker_dir = tmp_path / ".docker"
+    docker_dir.mkdir()
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    config_path = docker_dir / "config.json"
+    original_text = '{"credsStore": "desktop",}'
+    config_path.write_text(original_text, encoding="utf-8")
+
+    from ....cli.commands.credential_helper import manage as manage_mod
+
+    result = runner.invoke(
+        getattr(manage_mod, cmd_name),
+        [*cli_args, "--bin-dir", str(tmp_path / "bin")],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert str(config_path) in result.output
+    assert config_path.read_text(encoding="utf-8") == original_text
+    assert not (docker_dir / "config.json.bak").exists()
+
+
 def test_pnpm_install_coerces_malformed_cred_helpers(tmp_path: Path, monkeypatch):
     """install coerces a non-dict credHelpers (list) rather than raising TypeError."""
     npm_path = tmp_path / ".npmrc"
@@ -1213,7 +1502,7 @@ def test_pnpm_install_coerces_malformed_cred_helpers(tmp_path: Path, monkeypatch
         npm_path.read_text() == "badtext\n"
         "//registry.npmjs.org/:_authToken=abc123\n"
         "morebadtext\n"
-        f"//npm.cloudsmith.io/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+        f"//npm.cloudsmith.io/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
     )
 
 
@@ -1255,8 +1544,44 @@ def test_pnpm_uninstall_tolerates_malformed_cred_helpers(tmp_path: Path, monkeyp
 
     assert (
         npm_path.read_text()
-        == "badtext\n//registry.npmjs.org/:_authToken=abc123\nmorebadtext"
+        == "badtext\n//registry.npmjs.org/:_authToken=abc123\nmorebadtext\n"
     )
+
+
+@pytest.mark.parametrize(
+    "helper,config_name,content",
+    [
+        ("docker", ".docker/config.json", b'{"credHelpers": ["x"]}'),
+        ("docker", ".docker/config.json", b"\xff\xfe"),
+        ("pnpm", ".npmrc", b"\xff\xfe"),
+        ("pnpm", ".npmrc", None),
+        ("terraform", ".terraformrc", b"\xff\xfe"),
+    ],
+)
+def test_list_shows_a_helper_with_a_bad_config_as_not_configured(
+    runner, tmp_path: Path, monkeypatch, helper: str, config_name: str, content
+):
+    """`list` reports no hosts for a bad config file and still lists every helper."""
+    from ....cli.commands.credential_helper.manage import _INSTALLERS, list_cmd
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(tmp_path / ".npmrc"))
+    monkeypatch.setenv("TF_CLI_CONFIG_FILE", str(tmp_path / ".terraformrc"))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / ".cargo"))
+    config_path = tmp_path / config_name
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if content is None:
+        config_path.mkdir()
+    else:
+        config_path.write_bytes(content)
+
+    result = runner.invoke(list_cmd, ["-F", "json"], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)["data"]
+    assert sorted(e["helper"] for e in data) == sorted(_INSTALLERS)
+    assert next(e for e in data if e["helper"] == helper)["hosts"] == []
 
 
 @pytest.mark.parametrize("char", [";", "#"])
@@ -1276,7 +1601,7 @@ def test_pnpm_uninstall_tolerates_comments(char, tmp_path: Path, monkeypatch):
     # Must not raise
     installer.uninstall(bin_dir=str(bin_dir))
 
-    assert npm_path.read_text() == "//registry.npmjs.org/:_authToken=abc123"
+    assert npm_path.read_text() == "//registry.npmjs.org/:_authToken=abc123\n"
 
 
 def test_pnpm_uninstall_tolerates_leading_whitespace(tmp_path: Path, monkeypatch):
@@ -1297,7 +1622,7 @@ def test_pnpm_uninstall_tolerates_leading_whitespace(tmp_path: Path, monkeypatch
 
     assert (
         npm_path.read_text()
-        == "//registry.npmjs.org/:_authToken=abc123\n//unrelated.registry/:_authToken=abc123"
+        == "//registry.npmjs.org/:_authToken=abc123\n//unrelated.registry/:_authToken=abc123\n"
     )
 
 
@@ -1319,7 +1644,7 @@ def test_pnpm_uninstall_preserves_leading_whitespace(tmp_path: Path, monkeypatch
 
     assert (
         npm_path.read_text()
-        == "    //registry.npmjs.org/:_authToken=abc123\n//unrelated.registry/:_authToken=abc123"
+        == "    //registry.npmjs.org/:_authToken=abc123\n//unrelated.registry/:_authToken=abc123\n"
     )
 
 
@@ -1337,8 +1662,8 @@ def test_pnpm_install_warn_on_auth_configured(kind, tmp_path: Path, monkeypatch)
     assert e.value.exit_code == 1
     actions = e.value.actions
 
-    # file was untouched
-    assert npm_path.read_text() == f"//npm.cloudsmith.io/:{kind}=token"
+    # file only got its final newline
+    assert npm_path.read_text() == f"//npm.cloudsmith.io/:{kind}=token\n"
 
     warning_actions = [a for a in actions if a.startswith("WARNING")]
     assert warning_actions, f"Expected a WARNING action, got: {actions}"
@@ -1366,7 +1691,7 @@ def test_pnpm_install_warn_on_auth_configured_partial_write(
     # file was partially written to
     assert (
         npm_path.read_text() == f"//npm.cloudsmith.io/:{kind}=token\n"
-        f"//my.registry.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith"
+        f"//my.registry.example.com/:tokenHelper={bin_dir}/pnpm-credential-cloudsmith\n"
     )
 
     warning_actions = [a for a in actions if a.startswith("WARNING")]
@@ -1402,7 +1727,7 @@ def test_frozen_install_launcher_targets_executable(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
     bin_dir = tmp_path / "bin"
     monkeypatch.setenv("PATH", str(bin_dir))
-    exe = tmp_path / "cloudsmith"
+    exe = tmp_path / "price$USD dir" / "cloudsmith"
 
     with (
         patch.object(sys, "frozen", True, create=True),
@@ -1411,5 +1736,22 @@ def test_frozen_install_launcher_targets_executable(tmp_path, monkeypatch):
         DockerInstaller().install(bin_dir=str(bin_dir), discover=False)
 
     body = (bin_dir / "docker-credential-cloudsmith").read_text(encoding="utf-8")
-    assert str(exe) in body
-    assert "exec cloudsmith credential-helper" not in body
+    assert f"exec '{exe}' credential-helper docker \"$@\"" in body
+
+
+@pytest.mark.parametrize(
+    "helper, summary",
+    [
+        ("cargo", "Cargo credential provider for Cloudsmith registries."),
+        ("docker", "Docker credential helper for Cloudsmith registries."),
+        ("generic", "Emit a Cloudsmith credential as JSON."),
+        ("pnpm", "pnpm credential helper for Cloudsmith registries."),
+        ("terraform", "Terraform credentials helper for Cloudsmith registries."),
+    ],
+)
+def test_group_help_shows_helper_summary(runner, helper: str, summary: str) -> None:
+    result = runner.invoke(credential_helper, ["--help"])
+
+    assert result.exit_code == 0
+    command_rows = [line.split(None, 1) for line in result.stdout.splitlines()]
+    assert [helper, summary] in command_rows

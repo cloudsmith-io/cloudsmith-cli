@@ -6,7 +6,10 @@ summarised on stderr, and exits 1 instead of surfacing a raw traceback.
 """
 
 import json
+import locale
+import os
 import runpy
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -14,12 +17,14 @@ import click
 import pytest
 
 from cloudsmith_cli.cli import config as cli_config
+from cloudsmith_cli.cli.command import _format_click_exception_as_json
 from cloudsmith_cli.cli.commands.main import main
 from cloudsmith_cli.core import telemetry
 from cloudsmith_cli.core.api.exceptions import (
     ApiException,
     TwoFactorRequiredException,
 )
+from cloudsmith_cli.core.tests.test_certificate_errors import certificate_error
 
 API_KEY = "fake-api-key-0123456789"
 
@@ -184,16 +189,20 @@ def test_opted_out_sends_nothing_and_prints_the_same_line(
     assert sentry_events == []
 
 
-@pytest.mark.parametrize("profile", [None, "work"])
+@pytest.mark.parametrize(
+    "profile,content",
+    [
+        (None, "[default]\ntelemetry = false\n"),
+        ("work", "[default]\n[profile:work]\ntelemetry = false\n"),
+        ("work", "[default]\ntelemetry = false\n[profile:work]\nworkspace = acme\n"),
+    ],
+)
 def test_config_key_off_sends_nothing_and_prints_the_same_line(
-    runner, tmp_path, sentry_events, profile
+    runner, tmp_path, sentry_events, profile, content
 ):
     """telemetry = false in the file passed with --config-file (and --profile)."""
     config = tmp_path / "config.ini"
-    if profile:
-        config.write_text(f"[default]\n[profile:{profile}]\ntelemetry = false\n")
-    else:
-        config.write_text("[default]\ntelemetry = false\n")
+    config.write_text(content)
     args = ["whoami", "--config-file", str(config), "--api-key", API_KEY]
     if profile:
         args += ["--profile", profile]
@@ -275,6 +284,21 @@ def test_handled_api_exception_is_not_reported(runner, tmp_path, sentry_events):
     assert sentry_events == []
 
 
+def test_skipped_api_error_is_printed_once_and_exits_0(runner, tmp_path, sentry_events):
+    args = ["cp", "o/r/p", "dest", "--skip-errors", *whoami_args(tmp_path)[1:]]
+    with patch(
+        "cloudsmith_cli.cli.commands.copy.copy_package",
+        side_effect=ApiException(status=400, detail="Destination does not exist"),
+    ):
+        result = runner.invoke(main, args)
+
+    assert result.exit_code == 0
+    assert result.return_value is None
+    assert result.stdout.count("Destination does not exist") == 1
+    assert "Skipping error and moving on." in result.stdout
+    assert sentry_events == []
+
+
 @pytest.mark.parametrize(
     "exc",
     [
@@ -290,6 +314,88 @@ def test_click_errors_are_not_reported(runner, tmp_path, sentry_events, exc):
 
     assert result.exit_code != 0
     assert sentry_events == []
+
+
+def test_interrupt_with_a_closed_stderr_is_not_reported(
+    runner, tmp_path, sentry_events
+):
+    """Click writes a newline on Ctrl+C, which fails when the pipe is gone."""
+    with (
+        whoami_raises(KeyboardInterrupt()),
+        patch("click.core.echo", side_effect=BrokenPipeError),
+    ):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert result.stderr == ""
+    assert sentry_events == []
+
+
+def test_interrupt_with_a_closed_stderr_exits_1(tmp_path):
+    """Python flushes stderr again at exit, which must not change the status."""
+    code = f"""
+import os
+from cloudsmith_cli.cli.commands.main import main
+from cloudsmith_cli.cli.tests.test_unexpected_errors import whoami_args, whoami_raises
+
+read_end, write_end = os.pipe()
+os.close(read_end)
+os.dup2(write_end, 2)
+with whoami_raises(KeyboardInterrupt()):
+    main(whoami_args({str(tmp_path)!r}))
+"""
+    # Unbuffered stderr keeps no bytes for the exit flush, which hides the failure.
+    env = {**os.environ, "PYTHONUNBUFFERED": ""}
+    result = subprocess.run([sys.executable, "-c", code], env=env, check=False)
+
+    assert result.returncode == 1
+
+
+def test_command_module_imports_on_click_before_8_2():
+    """Click before 8.2 names the flush wrapper without the underscore."""
+    code = """
+import click.utils
+click.utils.PacifyFlushWrapper = click.utils.__dict__.pop("_PacifyFlushWrapper")
+import cloudsmith_cli.cli.command
+"""
+    result = subprocess.run([sys.executable, "-c", code], check=False)
+
+    assert result.returncode == 0
+
+
+STRICT_HINT = "Hint: The TLS certificate failed a strict X.509 check"
+
+
+def test_certificate_error_is_explained_and_not_reported(
+    runner, tmp_path, sentry_events
+):
+    failure = certificate_error(85, "Missing Authority Key Identifier")
+    with whoami_raises(failure):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert "Error: SSLError:" in result.stderr
+    assert STRICT_HINT in result.stderr
+    assert sentry_events == []
+
+
+def test_click_error_caused_by_a_certificate_error_is_explained(runner, tmp_path):
+    error = click.ClickException("Failed to fetch domains")
+    error.__cause__ = certificate_error(85, "Missing Authority Key Identifier")
+    with whoami_raises(error):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert STRICT_HINT in result.stderr
+
+
+def test_json_click_error_caused_by_a_certificate_error_is_explained():
+    error = click.ClickException("Failed to fetch domains")
+    error.__cause__ = certificate_error(85, "Missing Authority Key Identifier")
+
+    hint = _format_click_exception_as_json(error)["help"]["hint"]
+
+    assert hint.startswith("The TLS certificate failed a strict X.509 check")
 
 
 def test_user_error_is_not_reported(runner, tmp_path, sentry_events):
@@ -309,7 +415,6 @@ MALFORMED_INI = {
     ),
     "duplicate-section": (b"[default]\n[default]\n", "DuplicateSectionError"),
     "unparsable-line": (b"[default]\n=ap\n", "ParsingError"),
-    "not-utf8": (b"\xff\xfe\x00garbage", "UnicodeDecodeError"),
 }
 
 
@@ -367,6 +472,21 @@ def test_parsing_error_message_is_unchanged(runner, tmp_path, sentry_events):
 
 
 @pytest.mark.usefixtures("isolated_config_readers")
+def test_undecodable_ini_names_the_file(runner, tmp_path, sentry_events, monkeypatch):
+    # Byte 0x81 is valid in some locale encodings, such as cp1251.
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda *_: "utf-8")
+    bad = tmp_path / "config.ini"
+    bad.write_bytes(b"[default]\napi_host = \x81\n")
+
+    result = runner.invoke(main, ["whoami", "--config-file", str(bad)])
+
+    assert result.exit_code == 1
+    assert f"Error: Cannot read {bad} as " in result.stderr
+    assert "Save the file as UTF-8." in result.stderr
+    assert sentry_events == []
+
+
+@pytest.mark.usefixtures("isolated_config_readers")
 def test_valid_ini_still_loads(runner, tmp_path, sentry_events):
     config = tmp_path / "config.ini"
     config.write_text("[default]\napi_host = https://api.example.invalid\n")
@@ -404,3 +524,87 @@ def test_python_m_exits_1_on_unexpected_exception(tmp_path, monkeypatch, capsys)
 
     assert exc_info.value.code == 1
     assert "Error: RuntimeError: boom" in capsys.readouterr().err
+
+
+# --- Per-command policy (@telemetry.send) and log mode ----------------------
+
+
+def _crashing_app():
+    from cloudsmith_cli.cli import telemetry as policy
+    from cloudsmith_cli.cli.command import AliasGroup
+
+    @click.group(cls=AliasGroup)
+    def app():
+        pass
+
+    def crash():
+        raise RuntimeError("boom")
+
+    for name, level in [
+        ("default", None),
+        ("errors", policy.ERRORS),
+        ("usage", policy.USAGE),
+        ("none", policy.NONE),
+    ]:
+        callback = crash if level is None else policy.send(level)(lambda: crash())
+        app.command(name=name)(callback)
+    return app
+
+
+@pytest.mark.parametrize(
+    "command, reported", [("default", 1), ("errors", 1), ("usage", 0), ("none", 0)]
+)
+def test_only_commands_whose_policy_has_errors_report(
+    runner, sentry_events, command, reported
+):
+    result = runner.invoke(_crashing_app(), [command])
+    # The user sees the same thing either way.
+    assert result.exit_code == 1
+    assert result.stderr.strip().endswith("Error: RuntimeError: boom")
+    assert len(sentry_events) == reported
+
+
+def test_log_mode_prints_the_scrubbed_report_and_sends_nothing(
+    runner, tmp_path, sentry_events, monkeypatch
+):
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "log")
+    with whoami_raises(RuntimeError("boom")):
+        result = runner.invoke(main, whoami_args(tmp_path))
+
+    assert result.exit_code == 1
+    assert sentry_events == []
+    assert "would send error report (log mode, nothing sent)" in result.stderr
+    printed = result.stderr.split("nothing sent):\n", 1)[1]
+    logged, _ = json.JSONDecoder().raw_decode(printed)
+    assert logged["tags"]["command"] == "whoami"
+    assert logged["exception"]["values"][-1]["type"] == "RuntimeError"
+    # Scrubbed exactly as a sent report would be.
+    assert API_KEY not in result.stderr
+
+
+def test_log_mode_prints_without_a_dsn(runner, tmp_path, sentry_events, monkeypatch):
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "log")
+    monkeypatch.setenv(telemetry.DSN_ENV, "")
+    with whoami_raises(RuntimeError("boom")):
+        result = runner.invoke(main, whoami_args(tmp_path))
+    assert "would send error report" in result.stderr
+
+
+@pytest.mark.parametrize("name", telemetry.OPT_OUT_ENVS)
+def test_log_mode_wins_over_the_opt_outs(
+    runner, tmp_path, sentry_events, monkeypatch, name
+):
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "log")
+    monkeypatch.setenv(name, "1")
+    with whoami_raises(RuntimeError("boom")):
+        result = runner.invoke(main, whoami_args(tmp_path))
+    assert "would send error report" in result.stderr
+    assert sentry_events == []
+
+
+def test_disable_sends_nothing(runner, tmp_path, sentry_events, monkeypatch):
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "disable")
+    with whoami_raises(RuntimeError("boom")):
+        result = runner.invoke(main, whoami_args(tmp_path))
+    assert result.exit_code == 1
+    assert sentry_events == []

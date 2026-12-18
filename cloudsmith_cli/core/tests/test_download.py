@@ -2,10 +2,16 @@
 
 # pylint: disable=protected-access  # Testing private functions is acceptable in tests
 
+import os
+import tempfile
 import unittest
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 import click
+import pytest
+import requests
+from click.testing import CliRunner
 
 from cloudsmith_cli.core import download
 from cloudsmith_cli.core.credentials.models import CredentialResult
@@ -38,7 +44,7 @@ class TestResolveAuth(unittest.TestCase):
 
     @patch("cloudsmith_cli.core.download.create_requests_session")
     def test_resolve_auth_sso_credential(self, mock_create_session):
-        """Test that an SSO session resolved by the chain uses a bearer header."""
+        """Test that a SAML session resolved by the chain uses a bearer header."""
         mock_create_session.return_value = Mock()
         self.mock_opts.credential = CredentialResult(
             api_key="sso-token", source_name="keyring", auth_type="bearer"
@@ -93,7 +99,11 @@ class TestResolvePackage(unittest.TestCase):
 
         self.assertEqual(result, mock_package)
         mock_list_packages.assert_called_once_with(
-            owner="owner", repo="repo", query="name:test-package", page=1, page_size=100
+            owner="owner",
+            repo="repo",
+            query="name:test-package AND status:completed",
+            page=1,
+            page_size=100,
         )
 
     @patch("cloudsmith_cli.core.download.list_packages")
@@ -173,7 +183,7 @@ class TestResolvePackage(unittest.TestCase):
         mock_list_packages.assert_called_once_with(
             owner="owner",
             repo="repo",
-            query="name:test-package AND version:1.0.0 AND format:deb",
+            query="name:test-package AND version:1.0.0 AND format:deb AND status:completed",
             page=1,
             page_size=100,
         )
@@ -369,6 +379,68 @@ class TestStreamDownload(unittest.TestCase):
         # Verify file was written
         mock_file.write.assert_any_call(b"data1")
         mock_file.write.assert_any_call(b"data2")
+        self.assertEqual(
+            self.session.get.call_args.kwargs["timeout"],
+            download.DOWNLOAD_TIMEOUT_SECONDS,
+        )
+
+    @patch("os.makedirs")
+    @patch("click.open_file")
+    def test_stream_download_stalls_mid_stream(self, mock_open_file, mock_makedirs):
+        """Test a read timeout between chunks gives a ClickException."""
+
+        def stalled_body(chunk_size):
+            yield b"data1"
+            raise requests.exceptions.ConnectionError("Read timed out.")
+
+        mock_response = Mock()
+        mock_response.headers = {}
+        mock_response.iter_content.side_effect = stalled_body
+        self.session.get.return_value = mock_response
+
+        with self.assertRaisesRegex(click.ClickException, "Read timed out"):
+            download.stream_download(
+                "https://example.com/file.deb",
+                "/path/to/file.deb",
+                self.session,
+                overwrite=True,
+                quiet=True,
+            )
+
+    def test_stream_download_http_error_closes_response(self):
+        """Test an HTTP error closes the response and gives a ClickException."""
+        mock_response = Mock(status_code=404)
+        mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            response=mock_response
+        )
+        self.session.get.return_value = mock_response
+
+        with self.assertRaisesRegex(click.ClickException, "HTTP 404"):
+            download.stream_download(
+                "https://example.com/file.deb",
+                "/path/to/file.deb",
+                self.session,
+                overwrite=True,
+            )
+        mock_response.close.assert_called_once_with()
+
+    @pytest.mark.windows
+    @patch("cloudsmith_cli.core.download._verify_checksum", return_value=True)
+    def test_stream_download_prints_on_cp1252_console(self, _mock_verify):
+        mock_response = Mock()
+        mock_response.headers = {"etag": '"abc123"'}
+        mock_response.iter_content.return_value = [b"data"]
+        self.session.get.return_value = mock_response
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            outfile = os.path.join(tmp_dir, "file.deb")
+            with CliRunner(charset="cp1252").isolation() as (stdout, _stderr, _output):
+                download.stream_download(
+                    "https://example.com/file.deb", outfile, self.session
+                )
+                printed = stdout.getvalue().decode("cp1252")
+
+        self.assertIn("Checksum verified", printed)
 
 
 class TestSelectBestPackage(unittest.TestCase):
@@ -394,6 +466,37 @@ class TestSelectBestPackage(unittest.TestCase):
 
         result = download._select_best_package(packages)
         self.assertEqual(result["uploaded_at"], "2023-01-02")
+
+    def test_select_best_package_null_version(self):
+        """A package with a null version sorts as version 0 (CLOUDSMITH-CLI-31)."""
+        packages = [
+            {"version": None, "uploaded_at": "2023-01-02"},
+            {"version": "1.0.0", "uploaded_at": "2023-01-01"},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["version"], "1.0.0")
+
+    def test_select_best_package_all_null_versions_uses_date(self):
+        """With no versions, the newest upload wins."""
+        packages = [
+            {"version": None, "uploaded_at": datetime(2023, 1, 1)},
+            {"version": None, "uploaded_at": datetime(2023, 1, 2)},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["uploaded_at"], datetime(2023, 1, 2))
+
+    def test_select_best_package_null_uploaded_at(self):
+        """A null upload date sorts before a datetime for the same version."""
+        packages = [
+            {"version": "1.0.0", "uploaded_at": None},
+            {"version": "1.0.0", "uploaded_at": datetime(2023, 1, 1)},
+            {"version": "1.0.0"},
+        ]
+
+        result = download._select_best_package(packages)
+        self.assertEqual(result["uploaded_at"], datetime(2023, 1, 1))
 
 
 class TestUtilityFunctions(unittest.TestCase):
@@ -614,6 +717,27 @@ class TestFilenameFilter(unittest.TestCase):
             )
 
         self.assertEqual(cm.exception.exit_code, 2)
+
+    @patch("cloudsmith_cli.core.download.list_packages")
+    def test_only_completed_packages_are_searched(self, mock_list_packages):
+        """Test failed or in-progress packages never reach --yes or --download-all.
+
+        A duplicate upload that failed is newer than the package it duplicates,
+        so --yes would otherwise pick it and the download would 404.
+        """
+        mock_list_packages.return_value = (
+            [{"name": "TestPkg", "version": "1.0.0"}],
+            self._make_page_info(),
+        )
+
+        for resolve in (download.resolve_package, download.resolve_all_packages):
+            with self.subTest(resolve=resolve.__name__):
+                resolve("owner", "repo", "TestPkg", version="1.0.0")
+
+                call_query = mock_list_packages.call_args[1]["query"]
+                self.assertEqual(
+                    call_query, "name:TestPkg AND version:1.0.0 AND status:completed"
+                )
 
 
 class TestResolveAllPackages(unittest.TestCase):

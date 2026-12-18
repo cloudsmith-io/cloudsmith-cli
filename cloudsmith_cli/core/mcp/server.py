@@ -15,6 +15,8 @@ from mcp import types
 from mcp.server.mcpserver import MCPServer
 from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
 
+from ..api.exceptions import ApiException
+from ..session import disable_x509_strict
 from ..version import get_version as get_cli_version
 from .data import OpenAPITool
 
@@ -114,8 +116,8 @@ def create_ssl_context(
 ) -> ssl.SSLContext | bool:
     """Build the TLS verification setting for MCP HTTP clients.
 
-    Mirrors the CLI's requests session: honours ``verify_ssl`` and the
-    client certificate settings, and trusts the CA bundle from
+    Mirrors the CLI's requests session: honours ``verify_ssl``,
+    ``ssl_verify_strict`` and the client certificate settings, and trusts the CA bundle from
     ``_resolve_ca_location``. Returns ``False`` when verification is disabled.
     """
     if getattr(api_config, "verify_ssl", True) is False:
@@ -126,6 +128,9 @@ def create_ssl_context(
         ctx = ssl.create_default_context(capath=ca_location)
     else:
         ctx = ssl.create_default_context(cafile=ca_location)
+
+    if getattr(api_config, "ssl_verify_strict", True) is False:
+        disable_x509_strict(ctx)
 
     cert_file = getattr(api_config, "cert_file", None)
     if cert_file:
@@ -156,6 +161,45 @@ def create_http_client(
     if proxy:
         kwargs["proxy"] = proxy
     return httpx2.AsyncClient(**kwargs)
+
+
+def api_exception_from_http_error(exc: httpx2.HTTPError) -> ApiException:
+    """Convert an httpx2 error into the ApiException that the CLI renders."""
+    if not isinstance(exc, httpx2.HTTPStatusError):
+        error_name = type(exc).__name__
+        return ApiException(
+            status=0, detail=f"{error_name}: {exc}" if str(exc) else error_name
+        )
+
+    response = exc.response
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return ApiException(
+        response.status_code,
+        detail=detail if isinstance(detail, str) else response.reason_phrase,
+        headers=response.headers,
+        body=response.text,
+    )
+
+
+def _expected_path_form(key: str, path_value: str) -> str | None:
+    """Return the expected form if the value can change the endpoint, else None.
+
+    The API decodes %2F before it routes a request, so each "/" in a value
+    starts a new path segment. Only the badge route accepts a package name
+    with a "/", for example "@scope/name" or "library/nginx".
+    """
+    parts = path_value.split("/")
+    if key == "package_name":
+        if any(part in ("", ".", "..") for part in parts):
+            return "a package name with no empty, '.' or '..' part between '/'"
+        return None
+    if len(parts) > 1 or path_value in ("", ".", ".."):
+        return "one path segment with no '/' that is not empty, '.' or '..'"
+    return None
 
 
 class CustomFastMCP(MCPServer):
@@ -291,7 +335,7 @@ class DynamicMCPServer:
             self._ssl_context = create_ssl_context(self.api_config)
         return create_http_client(self.api_config, verify=self._ssl_context, **kwargs)
 
-    async def load_openapi_spec(self):
+    async def load_openapi_spec(self) -> None:
         """Load OpenAPI spec and generate tools dynamically"""
 
         if not self.api_base_url:
@@ -302,8 +346,11 @@ class DynamicMCPServer:
         ) as http_client:
             for version, endpoint in API_VERSIONS_TO_DISCOVER.items():
                 spec_url = f"{self.api_base_url}/{version}/{endpoint}"
-                response = await http_client.get(spec_url)
-                response.raise_for_status()
+                try:
+                    response = await http_client.get(spec_url)
+                    response.raise_for_status()
+                except httpx2.HTTPError as exc:
+                    raise api_exception_from_http_error(exc) from exc
                 self.spec = response.json()
                 await self._generate_tools_from_spec(f"{self.api_base_url}/{version}")
 
@@ -507,7 +554,7 @@ class DynamicMCPServer:
 
     def _get_request_params(
         self, url: str, tool: OpenAPITool, arguments: dict[str, Any]
-    ):
+    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
         """Get params to use for HTTP request based on tool arguments"""
 
         query_params = {}
@@ -542,7 +589,13 @@ class DynamicMCPServer:
             if key in properties:
                 if "{" + key + "}" in url:
                     # This is a parameter as part of the URL, so replace it
-                    url = url.replace("{" + key + "}", str(value))
+                    expected_form = _expected_path_form(key, str(value))
+                    if expected_form:
+                        raise ValueError(
+                            f"Invalid value '{value}' for parameter '{key}'. "
+                            f"Expected: {expected_form}"
+                        )
+                    url = url.replace("{" + key + "}", parse.quote(str(value), safe=""))
                 elif tool.method in ["GET", "DELETE"]:
                     # Query parameter for GET/DELETE
                     query_params[key] = value
@@ -564,8 +617,6 @@ class DynamicMCPServer:
             }
         )
 
-        http_client = self._create_http_client(headers=headers)
-
         # Build URL with path parameters
         url = tool.base_url + tool.path
 
@@ -575,6 +626,8 @@ class DynamicMCPServer:
             )
         except ValueError as e:
             return str(e)
+
+        http_client = self._create_http_client(headers=headers)
 
         if tool.query_filter:
             parsed_simplified_filter = parse.parse_qs(tool.query_filter)
@@ -853,7 +906,10 @@ class DynamicMCPServer:
         """Initialize and run the server"""
         asyncio.run(self.load_openapi_spec())
         try:
-            self.mcp.run(transport="stdio")
+            try:
+                self.mcp.run(transport="stdio")
+            except* BrokenPipeError:
+                pass  # The MCP client closed the connection.
         except asyncio.CancelledError:
             print("Server shutdown requested")
 

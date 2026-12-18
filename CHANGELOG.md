@@ -7,20 +7,279 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- You can now start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`, so it can be listed in MCP registries that use `uvx`.
+
 ### Changed
 
-- `cloudsmith domains list` and the credential helpers now get the domains from `GET /v2/workspaces/{workspace}/domains/` on the configured API host. This list includes the Cloudsmith-owned hosts, so the CLI no longer contains a list of Cloudsmith hostnames. The CLI keeps a separate domain cache for each API host.
-- `cloudsmith domains list` keeps version 1 of its JSON document. The API does not give `primary` and `created_at`, so these fields are now always `null`. The hosts are in the preference order of the API. `domain_type` can also be `cloudsmith_api`.
-- Without a Workspace, `cloudsmith domains list` lists the domains that earlier runs cached. If no domains are cached, it gets the domains of a Workspace that the credential is a member of. Without a credential, the list is empty.
-- `cloudsmith credential-helper install` now configures the Cloudsmith-owned hosts that the API lists for the Workspace. It uses its built-in default host, such as `docker.cloudsmith.io`, only when it cannot get the domains from the API.
-
-### Removed
-
-- The CLI no longer reads a `[domains]` section from `config.ini`. The configured API host supplies the domains.
+- Large multipart uploads now release the completed response and part bytes before reading the next part, avoiding overlap between consecutive request bodies.
+- `cloudsmith update` now updates within the installed major version. It reports newer majors separately, with release notes and a `new_major_version` field in JSON output. The background notice announces each newer major once.
+- Upgrade instructions for pip, pipx, uv, conda, Docker and Windows standalone builds target the installed major. For Homebrew, the CLI omits the upgrade command if it finds a newer major or cannot check the latest major version.
+- The netrc file is now a credential source of the CLI. The CLI uses the password of the entry for the API host, or of the `default` entry, as the API key, and sends it to every Cloudsmith host that the command calls. For example, with `machine api.cloudsmith.io login token password <API key>`, the CLI also sends the key to `upload.cloudsmith.io`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. (#699)
+  - The old order of credential sources was: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, a SAML session in the system keyring, OIDC auto-discovery.
+  - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
+  - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
 
 ### Fixed
 
-- `cloudsmith credential-helper list` now finds a launcher that `install` wrote to the default directory, `~/.cloudsmith/bin`. Before, `list` looked in the directory of the `cloudsmith` executable and reported the helper as not installed.
+- When `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` names a file that does not exist, the CLI now shows an error that names the variable, and explains that the shell does not expand `~` inside quotes. Before, `cloudsmith auth` and other commands stopped with `OSError: Could not find a suitable TLS CA certificate bundle` and sent an error report.
+- When the API host returns an HTML page instead of an API response, the CLI now shows an error and exits with code 1. Examples are a proxy login page, a captive portal, or an `--api-host` that points to a website. Before, commands such as `entitlements list`, `check service`, and `metadata list` stopped with an unexpected error and sent an error report.
+- The `cloudsmith push` progress bar for a single-part upload now shows the real upload progress. Before, it showed 100% long before the upload was complete.
+- A POST request to the API no longer waits without a limit when the API does not reply. A POST or PATCH request now fails after 120 seconds without data. The CLI does not retry a POST or PATCH request after a read timeout or a dropped connection, because the API can have processed it. This also applies to the POST request that uploads a file.
+- The CLI now shows the API error when the field errors of the error contain objects, for example `{"non_field_errors": [{"code": 1}]}` or nested serializer errors. Previously, the CLI stopped with `TypeError: sequence item 0: expected str instance, dict found` and did not show the API error.
+- `docker pull` of a public image from a Cloudsmith registry no longer fails when the Docker credential helper has no credential. The helper now writes `credentials not found in native keychain` to stdout, so Docker continues without credentials. A pull from a private repository now fails with the 401 error of the registry. The helper still writes its guidance to stderr.
+- `cloudsmith push` no longer fails with `Failed to upload file! (status: 404 - Not Found)` for a file of 100 MiB or more when the API key is only in the netrc file. (#699)
+- `cloudsmith push` now sends the full file again when it retries an upload after a server error. It also sends the full file again after a 307 or 308 redirect from the upload host. Before, the second request sent an empty body and the upload failed with a read timeout or stopped responding.
+- A `cloudsmith push` upload attempt now times out when the upload host sends or accepts no data for 120 seconds. The CLI retries timed-out PUT requests for multipart uploads. Before, a stalled upload host made the command wait forever. A slow upload that continues to move does not time out.
+- `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
+- `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
+- `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
+
+## [1.32.2] - 2026-12-04
+
+### Fixed
+
+- The CLI now detects installs from conda-forge (with conda, mamba, or pixi). The update notice shows `conda update -c conda-forge cloudsmith-cli` instead of a `pip` command, and usage telemetry reports the install method as `conda` instead of `unknown`. (#656)
+
+## [1.32.1] - 2026-12-02
+
+### Fixed
+
+- On Windows, the CLI no longer sends an error report when it writes to a closed pipe and gets `[Errno 22] Invalid argument`. For example, this occurs when the output goes to a command that has exited. The CLI handles the error in the same way as before. (#646)
+- `cloudsmith download --yes` no longer fails with `AttributeError: 'NoneType' object has no attribute 'split'` when more than one package matches and one of them has no version, such as a raw package. A package without a version now counts as version 0. A package without an upload date now sorts before a package with one, instead of failing when two packages have the same version. (#655)
+- `cloudsmith auth` no longer crashes when the system keyring cannot store the SAML tokens, for example with Windows error 1312 from Credential Manager in an SSH session. The CLI now prints `SAML tokens not stored: Windows Credential Manager isn't available. To use a different keyring, set CLOUDSMITH_KEYRING_BACKEND.` and completes the login. The message names the macOS Keychain, the Secret Service keyring or KWallet on those systems. Token renewal, OIDC token storage and `cloudsmith logout` handle the same errors. (#654)
+
+## [1.32.0] - 2026-11-26
+
+### Added
+
+- Added `VERSIONING.md`, the versioning policy of the CLI. It explains what each type of release can change, which behaviors scripts can depend on, and how early access and deprecation work. (#640)
+- Added `CLOUDSMITH_SUPPRESS_DEPRECATIONS`. Set it to `1`, `true`, or `yes` to turn off the deprecation warnings. (#617)
+- Each release now also publishes the install manifest of its major version, `cloudsmith-cli-v<MAJOR>-manifest-<target>`. It holds the highest release of that major version. The `cloudsmith-cli-manifest-<target>` manifest stays the highest release of any major version. (#627)
+- Added pseudonymous usage telemetry. After each command, the CLI sends one event to Cloudsmith through PostHog (EU). Usage telemetry is on by default, also in CI. For more information, see <https://docs.cloudsmith.com/developer-tools/cli-telemetry>. (#568, #569, #570, #571, #573, #584, #585)
+  - An event contains the command name, the names of the options and of the environment variables that you set, the output format, how the command ended (exit code and API status), and how long it took. It also contains where the credential came from (for example, an option, an environment variable, `credentials.ini`, the keyring, or OIDC, not the credential), where each setting came from (an option, an environment variable, or a config file, not the value), the CLI version and install method, the operating system and its version, the CPU architecture, and the Python version. It also shows whether the command ran in CI and which CI provider, or from an AI coding agent and which agent. It also lists the names of the keys that are set in `config.ini` and `credentials.ini`, as written (for example, `org` or `workspace`), but never their values.
+  - The CLI never sends option or argument values, file names, credentials, workspace, repository, or package names, or host names. PostHog discards the IP address.
+  - The CLI stores a random install ID in `telemetry.json` in its config directory, so that repeat use from the same machine can be counted. In CI, in containers, and in the Docker image, the CLI uses a new random ID for each command and stores nothing. To not store an ID, set `CLOUDSMITH_TELEMETRY_INSTALL_ID=disable`, or `telemetry_install_id = disable` in `config.ini`. The variable wins over the key.
+  - The first time you run a command in a terminal, the CLI shows a notice and sends nothing for that command. In CI, in containers, in the Docker image, when input or output is not a terminal (for example, in a script), or when the CLI cannot write `telemetry.json`, the CLI does not show the notice and sends an event from the first command.
+  - The CLI does not send an event for the credential helpers, `cloudsmith mcp start`, the `cloudsmith telemetry` commands, shell completion, an API host that is not a Cloudsmith host, or when certificate verification is off.
+  - The CLI waits a maximum of 1 second for the event to send, shared with the update check. After a failed send, the CLI sends nothing for 24 hours.
+  - PostHog deletes the events 12 to 13 months after the CLI sends them. The events are not linked to your account, so Cloudsmith cannot delete them on request before then.
+  - To turn it off, set `CLOUDSMITH_TELEMETRY_USAGE_REPORTING=disable`, or use the settings that also turn off error reports (see `CLOUDSMITH_TELEMETRY` below). When you turn it off, the CLI deletes the stored install ID.
+- Added the `cloudsmith telemetry` command group for usage telemetry. (#572, #585)
+  - `cloudsmith telemetry status` shows whether usage reporting and error reporting are each `enabled`, `disabled`, or `log`, and the reason. The reason is the setting that decided, such as `CLOUDSMITH_TELEMETRY_USAGE_REPORTING`, `DO_NOT_TRACK`, `telemetry in config.ini`, or `default`. For usage reporting, it can also be an API host that is not a Cloudsmith host, or certificate verification that is off.
+  - `cloudsmith telemetry id` shows the install ID that the CLI stores in `telemetry.json` in its config directory, or `none`.
+  - `cloudsmith telemetry reset` deletes the stored install ID. The CLI creates a new, unrelated ID on the next command.
+  - All three commands support `-F json` and `-F pretty_json`.
+- Added `CLOUDSMITH_TELEMETRY` to control error reports and usage telemetry together, and `CLOUDSMITH_TELEMETRY_USAGE_REPORTING` and `CLOUDSMITH_TELEMETRY_ERROR_REPORTING` to control each one separately. Set them to `enable`, `disable`, or `log`. They also accept `enabled`, `on`, `true`, `yes`, and `1`, or `disabled`, `off`, `false`, `no`, and `0`. (#584, #585)
+  - With `log`, the CLI writes what it would send to stderr, and sends nothing. When a command fails with an unexpected error, the CLI writes the error report after it removes the private data. The CLI also writes the usage event.
+  - The matching `telemetry_usage_reporting` and `telemetry_error_reporting` keys in `config.ini` control each one separately. The `telemetry` key now takes the same values, including `log`. `telemetry = false` and `telemetry = true` work as before.
+  - For each kind, the first of these settings that is set decides: `CLOUDSMITH_TELEMETRY_USAGE_REPORTING` or `CLOUDSMITH_TELEMETRY_ERROR_REPORTING`, then `CLOUDSMITH_TELEMETRY`, then `CLOUDSMITH_NO_TELEMETRY`, then `DO_NOT_TRACK`, then `telemetry_usage_reporting` or `telemetry_error_reporting` in `config.ini`, then `telemetry` in `config.ini`. So `CLOUDSMITH_TELEMETRY=enable` turns telemetry on for this CLI when `DO_NOT_TRACK=1` turns it off for every tool. `CLOUDSMITH_NO_TELEMETRY` and `DO_NOT_TRACK` still count only when set to `1`, `true`, or `yes`.
+  - If one of these variables or keys, or `CLOUDSMITH_TELEMETRY_INSTALL_ID` or `telemetry_install_id`, has a value that the CLI does not recognise, the CLI prints a warning to stderr and ignores it.
+
+### Changed
+
+- The CLI no longer prints deprecation warnings with `-F json` or `-F pretty_json`. The warnings went to stderr, so the JSON on stdout was not affected, but scripts that read both streams saw them. (#617)
+- When a command line gives `-F`/`--output-format` more than one time, a usage error now uses the last value to decide whether to print the error as JSON, as Click does for the command. Previously, a `json` value anywhere on the command line printed the error as JSON. (#617)
+- The `latest`, `MAJOR` and `MAJOR.MINOR` tags on Docker Hub, and the GitHub "Latest" release, now move only for the highest release. A 1.x release after 2.0.0 moves `1` and `1.N`, but not `latest`. (#627)
+- The update notice and `cloudsmith update` now link to the version's entry in the Cloudsmith changelog (`https://cloudsmith.com/changelog/cli-v<major>-<minor>-<patch>`) instead of its GitHub release page. (#609)
+
+### Fixed
+
+- `cloudsmith metadata add` and `update`, and the `--metadata-*` file options of `push`, no longer crash with a `UnicodeDecodeError` when the metadata file starts with a UTF-16 byte order mark, as Windows PowerShell 5 writes when you redirect output with `>`. The CLI now reads UTF-8 (with or without a BOM) and UTF-16 files. Other unreadable files fail with a clear error that asks you to re-save the file as UTF-8. (#613)
+- The CLI no longer sends an error report when a write fails with an input/output error (EIO). For example, this occurs when the terminal closes or the SSH session drops while a command runs. The CLI handles the error in the same way as before. (#588)
+- An `api_host` or `proxy` with a host or port that is not valid, such as `http://[bad` or `https://host:99999`, now gives a usage error. Before, the CLI stopped with `ValueError` or `LocationParseError` and sent an error report. (#589)
+- `cloudsmith download` now stops with an error when the server stops sending the file. Before, the command waited without a limit. Each connection attempt has a 30-second limit. Each read from the server has a 60-second limit, so large files still download. (#523)
+- `cloudsmith download` no longer stops responding after four files fail with an HTTP error. Before, the next file waited for a free connection without a limit. (#523)
+
+## [1.31.4] - 2026-11-23
+
+### Fixed
+
+- `cloudsmith mcp start` now percent-encodes each path parameter before it adds the value to the request URL. The MCP server rejects a path parameter that is empty, `.` or `..`, or that contains `/`. A tool argument can no longer send the request to a different API endpoint. The package name of a badge can contain `/`, for example `@scope/name`, but each part must not be empty, `.` or `..`. (#621)
+- `cloudsmith auth` no longer crashes with `ValueError: MAC check failed` when the encrypted keyring file holds a saved token that the keyring key cannot decrypt, for example a token written under another key. The CLI now treats the token as missing and starts a new login, which replaces it.
+- `auth --request-api-key --save-config`, `tokens create --save-config` and `tokens refresh --save-config` now update the `credentials.ini` file that the CLI found, and show its path. Previously they updated `./credentials.ini`. When the file was only in another folder, such as `~/.cloudsmith`, the update failed with "No such file or directory" and the CLI did not write the new key. After a refresh, the previous key had already stopped working. A file in the current directory still takes precedence.
+- `repos create`/`update`, `upstream <format> create`/`update` and `policy deny|license|vulnerability create`/`update` now report a usage error when the config file isn't valid JSON or doesn't hold a JSON object, for example a file with a trailing comma. Previously the command crashed with a `JSONDecodeError` or `AttributeError` traceback.
+- Fixed commands hanging with no output when Cloudsmith throttled the renewal of a stored SAML session. The CLI now waits at most 60 seconds for a throttled renewal, SAML login, or OIDC token exchange, and prints a message before each wait. When the server asks for a longer wait, `cloudsmith auth` starts a new SAML login.
+
+## [1.31.3] - 2026-11-17
+
+### Fixed
+
+- `cloudsmith mcp start` now percent-encodes each path parameter before it adds the value to the request URL. The MCP server rejects a path parameter that is empty, `.` or `..`, or that contains `/`. A tool argument can no longer send the request to a different API endpoint. The package name of a badge can contain `/`, for example `@scope/name`, but each part must not be empty, `.` or `..`. (#621)
+- `cloudsmith auth` now erases what you enter at the 2FA prompt once you submit it, so a password or token pasted there by mistake no longer stays in the terminal. The input is still visible while you type. (#618)
+- The 2FA prompt of `cloudsmith auth` is shorter: `Enter the code from your authenticator app, or press Ctrl+C to cancel:`. When the code is rejected, the CLI now shows `That code was rejected. Please try again.` without the HTTP status code. (#618)
+- `--color`, `-F/--output-format` and `-v/--verbose` given to a group, such as `cloudsmith --color=never list repos` or `cloudsmith -F json list repos`, now apply to its subcommands too. Before, a subcommand used its own default, so the output still had colour, or was not JSON. (#623)
+
+## [1.31.2] - 2026-11-16
+
+### Security
+
+- `cloudsmith auth` now accepts the SAML callback only when it carries a random state that the CLI makes for each login. Before, a web page or a local process could send its own tokens to the callback while you logged in, and the CLI stored them. The CLI now rejects such a callback and continues to wait for the correct one. An idle connection to the callback no longer blocks the login. (#619)
+
+## [1.31.1] - 2026-11-12
+
+### Fixed
+
+- The help of `cloudsmith credential-helper`, `credential-helper install` and `credential-helper uninstall` now lists every helper, including `maven`, `gradle` and `sbt`, and has examples for Maven. The help also explains that Maven, Gradle and sbt have no runtime command of their own. (#610)
+
+## [1.31.0] - 2026-11-11
+
+### Added
+
+- Added `cloudsmith credential-helper install maven`, `install gradle`, and `install sbt`. They set up the Cloudsmith Maven tools, which get repository credentials from `cloudsmith credential-helper generic`. Each command installs the newest release from the public `cloudsmith/maven-tools` repository, for every build of the user. (#520, #594, #595)
+  - `maven` puts the extension in the local repository that Maven reports (`~/.m2/repository` when the command cannot run `mvn`) and adds it to `~/.m2/extensions.xml`, which Maven 3.10 and later read. When `mvn -v` reports an earlier Maven, the command shows a warning. With `--local`, the command adds the extension to `.mvn/extensions.xml` of the Maven project in the current directory instead. With `--mavenrc`, it adds a block to `~/.mavenrc` instead, which the `mvn` and `mvnw` scripts of all Maven versions read. `--mavenrc` does not work on Windows or when the path of the local Maven repository contains a space or a `:`. In these cases the command stops and tells you to use `--local` or Maven 3.10.
+  - `gradle` writes an init script to `init.d` of the Gradle user home that `gradle` reports (`$GRADLE_USER_HOME` or `~/.gradle` when the command cannot run `gradle`), which applies the plugin to every Gradle build.
+  - `sbt` writes a global plugin to the global plugins directory that `sbt` reports (`~/.sbt/1.0/plugins` when the command cannot run `sbt`), which adds the plugin to every sbt 1 build. With `--local`, it writes `project/cloudsmith.sbt` of the sbt project in the current directory instead.
+  - To find these locations, the commands run Maven, Gradle or sbt, which can take a few seconds. The commands show a message while they wait. When Maven, Gradle or sbt reports a relative path for these locations, the command stops, because each build would look in its own directory.
+  - `credential-helper list` checks only the default locations of Gradle and sbt, so a location that `gradle.user.home` or `sbt.global.base` moves shows as not installed.
+  - The commands add to existing files and keep their other content. `uninstall` removes only what `install` added.
+- Added `skills` to `cloudsmith upstream`. Use `cloudsmith upstream skills list`, `create`, `update`, and `delete` to manage AI Skills upstreams. An AI Skills upstream caches skills and plugins from a GitHub repository. (#575)
+- Added `--changelog` to `cloudsmith push skills`. Use it to add release notes to an AI Skills package. The option is available only for the `skills` format. (#564)
+- Added `--compress` to `cloudsmith push skills`. With this option, you can pass a skill folder instead of a `.zip` archive. The CLI compresses the contents of the folder into a `.zip` archive, then uploads it. If you pass a folder without `--compress`, the command fails with a usage error. The archive leaves out files and folders named `.git`, `.env`, `.DS_Store`, or `__MACOSX`, and names that start with `._`. If the folder contains a symbolic link, the command fails with a usage error. The option is available only for the `skills` format. (#564, #599)
+
+### Changed
+
+- After a SAML login, `cloudsmith auth` saves the Workspace to `config.ini`. It writes to the `[profile:NAME]` section of the selected profile, or to `[default]` when you do not select a profile. The CLI writes to the file or directory that `--config-file` gives, or else to your user-level `config.ini`. If the `config.ini` does not exist, the CLI creates it.
+- The credential-helper launchers on Linux and macOS now start with `#!/usr/bin/env sh` instead of `#!/bin/sh`, so they also work on systems that have no `/bin/sh`. (#586)
+- The minimum version of `cloudsmith-api` is now 2.0.43. (#575, #608)
+
+### Deprecated
+
+- The old names of renamed options, environment variables, and `config.ini` keys are deprecated, and version 2.0.0 will remove them. Until then, they work as before, but the CLI prints a warning to stderr, once per run, that names the replacement. For example: ``Warning: `--org` is deprecated and will be removed in version 2.0.0. Use `--workspace` instead.`` `--help` no longer lists the old names, except `cloudsmith auth --help`, which marks `--token`, `--force`, and `--json` as deprecated. (#574)
+
+  | Setting | Deprecated name | Replacement |
+  | -- | -- | -- |
+  | Proxy | `--api-proxy` | `--proxy` |
+  | | `CLOUDSMITH_API_PROXY` | `CLOUDSMITH_PROXY` |
+  | | `api_proxy` config key | `proxy` |
+  | | `--allowed-api-proxy-suffixes`, `CLOUDSMITH_ALLOWED_API_PROXY_SUFFIXES` (hidden) | `--allowed-proxy-suffixes`, `CLOUDSMITH_ALLOWED_PROXY_SUFFIXES` |
+  | SSL verification | `--without-api-ssl-verify`, `-S` | `--without-ssl-verify` |
+  | | `CLOUDSMITH_WITHOUT_API_SSL_VERIFY` | `CLOUDSMITH_SSL_VERIFY=0` |
+  | | `api_ssl_verify` config key | `ssl_verify` |
+  | Workspace | `--org`, `--organization`, `--oidc-org`, `--owner` | `--workspace` |
+  | | `-o` | `-w` |
+  | | `CLOUDSMITH_ORG` | `CLOUDSMITH_WORKSPACE` |
+  | | `org`, `organization`, `oidc_org` config keys | `workspace` |
+  | Pagination | `--show-all` | `--page-all` |
+  | `cloudsmith auth` | `--token`, `--force` | `--request-api-key` |
+  | | `--json` | `--output-format json` |
+
+  - The CLI warns only when an old name changes the result. It does not warn for a config key that the new key in the same section overrides, for an environment variable that the new variable overrides, for an empty value, or for `api_ssl_verify = true`, which is the default.
+  - The credential helpers that Docker, Cargo, pnpm, Terraform, and other tools run (`cloudsmith credential-helper docker`, `cargo`, `pnpm`, `terraform`, and `generic`) do not print the warning. This includes a `~/.terraformrc` block with `--org` that an earlier version of `cloudsmith credential-helper install terraform` wrote. To update the block, run the install again.
+  - `cloudsmith auth --token`, `--force`, and `--json`, and the `cloudsmith login` and `cloudsmith token` commands, now use the same warning format. The warning prefix is now `Warning:` instead of `DEPRECATION WARNING:`. `cloudsmith login` still stops working on November 20, 2026.
+  - When you give an old and a new option on the same command line, such as `--org a --workspace b`, the new option now wins. Previously, the last option won.
+
+### Fixed
+
+- `cloudsmith list dependencies --help` now shows the help for the dependencies list. Before, it showed the help for the entitlements list. (#546)
+- `cloudsmith credential-helper install terraform` now escapes the `terraformrc` args. Previously, a Windows path such as `C:\Users\jo\config.ini` in `--config-file` or `--credentials-file` made Terraform reject the full CLI config file. A `"` in an arg also made Terraform reject the file. A `${` in an arg could change the value that Terraform read. A `}` in an arg made the next install write an incorrect file. To fix a file that an earlier version wrote, run the install command again. (#543)
+- `cloudsmith logout` no longer damages `credentials.ini` when a line follows an empty `api_key`. Previously, the CLI removed the next line that is not blank, for example on the second `logout`. When that line was a section header, such as `[profile:NAME]`, and that section also had a key, each later command failed with `DuplicateOptionError`. `cloudsmith logout` now also clears an `api_key` that uses `:` instead of `=`. The same fix applies when `cloudsmith login`, `cloudsmith tokens create --save-config`, `cloudsmith tokens refresh --save-config`, or `cloudsmith auth --request-api-key --save-config` write the API key. (#533)
+- When `credentials.ini` has no `api_key` in the `[default]` section, `cloudsmith login` and the `--save-config` options now add the API key to that section. If the section does not exist, the CLI creates it. Previously, the CLI showed `UPDATED` but did not save the key. (#533)
+- `cloudsmith credential-helper list` now shows the pnpm hosts in `.npmrc` when the pnpm launcher is missing. Previously, the command showed no hosts, and pnpm still tried to run the missing launcher for those hosts. (#554)
+  - `list` also shows the pnpm hosts that you installed with `--bin-dir`. `cloudsmith credential-helper uninstall pnpm` now removes these `.npmrc` entries, as the Docker and Cargo uninstall commands do.
+- A `[profile:NAME]` section in `config.ini` now keeps the `[default]` values of `telemetry`, `check_for_update`, `ssl_verify`, `api_ssl_verify`, and `ssl_verify_strict` when it does not set them. Previously, a profile that left out one of these keys reset it to `true`, so `--profile`/`-P` turned telemetry and the update check back on, and turned certificate verification back on. A key that no section sets is still `true`. (#597)
+- The CLI now reads `config.ini` and `credentials.ini` as UTF-8. On Windows, a UTF-8 file with characters such as Cyrillic letters caused a `UnicodeDecodeError` in every command. A file in the Windows code page (for example cp1252) still loads. When the CLI changes a file, it keeps the encoding of that file and its UTF-8 byte order mark. The CLI creates new files as UTF-8. (#562)
+- When the CLI cannot decode a `config.ini` or `credentials.ini`, for example a UTF-16 file, the error now gives the file path and tells you to save the file as UTF-8. (#562)
+- `cloudsmith credential-helper list` now shows a helper as not configured when its config file is not valid, and it still lists the other helpers. This applies to a Docker `config.json` with a `credHelpers` value that is not an object, and to a Docker or Terraform config file that is not UTF-8. It also applies to a pnpm `.npmrc` that the CLI cannot read or decode. Previously, the command stopped with an error such as `AttributeError`. (#549)
+- **Breaking:** `cloudsmith login`, `cloudsmith logout`, and `--save-config` on `cloudsmith auth` and `cloudsmith tokens` now set `credentials.ini` to mode `0600`. Only your user can read or change the file and its API key. Previously, the CLI created the file with mode `0660`, so all members of your group could read and change the API key. When the CLI writes an existing `credentials.ini` that you own, it also sets the mode to `0600`. The CLI does not change the mode when it only reads the file. Other users in your group can no longer read a `credentials.ini` that the CLI writes. On Windows, the CLI does not change the access to the file. (#553)
+- `cloudsmith copy`, `move`, and `resync` with `--skip-errors` now ignore an API error, the same as `cloudsmith push`. The CLI prints the error one time, then `Skipping error and moving on.`, and exits with code 0. Previously, the CLI also printed the error a second time as an unexpected error (`Error: ApiException: ...`), sent an error report, and exited with code 1. (#552)
+- The `--skip-errors` help text no longer says "when copying packages" for `move`, `resync`, and `push`. (#552)
+- An empty optional trailing part in an `OWNER/REPO` argument now means that you did not give the part. For example, `cloudsmith repos get myorg/` lists the repositories in `myorg`. Before, it requested a repository with an empty name and printed a row of `None` values. `cloudsmith metrics entitlements myorg/` now works the same as `myorg`, and a `push` target such as `myorg/myrepo/ubuntu/` works the same as `myorg/myrepo/ubuntu`. An empty `OWNER` before a `REPO`, such as `/myrepo`, now gives a usage error. (#550)
+- `cloudsmith credential-helper --help` now shows a correct summary for the `pnpm` helper. Before, it showed a part of the input description. The `pnpm` help also shows the correct output format, and its examples no longer join on one line. The `cargo` help examples no longer join on one line. (#547)
+- `cloudsmith credential-helper install pnpm`, `uninstall pnpm`, and `list` now read and write `.npmrc` as UTF-8, as npm and pnpm do. On Windows, a home directory with characters such as Cyrillic or CJK letters caused a `UnicodeEncodeError`, and UTF-8 text in `.npmrc` was read incorrectly. The CLI keeps bytes that are not UTF-8 unchanged, and it reads a `.npmrc` that starts with a UTF-8 byte order mark. (#555)
+- `cloudsmith mcp start`, `list_tools`, and `list_groups` now show the standard API error when the CLI cannot load the API schema. An API key that is not valid is one cause. The error includes the API detail and a hint, and `-F json` prints the standard JSON error. Previously, the commands printed an `HTTPStatusError` and sent an error report. `cloudsmith mcp start` writes the error to stderr, so the MCP client does not get it on stdout. (#561)
+- When the API or a proxy answers the SAML IdP request with an HTML page or a JSON value that is not an object, `cloudsmith auth` now shows "Failed to authenticate via SAML!" with the reason. Before this fix, the CLI stopped with a `JSONDecodeError` or an `AttributeError`. The 2FA code exchange and the SAML token refresh now also reject a response that is not a JSON object. The 2FA code exchange also rejects a response without an access token. (#559)
+- List commands that return no results now print `Results: 0 <items>`, not `Results: 1-0 (0) of 0 <items> (page: 1/1, ...)`. When the API response has no pagination headers, list commands print only the result count, not `of None`. (#545)
+- An API request no longer waits without a limit when the API host accepts the connection but does not reply. A request now fails when it cannot connect in 30 seconds, or when it gets no data for 90 seconds. The API CDN waits 60 seconds for the API, so the CLI does not stop a slow request before the CDN does. If a request fails, the CLI retries it up to 6 times by default (`--error-retry-max`). A POST request has only the 30-second connection timeout, because a retry after a read timeout can create a second entry. File uploads and downloads do not change. (#538)
+- Every command, including `--help`, no longer stops with `TypeError` or `AttributeError` about `ColorMode` when the installed `click` is older than 8.2. The CLI needs `click` 8.2 or later, but the install of another package can replace it with an older `click`. (#582)
+- `cloudsmith credential-helper install cargo` no longer replaces a `credential-provider` that you set on a Cloudsmith registry in `config.toml`. The install keeps your provider and shows a warning that names the registry. Previously, the install replaced your provider, and `uninstall cargo` then removed it. (#532)
+- `cloudsmith credential-helper uninstall pnpm` now removes the `pnpm-credential-cloudsmith` launcher when the `.npmrc` file does not exist. Previously, it printed `.npmrc file doesn't exist, nothing to do` and did not remove the launcher. The command does not create the `.npmrc` file. (#539)
+- `cloudsmith credential-helper install` and `uninstall` no longer replace a Docker `config.json` or a Cargo `config.toml` that does not parse. Previously, the CLI read such a file as empty and wrote over it, so your settings were lost. Now the command stops with an error that names the file, and it does not write to the file. Correct or remove the file. Then run the command again. (#540)
+- `cloudsmith credential-helper install` and `uninstall` no longer rewrite a config file when they make no change to its data. Previously, the CLI always rewrote a file in a different formatting, such as the tab-indented `config.json` that Docker writes. The command also made a `.bak` copy and reported changes that it did not make. (#540)
+- When the API host name or the proxy host name does not exist, for example because of a typo in `--api-host`, commands now fail immediately. Previously, they retried for approximately 62 seconds without output. The CLI still retries a DNS failure that the operating system reports as temporary. (#542)
+- When the CLI waits before it retries a failed connection or a 5xx response, it now writes `Request failed: retrying in N second(s) ...` to stderr. Previously, it waited without output. (#542)
+- `cloudsmith mcp start` now stops without an error when the MCP client closes the connection while the server writes a reply. Previously, the command stopped with `BrokenPipeError` and exit status 1. (#583)
+- The CLI now exits with status 1 when you interrupt it with Ctrl+C after the reader of its stderr has closed the pipe. Before, the CLI sent an error report and exited with status 120. (#567)
+- `cloudsmith check rates` no longer stops with `TypeError` when the API does not give a value for an interval, limit, remaining count, reset time or throttled status. The command now shows `None` for that value. (#581)
+- `cloudsmith whoami --verbose` now shows a credential from OIDC auto-discovery as `Authentication Method: OIDC Auto-Discovery`, with its source, for example `OIDC via GitHub Actions (org: acme, service: ci-service)`. Since 1.26.0, it showed these credentials as `SAML Token (primary)` with no source. In the JSON output, `auth.active_method` is now `oidc` instead of `sso_token`, and the new `auth.oidc.source` field gives the source. (#521)
+- The source of a cached OIDC token now names the CI vendor, for example `OIDC via GitHub Actions [cached] (org: acme, service: ci-service)`. The OIDC token cache now stores the name of the vendor. A token that an earlier version cached still shows `OIDC [cached]` until it expires. (#521)
+
+## [1.30.1] - 2026-10-28
+
+### Changed
+
+- After a SAML login, `cloudsmith auth` saves the Workspace to `config.ini`. It writes to the `[profile:NAME]` section of the selected profile, or to `[default]` when you do not select a profile. The CLI writes to the file or directory that `--config-file` gives, or else to your user-level `config.ini`. If the `config.ini` does not exist, the CLI creates it. (#517)
+- The standalone binaries and the Docker image now use Python 3.14.10. Earlier Python 3.14 releases still trust the compromised eMudhra CA keys (CVE-2026-115557). (#565)
+- The minimum version of `certifi` is now 2026.10.23. (#565)
+
+### Fixed
+
+- `cloudsmith credential-helper install pnpm` now ends `.npmrc` with a newline. Previously, a line that a shell appended to the file, such as `echo '//host/:_authToken=...' >> ~/.npmrc`, joined the last `tokenHelper` line. This made the `tokenHelper` path incorrect, and npm did not read the appended token. The install now also shows each `tokenHelper` line that it sets and the file that it writes to. To add the newline to an existing `.npmrc`, run the install again. If a line is already joined, split it into two lines before you run the install. If you do not, the install removes the appended token. (#528)
+- OIDC authentication now works when the CLI cannot create its config directory, for example in a CI container with a read-only home directory. Previously, the CLI did not exchange the OIDC token and ran the command without credentials. Now the CLI exchanges the token. If the CLI cannot write the token to the disk cache, it continues without the cache. A malformed entry in the disk cache no longer stops the token exchange. (#531)
+- `cloudsmith vulnerabilities` no longer stops with `IndexError` when a package has no vulnerability scan results. The command now shows the error "The package has no vulnerability scan results." and exits with the status of a 404 error. With `-F json`, it prints this error in the usual JSON error format. (#529)
+- `cloudsmith vulnerabilities` no longer stops with `TypeError` or `AttributeError` when the API returns scan data without a list of scans, a list of results, or a severity. The command counts a result with no severity as `Unknown`. (#529)
+- With `-F json`, list commands now give the correct `meta.pagination.page_results_len`. Earlier versions gave a value that was one less than the number of results on the page. (#524)
+- List commands no longer fail with `ValueError` when the server sends a pagination header that is not an integer, such as `many`. The JSON output then has no `meta.pagination` data. (#524)
+- `cloudsmith credential-helper uninstall docker` no longer creates the Docker `config.json` when the file does not exist. The command also no longer reports that it removed `credHelpers` entries when there is no file. This also applies to `--dry-run`. (#522)
+- Fixed `cloudsmith mcp configure`, `cloudsmith download` and `cloudsmith update` when their output goes to a pipe or a file on Windows. Windows then uses a legacy encoding, such as cp1252, and these commands failed with `UnicodeEncodeError` after they did their work. The CLI now prints only ASCII text in the messages of these commands and in the dry-run message of `cloudsmith credential-helper`. (#525)
+- Fixed `cloudsmith mcp configure` on Windows when a client configuration file contains non-ASCII text. The command read the UTF-8 file with the legacy Windows encoding. It then wrote incorrect characters back to the file, or it failed with `UnicodeDecodeError`. The CLI now reads the file as UTF-8. (#525)
+- When the API returns an error body that is a JSON list, string, number, or `null`, the CLI now shows the HTTP status and the API message. Before this fix, the CLI stopped with `AttributeError: 'list' object has no attribute 'get'`, and `-F json` wrote nothing to stdout. (#526)
+- `--api-headers "Authorization=username:password"` accepts a password that contains a colon. Before, all commands stopped with a `ValueError`. (#527)
+- `--api-headers "Authorization=username"` without a password shows a usage error for `--api-headers`. Before, the CLI showed a traceback. (#527)
+- `--api-headers` with a blocked header, such as `user-agent=x`, or with a value that has no `=`, shows a usage error. Before, the CLI showed a traceback. (#527)
+
+## [1.30.0] - 2026-10-22
+
+### Added
+
+- Added anonymous error reporting. When a command fails with an unexpected error, the CLI sends a report to Cloudsmith through Sentry. Reporting is on by default, also in CI, and the CLI does not print a notice when it sends a report. (#459, #480, #504)
+  - Not reported: usage errors, errors that the API returns, failed TLS certificate checks, a `config.ini` that cannot be parsed, and `Ctrl+C`.
+  - A report contains the exception type and message (and those of any chained exceptions), the stack trace, the command name without its arguments, the CLI version and install method, the operating system, the CPU architecture, and the Python version.
+  - Before the CLI sends a report, it removes API keys, passwords, email addresses, IP addresses, your user and machine names, host names that are not Cloudsmith hosts, and entitlement tokens that appear in URLs, in credential options, or in credential environment variables. It replaces local file paths with placeholders. The error message can still include workspace, repository, and package names.
+  - The CLI never sends environment variables, local variables, or source code.
+  - A failed command waits a maximum of 2 seconds for the report to send.
+  - To turn it off, set `DO_NOT_TRACK` or `CLOUDSMITH_NO_TELEMETRY` to `1`, `true`, or `yes`, or set `telemetry = false` in the `[default]` section or a `[profile:NAME]` section of `config.ini`. Any other value of the environment variables, such as `0` or `false`, leaves reporting on. There is no command-line option.
+  - The CLI now depends on `sentry-sdk` 2.x.
+- Added `--ssl-verify/--without-ssl-verify` (environment variable `CLOUDSMITH_SSL_VERIFY`, config key `ssl_verify`) to control certificate verification for API, SAML, upload, download, MCP, and update connections. Verification stays on by default. `--without-api-ssl-verify` (`-S`), `CLOUDSMITH_WITHOUT_API_SSL_VERIFY`, and the `api_ssl_verify` config key still work. When the old and the new name are both set in the same place, the new one wins. (#499)
+- Added `--ssl-verify-strict/--without-ssl-verify-strict` (environment variable `CLOUDSMITH_SSL_VERIFY_STRICT`, config key `ssl_verify_strict`) to control strict X.509 certificate verification (`VERIFY_X509_STRICT`) for the same connections. To turn it off, use `--without-ssl-verify-strict`, set `CLOUDSMITH_SSL_VERIFY_STRICT=0`, or set `ssl_verify_strict = false` in `config.ini`. Python 3.13 and later turn strict verification on by default, so certificates from TLS-intercepting proxies that lack some extensions fail verification. The standalone binaries use Python 3.14, so this applies to them. With `--without-ssl-verify-strict`, the CLI still verifies the certificate chain and the host name. On Python 3.11 and 3.12, the option has no effect. (#499)
+- Added `--proxy` (environment variable `CLOUDSMITH_PROXY`, config key `proxy`) to set the proxy for all HTTP requests of the CLI: API, SAML, upload, download, MCP, update, credential helper, OIDC, and error report connections. `--api-proxy`, `CLOUDSMITH_API_PROXY`, and `api_proxy` still work. When the old and the new name are both set in the same place, the new one wins. Without a configured proxy, the CLI uses `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`. The hidden `CLOUDSMITH_ALLOWED_PROXY_SUFFIXES` setting replaces `CLOUDSMITH_ALLOWED_API_PROXY_SUFFIXES`, which still works. (#505)
+- Added the connection options, such as `--proxy` and `--without-ssl-verify-strict`, to `cloudsmith update`. The daily background update check now uses the proxy and certificate options of the command that runs it. Commands that make no HTTP requests no longer run the check; the next command that makes requests runs it. `cloudsmith --version` still runs it. (#499, #505)
+
+### Changed
+
+- The minimum version of `requests` is now 2.32.5. (#499)
+- `cloudsmith domains list` and the credential helpers now get the domains from `GET /v2/workspaces/{workspace}/domains/` on the configured API host. This list includes the Cloudsmith-owned hosts, so the CLI no longer has a built-in table of Cloudsmith hostnames. The CLI caches the domains for 7 days, separately for each API host. Use `--refresh` to bypass the cache. (#476)
+- **Breaking:** `cloudsmith domains list` keeps version 1 of its JSON document, but `primary` and `created_at` are now always `null`, because the API does not return them. Previously, the built-in Cloudsmith hosts had `primary` set to `true`. For a workspace, the hosts are in the preference order of the API, so a script that picked hosts by `primary` can use the list order instead. `domain_type` can also be `cloudsmith_api`. (#476)
+- Without a workspace, `cloudsmith domains list` lists the domains that earlier runs cached. If no domains are cached, it gets the domains of the first workspace that the credential is a member of. Without a credential, the list is empty. Previously, it always listed the built-in Cloudsmith hosts. (#476)
+- `cloudsmith credential-helper install` now configures the Cloudsmith-owned hosts that the API lists for the workspace. It falls back to its built-in default host, such as `docker.cloudsmith.io`, when it gets no domains: with `--no-discover` or `--dry-run`, without a workspace or an API key, when the API lists no host for that format, or when the API request fails. (#476)
+- The Terraform credential helper now adds the workspace to the token for every host that the API lists as Cloudsmith-owned. Previously, it did this only for `*.cloudsmith.io` and `*.cloudsmith.com` hosts. (#476)
+- `cloudsmith credential-helper install terraform` now writes `-w <workspace>` into the `terraformrc` args, not `--org`. A block that has `--org` continues to work. The install also writes `--api-host` and `--proxy` when you set them, so the helper gets the domains from that API host through that proxy. Without a workspace, the install tells you how to set one. (#488, #505)
+- **Breaking:** `cloudsmith credential-helper install` and `uninstall` now use `~/.cloudsmith/bin` for the launcher when you do not give `--bin-dir`. Previously, they used the directory of the `cloudsmith` executable if it was writable, and otherwise `~/.local/bin` (`%LOCALAPPDATA%\Cloudsmith\bin` on Windows). Terraform still uses its plugin directory. If `~/.cloudsmith/bin` is not on `PATH`, `install` for docker and cargo shows the command that adds it. `cloudsmith credential-helper list` looks only in `~/.cloudsmith/bin`, so it reports a launcher from an earlier version as not installed. To remove that launcher, run `uninstall` with `--bin-dir` set to its directory. (#482, #491)
+- The hint shown for a `401 - Unauthorized` error when no credential is set no longer suggests `cloudsmith token`. It now suggests `CLOUDSMITH_API_KEY` or `cloudsmith auth`. The `cloudsmith login` messages now say "API key" instead of "API token", and the hint for an expired session says "SAML" instead of "SSO". (#489)
+- Messages, help text, and the README now say SAML instead of SSO for the session and its tokens, for example `The SAML session has expired`. JSON keys and values, such as `"method": "sso"` and the `sso` key of `cloudsmith whoami`, do not change. (#504)
+
+### Deprecated
+
+- `cloudsmith login` and its `cloudsmith token` alias are deprecated, and will stop working on November 20, 2026, when Cloudsmith disables username and password login. See the [Cloudsmith changelog](https://cloudsmith.com/changelog). Until then, both commands work as before, but they print a deprecation warning to stderr before they prompt for credentials. Once the server disables password login (`410 Gone`, or `404` after the endpoint is deleted), they fail with a message that explains how to get an API key instead. Other errors, such as outages or wrong credentials, are reported as before. To replace them, set `CLOUDSMITH_API_KEY` to an API key from the Cloudsmith web app (your user menu, then **Personal API Keys**), or run `cloudsmith auth --workspace <workspace>` to log in with SAML. See [Getting your API key](https://docs.cloudsmith.com/developer-tools/cli#getting-your-api-key). (#489)
+
+### Removed
+
+- **Breaking:** Removed support for the `[domains]` section of `config.ini`. The CLI ignores an existing section without a warning. The section set the table of hosts for a dedicated deployment. Set `api_host` to the deployment's API host instead; that API host supplies the domains. (#476)
+
+### Fixed
+
+- The configured proxy now also applies to the domain lookups of the credential helpers, the background update check, the AWS and Google Cloud OIDC detectors, and error reports. Previously, these connections did not use `--api-proxy`. The Google Cloud metadata server uses plain HTTP, so the CLI connects to it directly. (#505)
+- The configured proxy now takes precedence over the `HTTPS_PROXY` and `HTTP_PROXY` environment variables. Previously, these variables replaced `--api-proxy` for API, upload, and download connections. (#505)
+- The docker, pnpm, cargo, and terraform launchers of the standalone binary now quote the path of the binary correctly. A path with `$` or a backtick no longer breaks the launcher on Linux and macOS. (#492)
+- The `cloudsmith policy vulnerability create` and `update` help examples now use the `on_violation_quarantine` field. Previously, they showed `quarantine_on_violation`. (#501)
+- A failed TLS certificate check now stops the command at once, and the error shows a hint with the cause. For a failed strict X.509 check, the hint gives `--without-ssl-verify-strict` and `CLOUDSMITH_SSL_VERIFY_STRICT=0`. For a certificate from a CA that is not trusted, it gives `REQUESTS_CA_BUNDLE`. Previously, the CLI retried the request for up to 63 seconds with no output, and the error did not say what to do. (#504)
+- When the CLI cannot renew an expired SAML session, the message now includes the error, in `cloudsmith auth`, the credential helpers, and every other command. Previously, every network failure showed the same message, also with `--debug`. (#504)
+- `cloudsmith push` now reports a failed connection to the upload host, and a failed completion of a multi-part upload, as `Failed to upload file!`, the same as other API errors. Previously, it stopped with an unexpected error. (#504)
+- `cloudsmith download` now exits with code 1 when a file does not download. Files without a download URL are skipped and still exit with code 0. Previously, it exited with code 0 even when every file failed. (#504)
+- `cloudsmith tokens create` now shows the error and exits with a non-zero code when the API request fails. Previously, it showed nothing, or only the detail of a `401`, and exited with code 0. With `--save-config`, it no longer stops with an `AttributeError` after JSON output or when you decline to replace an existing token. (#504, #508)
+- `cloudsmith upstream FORMAT create`, `cloudsmith repositories create`, and the `cloudsmith policy` `create` commands now show a usage error when the config file has no `name`. Previously, they stopped with an `AttributeError`. (#504)
+- `cloudsmith credential-helper install cargo` now registers the credential provider when `~/.cargo/config.toml` exists but has no `[registry]` table. Previously, it wrote an empty `[registry]` table and reported success, and the provider was registered only after a second install. (#506)
 
 ## [1.29.0] - 2026-10-15
 
@@ -29,7 +288,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Added Google Cloud (GCP) support to OIDC credential auto-discovery. Install with the `gcp` extra (`pip install cloudsmith-cli[gcp]`) to use an attached service account, a `GOOGLE_APPLICATION_CREDENTIALS` service-account key, or local service-account impersonation via ADC. The CLI requests an ID token with audience `cloudsmith` by default, using IAM `generateIdToken` if the metadata identity endpoint returns 404 (requires `iam.serviceAccounts.getOpenIdToken`). User ADC requires its OAuth client ID as the explicitly configured audience. Unsupported ADC types and installations without the extra are skipped. The detector supports the existing order/disable controls using the id `gcp`.
 - Added `--include-connected` to `cloudsmith list packages`. The flag includes packages from the active connected repositories of the repository. The table output adds an `Origin Repository` column that shows where each package is stored. The JSON output gives this value in `origin_repository`, which is `null` for local packages. Download URLs such as `cdn_url` point at the requesting repository, not the origin repository.
 - Added Buildkite support to OIDC credential auto-discovery. In Buildkite jobs, the CLI requests an ID token from `buildkite-agent` using audience `cloudsmith` by default. The detector supports the existing order/disable controls using the id `buildkite`.
-- Added anonymous error reporting. When a command fails with an unexpected error, the CLI sends a report to Cloudsmith through Sentry. Usage errors and errors that the API returns are not reported. A report contains the exception type, the error message, the stack trace, the command name, the CLI version and install method, the operating system, the CPU architecture, and the Python version. Before the CLI sends a report, it removes API keys, entitlement tokens, passwords, email addresses, IP addresses, file paths, your user and machine names, and host names that are not Cloudsmith hosts. The CLI never sends environment variables, local variables, or source code, and the command name does not include the command arguments. The error message can include workspace, repository, and package names. A failed command waits a maximum of 2 seconds for the report to send. Reporting is on by default, also in CI. To turn it off, set `DO_NOT_TRACK=1` or `CLOUDSMITH_NO_TELEMETRY=1`, or set `telemetry = false` in `config.ini`.
 
 ### Changed
 

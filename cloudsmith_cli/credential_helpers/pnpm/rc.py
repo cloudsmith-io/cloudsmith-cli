@@ -72,6 +72,7 @@ class NPMRC:
         self._failures = 0
         self._modifiable = modifiable
         self._modified = False
+        self._missing_final_newline = False
         self._path: Path = path
         self._lines: list[str | NPMRC.URLEntry] = []
         self._mapping: dict[str, str | None] = {}
@@ -103,9 +104,11 @@ class NPMRC:
         if not self._path.exists():
             self._path.touch()
 
-    def parse(self):
-        with open(self._path) as f:
+    def parse(self) -> None:
+        # surrogateescape writes bytes that are not UTF-8 back to the file unchanged.
+        with open(self._path, encoding="utf-8-sig", errors="surrogateescape") as f:
             for line in f:
+                self._missing_final_newline = not line.endswith("\n")
                 if line.lstrip().startswith("//"):
                     try:
                         entry = NPMRC.URLEntry(line.rstrip("\n"))
@@ -165,20 +168,24 @@ class NPMRC:
         return False
 
     def helped_hosts(self, v: str) -> list[str]:
+        """Return the hosts whose tokenHelper has the file name of *v*, in any directory."""
+        helper_name = Path(v).name
         return [
             line._domain
             for line in self._lines
             if isinstance(line, NPMRC.URLEntry)
             and line._key == "tokenHelper"
-            and line._value == v
+            and line._value is not None
+            and Path(line._value).name == helper_name
         ]
 
-    def write(self):
+    def write(self) -> None:
         if not self._modifiable:
             return
 
-        if not self.modified:
+        if not self.modified and not self._missing_final_newline:
             return
 
-        with open(self._path, "w") as f:
-            f.write("\n".join(self._lines))
+        # A final newline stops a shell append (``>>``) from joining the last line.
+        with open(self._path, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.writelines(line + "\n" for line in self._lines)

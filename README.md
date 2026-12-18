@@ -19,7 +19,7 @@ You can also read our [blog article](https://blog.cloudsmith.io/2017/11/25/autom
 
 ## Changelog
 
-Please see the [changelog](https://github.com/cloudsmith-io/cloudsmith-cli/blob/master/CHANGELOG.md) for the list of changes by version. The current version is displayed in the PyPi badge at the top.
+Please see the [changelog](https://github.com/cloudsmith-io/cloudsmith-cli/blob/master/CHANGELOG.md) for the list of changes by version. The current version is displayed in the PyPi badge at the top. Please see the [versioning policy](https://github.com/cloudsmith-io/cloudsmith-cli/blob/master/VERSIONING.md) for what each type of release can change.
 
 
 ## Features
@@ -47,8 +47,8 @@ The CLI currently supports the following commands (and sub-commands):
   - `entitlements`|`ents`:  List entitlements for a repository.
   - `packages`:             List packages for a repository. (Aliases `repos list`)
   - `repos`:                List repositories for a namespace (owner).
-- `login`|`token`:        Retrieve your API authentication token/key via login.
-- `logout`:               Clear stored authentication credentials and SSO tokens (Keyring, API key from credential file and emit warning when `$CLOUDSMITH_API_KEY` is still set).
+- `login`|`token`:        [DEPRECATED] Retrieve your API authentication token/key via login.
+- `logout`:               Clear stored authentication credentials and SAML tokens (Keyring, API key from credential file and emit warning when `$CLOUDSMITH_API_KEY` is still set).
 - `metadata`:             Manage arbitrary JSON metadata (SBOM, BuildInfo, custom) attached to a package.
   - `add`:                  Attach a new metadata entry to a package.
   - `list`|`ls`:            List metadata entries for a package, or fetch a single entry by slug.
@@ -153,6 +153,20 @@ tar -xzf cloudsmith-<version>-<target>.tar.gz
 Available targets: `linux-x86_64-gnu`, `linux-x86_64-musl`, `linux-aarch64-gnu`, `linux-aarch64-musl`, `macos-arm64`, `macos-x86_64`, and `windows-x86_64` (as a `.zip`).
 
 Standalone binaries include all optional features, including AWS OIDC support.
+
+#### Verifying build provenance
+
+For releases with an `attestation.json` asset, download it alongside the standalone archive, Python wheel or source distribution. Set `FILE` to the downloaded package, `TAG` to its full release tag and `COMMIT` to the independently reviewed 40-character commit SHA. Use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) before extracting or installing the file.
+
+```bash
+gh attestation verify "$FILE" --bundle attestation.json \
+  --repo cloudsmith-io/cloudsmith-cli \
+  --signer-workflow cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml \
+  --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
+  --source-digest "$COMMIT" --signer-digest "$COMMIT"
+```
+
+The release workflow builds the packages, then a separate reusable workflow on a GitHub-hosted runner computes the digests and signs them. The release workflow checks every package against that bundle before staging. The bundle covers the listed files only. Container images have a separate build process.
 
 #### Verifying Linux binaries
 
@@ -312,7 +326,7 @@ Both configuration files use the simple INI format, such as:
 api_key=1234567890abcdef1234567890abcdef
 ```
 
-Additionally, the CLI will store SSO access and refresh tokens in the system keyring
+Additionally, the CLI will store SAML access and refresh tokens in the system keyring
 using the [`keyring`](https://github.com/jaraco/keyring) library.
 
 
@@ -323,9 +337,14 @@ See the [default config](https://raw.githubusercontent.com/cloudsmith-io/cloudsm
 You can specify the following configuration options:
 
 - `api_host`: The API host to connect to.
-- `api_proxy`: The API proxy to connect through.
-- `api_ssl_verify`: Whether or not to use SSL verification for requests.
+- `proxy`: The proxy to connect through for all HTTP requests, including API, SAML, upload, download, MCP, update, credential helper, OIDC, and error report connections. Use `--proxy` or `CLOUDSMITH_PROXY` to set it for one command. The config key `api_proxy`, flag `--api-proxy`, and environment variable `CLOUDSMITH_API_PROXY` still work, but they are deprecated and will be removed in version 2.0.0; the CLI prints a warning when you use them. The new name takes precedence over the old one. Without `proxy`, the CLI uses the `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` environment variables. When `proxy` is set, it takes precedence over them.
+- `ssl_verify`: Whether or not to verify SSL certificates for HTTPS requests, including API, SAML, uploads, downloads, and MCP (default: `true`). Use `CLOUDSMITH_SSL_VERIFY=1` to enable verification or `CLOUDSMITH_SSL_VERIFY=0` / `--without-ssl-verify` to disable it. Disabling verification is dangerous; prefer disabling only strict checks where possible. The config key `api_ssl_verify`, flag `--without-api-ssl-verify` / `-S`, and environment variable `CLOUDSMITH_WITHOUT_API_SSL_VERIFY` still work, but they are deprecated and will be removed in version 2.0.0; the CLI prints a warning when you use them. Command-line settings override environment variables, which override config; within the same source, the new spelling takes precedence.
+- `ssl_verify_strict`: Whether or not to apply strict X.509 certificate verification (`VERIFY_X509_STRICT`, enabled by default on Python 3.13+). Set to `false` (or use `--without-ssl-verify-strict` / `CLOUDSMITH_SSL_VERIFY_STRICT=0`) if a TLS-intercepting proxy issues certificates that fail these checks. `CLOUDSMITH_SSL_VERIFY_STRICT=1` keeps strict verification enabled (the default). Certificates are still verified.
 - `api_user_agent`: The user agent to use for requests.
+- `workspace`: The Cloudsmith Workspace slug. Use `-w`/`--workspace` or `CLOUDSMITH_WORKSPACE` to set it for one command. The config keys `org`, `organization`, and `oidc_org`, the flags `--org`, `--organization`, `--oidc-org`, `--owner`, and `-o`, and the environment variable `CLOUDSMITH_ORG` still work, but they are deprecated and will be removed in version 2.0.0; the CLI prints a warning when you use them.
+- `telemetry`: Set to `false` to turn off error reports and usage telemetry. See [Telemetry](#telemetry).
+
+The CLI prints deprecation warnings to stderr, once per run. It does not print them with `-F json` or `-F pretty_json`, or when `CLOUDSMITH_SUPPRESS_DEPRECATIONS` is `1`, `true`, or `yes`.
 
 ### Credentials (credentials.ini)
 
@@ -344,7 +363,7 @@ You'll need to provide authentication to Cloudsmith for any CLI actions that res
 
 You can authenticate using your organization's SAML provider, if configured, with the `cloudsmith auth` command:
 ```
-cloudsmith auth --owner example
+cloudsmith auth --workspace example
 Beginning authentication for the example org ...
 Your organization's SAML IDP URL is: https://example.com/some-saml-idp
 
@@ -356,36 +375,23 @@ Authentication complete
 The CLI opens the IDP URL in your browser automatically. If it can't (for example in Cygwin or a headless shell), it tells you to open the URL above manually and carries on waiting for the callback. Use `--no-browser` to skip the automatic launch entirely:
 
 ```
-cloudsmith auth --owner example --no-browser
+cloudsmith auth --workspace example --no-browser
 ```
 
 *Note:* The authentication callback is served on `127.0.0.1`, on the first free port between `12400` and `12404`. The browser you open the URL in must run on the same machine as the CLI.
 
 #### Getting Your API Key
 
-You can retrieve your API key using the `cloudsmith login` command:
+Get your API key from the Cloudsmith web app: click your user icon in the top right corner, then click **Personal API Keys**. See [API Key](https://docs.cloudsmith.com/accounts-and-teams/api-key) for more information. If you authenticated with `cloudsmith auth`, you can also use `cloudsmith tokens create` to create an API key.
 
-```
-cloudsmith login
-Login: you@example.com
-Password:
-Repeat for confirmation:
-```
+Give your API key to the CLI in one of these ways:
 
-*Note:* Please ensure you use your email for the 'Login' prompt and not your user slug/identifier.
+- Set the `CLOUDSMITH_API_KEY` environment variable: `export CLOUDSMITH_API_KEY=your_key_here`.
+- Put the key into your `credentials.ini` file.
+- Put the key into your netrc file, as the password of the entry for the API host: `machine api.cloudsmith.io login token password your_key_here`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. If the file has no entry for the API host, the CLI uses the `default` entry. The CLI ignores the `login` value and the entries for other hosts.
+- Pass the key to the CLI with the `-k your_key_here` flag.
 
-The resulting output looks something like:
-
-```
-Retrieving API token for 'you@example.com' ... OK
-Your API token is: 1234567890abcdef1234567890abcdef
-```
-
-Once you have your API key you can then put this into your `credentials.ini`, use it as an environment variable `export CLOUDSMITH_API_KEY=your_key_here` or pass it to the CLI using the `-k your_key_here` flag.
-
-For convenience the CLI will ask you if you want to install the default configuration files, complete with your API key, if they don't already exist. Say 'y' or 'yes' to create the configuration files.
-
-If the configuration files already exist, you'll have to manually put the API key into the configuration files, but the CLI will print out their locations.
+*Note:* The `cloudsmith login` command and its `cloudsmith token` alias are deprecated. They retrieve your API key with your email address and password, and they will stop working on November 20, 2026, when Cloudsmith disables username and password login. See the [Cloudsmith changelog](https://cloudsmith.com/changelog). After that, both commands fail with a message that explains how to get an API key instead.
 
 
 ## Uploading Packages
@@ -579,6 +585,40 @@ To downgrade failures to a warning (the package is still uploaded, and a copy-pa
    [default]
    metadata_failure_mode = warn
    ```
+
+
+## MCP server
+
+Start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`.
+
+## Telemetry
+
+The CLI sends two kinds of data to Cloudsmith, to help us fix errors and improve the CLI:
+
+- **Error reports** (Sentry): when a command fails with an unexpected error, the CLI sends the error and stack trace. It first removes credentials, email and IP addresses, user and machine names, and file paths.
+- **Usage telemetry** (PostHog, EU): after each command, the CLI sends one pseudonymous event. It contains the command name, the names of the options and environment variables that you set, how the command ended and how long it took, and your CLI, Python, and operating system versions. It never contains option or argument values, file names, credentials, or workspace, repository, or package names. The first command that you run in a terminal shows a notice and sends nothing. In CI, in containers, in scripts, or when the CLI cannot write `telemetry.json`, there is no notice, and the first command sends an event. PostHog deletes the events after 12 to 13 months.
+
+The CLI stores a random install ID for usage telemetry. Use `cloudsmith telemetry id` to see it, `cloudsmith telemetry reset` to replace it, and `cloudsmith telemetry status` to see whether usage reporting and error reporting are enabled, disabled, or in log mode, and why. To not store an ID, set `CLOUDSMITH_TELEMETRY_INSTALL_ID=disable`, or `telemetry_install_id = disable` in `config.ini`. The variable wins over the key. Both take `enable` or `disable`, not `log`.
+
+You can control usage reporting and error reporting together, or each one separately. For each kind, the first of these settings that is set decides:
+
+| Order | Usage reporting | Error reporting |
+| -- | -- | -- |
+| 1 | `CLOUDSMITH_TELEMETRY_USAGE_REPORTING` | `CLOUDSMITH_TELEMETRY_ERROR_REPORTING` |
+| 2 | `CLOUDSMITH_TELEMETRY` | `CLOUDSMITH_TELEMETRY` |
+| 3 | `CLOUDSMITH_NO_TELEMETRY=1` (off) | `CLOUDSMITH_NO_TELEMETRY=1` (off) |
+| 4 | `DO_NOT_TRACK=1` (off) | `DO_NOT_TRACK=1` (off) |
+| 5 | `telemetry_usage_reporting` in `config.ini` | `telemetry_error_reporting` in `config.ini` |
+| 6 | `telemetry` in `config.ini` | `telemetry` in `config.ini` |
+
+The variables and keys in this table take `enable`, `disable`, or `log`, except `CLOUDSMITH_NO_TELEMETRY` and `DO_NOT_TRACK`. With `log`, the CLI writes what it would send to stderr, and sends nothing. They also accept `enabled`, `on`, `true`, `yes`, and `1`, or `disabled`, `off`, `false`, `no`, and `0`. If one has any other value, the CLI prints a warning and ignores it. Set the keys in the `[default]` section or a `[profile:NAME]` section of `config.ini`. `CLOUDSMITH_NO_TELEMETRY` and `DO_NOT_TRACK` turn telemetry off only with `1`, `true`, or `yes`; any other value is ignored.
+
+For example:
+
+- To turn off usage reporting but keep error reporting: `CLOUDSMITH_TELEMETRY_USAGE_REPORTING=disable`, or `telemetry_usage_reporting = disable` in `config.ini`.
+- If you set `DO_NOT_TRACK=1` for every tool, you can still set `CLOUDSMITH_TELEMETRY=enable` (or `CLOUDSMITH_TELEMETRY_ERROR_REPORTING=enable`) to send telemetry (or only error reports) from this CLI.
+
+For more information, see [CLI telemetry](https://docs.cloudsmith.com/developer-tools/cli-telemetry).
 
 
 ## Contributing

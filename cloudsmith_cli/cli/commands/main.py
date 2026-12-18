@@ -64,6 +64,7 @@ For issues/contributing: {get_github_website()}
     envvar="CLOUDSMITH_NO_UPDATE_CHECK",
     help="Disable the once-a-day check for a newer version of the CLI.",
 )
+@decorators.keyring_options
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
 @click.pass_context
@@ -72,6 +73,9 @@ def main(ctx, opts, version, no_check_update):
     # pylint: disable=unused-argument
 
     update_check.arm(ctx, opts, no_check_update)
+    proxy_trusted = decorators.resolve_default_proxy(ctx, opts)
+    if ctx.invoked_subcommand is None and proxy_trusted:
+        update_check.start(ctx, opts)
 
     if version:
         print_version(opts)

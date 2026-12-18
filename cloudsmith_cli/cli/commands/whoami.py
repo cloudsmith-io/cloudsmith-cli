@@ -10,8 +10,11 @@ from ..exceptions import handle_api_exceptions
 from .main import main
 
 
-def _get_active_method(api_config):
-    """Inspect API config to determine SSO, API key, or no auth."""
+def _get_active_method(api_config, credential=None):
+    """Inspect the credential and API config to determine OIDC, SAML, API key, or no auth."""
+    # An exchanged OIDC token is sent as a bearer token, like a SAML session.
+    if credential is not None and credential.source_name == "oidc":
+        return "oidc"
     headers = getattr(api_config, "headers", {}) or {}
     if headers.get("Authorization", "").startswith("Bearer "):
         return "sso_token"
@@ -36,8 +39,19 @@ def _get_api_key_source(opts):
     return {"configured": False, "source": None, "source_key": None}
 
 
+def _get_oidc_source(opts):
+    """Return where the OIDC token came from, such as the CI vendor."""
+    credential = getattr(opts, "credential", None)
+    if credential and credential.source_name == "oidc":
+        return {
+            "configured": True,
+            "source": credential.source_detail or credential.source_name,
+        }
+    return {"configured": False, "source": None}
+
+
 def _get_sso_status(api_host, profile=None):
-    """Return SSO token status from the system keyring."""
+    """Return SAML token status from the system keyring."""
     enabled = keyring.should_use_keyring()
     has_tokens = enabled and keyring.has_sso_tokens(api_host, profile=profile)
     refreshed = (
@@ -72,8 +86,11 @@ def _get_verbose_auth_data(opts, api_host, profile=None):
     api_key_info["created"] = utils.fmt_datetime(created) if created else None
 
     return {
-        "active_method": _get_active_method(opts.api_config),
+        "active_method": _get_active_method(
+            opts.api_config, getattr(opts, "credential", None)
+        ),
         "api_key": api_key_info,
+        "oidc": _get_oidc_source(opts),
         "sso": sso_info,
     }
 
@@ -98,7 +115,7 @@ def _print_verbose_text(data):
 
     click.echo()
     if active == "sso_token":
-        click.secho("Authentication Method: SSO Token (primary)", fg="cyan", bold=True)
+        click.secho("Authentication Method: SAML Token (primary)", fg="cyan", bold=True)
         if sso.get("source"):
             click.echo(f"  Source: {sso['source']}")
         if sso.get("last_refreshed"):
@@ -110,14 +127,12 @@ def _print_verbose_text(data):
             click.secho("API Key: Also configured", fg="yellow")
             if ak.get("source"):
                 click.echo(f"  Source: {ak['source']}")
-            click.echo("  Note: SSO token is being used instead")
+            click.echo("  Note: SAML token is being used instead")
+    elif active == "oidc":
+        click.secho("Authentication Method: OIDC Auto-Discovery", fg="cyan", bold=True)
+        click.echo(f"  Source: {auth['oidc']['source']}")
     elif active == "api_key":
-        if ak.get("source_key") == "oidc":
-            click.secho(
-                "Authentication Method: OIDC Auto-Discovery", fg="cyan", bold=True
-            )
-        else:
-            click.secho("Authentication Method: API Key", fg="cyan", bold=True)
+        click.secho("Authentication Method: API Key", fg="cyan", bold=True)
         for label, field in [
             ("Source", "source"),
             ("Token Slug", "slug"),
@@ -132,13 +147,13 @@ def _print_verbose_text(data):
         click.echo()
         if not sso["keyring_enabled"]:
             click.secho(
-                "SSO Status: Keyring disabled (CLOUDSMITH_NO_KEYRING)", fg="yellow"
+                "SAML Status: Keyring disabled (CLOUDSMITH_NO_KEYRING)", fg="yellow"
             )
         elif sso["configured"]:
-            click.secho("SSO Status: Configured (not active)", fg="yellow")
+            click.secho("SAML Status: Configured (not active)", fg="yellow")
             click.echo(f"  Source: {sso['source']}")
         else:
-            click.echo("SSO Status: Not configured")
+            click.echo("SAML Status: Not configured")
             click.echo("  Keyring: Enabled (no tokens stored)")
 
 
