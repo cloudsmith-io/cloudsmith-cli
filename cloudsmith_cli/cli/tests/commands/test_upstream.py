@@ -3,7 +3,7 @@ import json
 import pytest
 
 from ...commands.upstream import UPSTREAM_FORMATS, upstream
-from ..utils import random_str
+from ..utils import eventually, random_str
 
 #: The canonical public upstream for each format. These are already indexed,
 #: so the API validates them quickly, and only skills (GitHub) takes a token. The API
@@ -48,6 +48,27 @@ def assert_succeeded(result):
     assert not result.return_value, result.output
 
 
+def assert_listed_upstream(runner, upstream_format, org_repo, expected_config):
+    """List the upstreams, and assert that only *expected_config* is there.
+
+    Assert that there are no upstreams when *expected_config* is None.
+    """
+    result = runner.invoke(
+        upstream,
+        args=[upstream_format, "ls", org_repo, "-F", "json"],
+        catch_exceptions=False,
+    )
+    assert_succeeded(result)
+    result_data = json.loads(result.output)["data"]
+    if expected_config is None:
+        assert not result_data
+        return None
+    assert len(result_data) == 1
+    assert result_data[0]["name"] == expected_config["name"]
+    assert result_data[0]["upstream_url"] == expected_config["upstream_url"]
+    return result_data[0]
+
+
 @pytest.mark.usefixtures("set_api_key_env_var", "set_api_host_env_var")
 @pytest.mark.integration
 @pytest.mark.parametrize("upstream_format", UPSTREAM_FORMATS)
@@ -78,15 +99,8 @@ def test_upstream_commands(
 
     org_repo = f"{organization}/{tmp_repository['slug']}"
 
-    # Invoke the upstream list command
-    result = runner.invoke(
-        upstream,
-        args=[upstream_format, "ls", org_repo, "-F", "json"],
-        catch_exceptions=False,
-    )
-    assert_succeeded(result)
-    result_data = json.loads(result.output)["data"]
-    assert not result_data  # No upstreams have been created yet
+    # No upstreams have been created yet
+    eventually(lambda: assert_listed_upstream(runner, upstream_format, org_repo, None))
 
     # Create an upstream
     result = runner.invoke(
@@ -107,30 +121,25 @@ def test_upstream_commands(
     assert result_data["upstream_url"] == upstream_config["upstream_url"]
 
     # Invoke the list command again
-    result = runner.invoke(
-        upstream,
-        args=[upstream_format, "ls", org_repo, "-F", "json"],
-        catch_exceptions=False,
+    result_data = eventually(
+        lambda: assert_listed_upstream(
+            runner, upstream_format, org_repo, upstream_config
+        )
     )
-    assert_succeeded(result)
-    result_data = json.loads(result.output)["data"]
-    assert (
-        len(result_data) == 1
-    )  # The list command output should be exactly one upstream
-    result_data = result_data[0]
-    assert result_data["name"] == upstream_config["name"]
-    assert result_data["upstream_url"] == upstream_config["upstream_url"]
 
     # Minimal page-all success (no pagination args besides flag)
-    page_all = runner.invoke(
-        upstream,
-        args=[upstream_format, "ls", org_repo, "--page-all", "-F", "json"],
-        catch_exceptions=False,
-    )
-    assert_succeeded(page_all)
-    page_all_data = json.loads(page_all.output)["data"]
-    assert len(page_all_data) == 1  # Should return the same single upstream
-    assert "Invalid value for '--page-all'" not in page_all.output
+    def assert_page_all_lists_one_upstream():
+        page_all = runner.invoke(
+            upstream,
+            args=[upstream_format, "ls", org_repo, "--page-all", "-F", "json"],
+            catch_exceptions=False,
+        )
+        assert_succeeded(page_all)
+        page_all_data = json.loads(page_all.output)["data"]
+        assert len(page_all_data) == 1  # Should return the same single upstream
+        assert "Invalid value for '--page-all'" not in page_all.output
+
+    eventually(assert_page_all_lists_one_upstream)
 
     # Conflict: page-all with explicit page number
     conflict = runner.invoke(
@@ -177,19 +186,11 @@ def test_upstream_commands(
     assert result_data["upstream_url"] == upstream_config["upstream_url"]
 
     # Invoke the list command again
-    result = runner.invoke(
-        upstream,
-        args=[upstream_format, "ls", org_repo, "-F", "json"],
-        catch_exceptions=False,
+    eventually(
+        lambda: assert_listed_upstream(
+            runner, upstream_format, org_repo, upstream_config
+        )
     )
-    assert_succeeded(result)
-    result_data = json.loads(result.output)["data"]
-    assert (
-        len(result_data) == 1
-    )  # The list command output should be exactly one upstream
-    result_data = result_data[0]
-    assert result_data["name"] == upstream_config["name"]
-    assert result_data["upstream_url"] == upstream_config["upstream_url"]
 
     # Delete an upstream
     result = runner.invoke(
@@ -200,12 +201,5 @@ def test_upstream_commands(
     assert_succeeded(result)
     assert not result.output
 
-    # Invoke the upstream list command yet again
-    result = runner.invoke(
-        upstream,
-        args=[upstream_format, "ls", org_repo, "-F", "json"],
-        catch_exceptions=False,
-    )
-    assert_succeeded(result)
-    result_data = json.loads(result.output)["data"]
-    assert not result_data  # We should have no upstreams at this point
+    # We should have no upstreams at this point
+    eventually(lambda: assert_listed_upstream(runner, upstream_format, org_repo, None))
