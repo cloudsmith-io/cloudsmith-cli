@@ -147,6 +147,9 @@ def test_send_reports_failed_post(monkeypatch):
 def test_send_never_waits_beyond_budget(monkeypatch):
     gate = threading.Event()
     monkeypatch.setenv("CLOUDSMITH_TELEMETRY_POSTHOG_KEY", "phc_test")
+    # A real session takes setup time from the budget. With only 0.05 s more
+    # than MIN_SEND_SECONDS, a slow CI runner then skips the POST (None).
+    monkeypatch.setattr(sender, "_session", lambda *a: object())
     monkeypatch.setattr(sender, "_post", lambda *a: gate.wait(10))
     telemetry_common.WaitBudget.shared().reset(0.3)
     started = time.monotonic()
@@ -158,6 +161,8 @@ def test_send_never_waits_beyond_budget(monkeypatch):
 def test_send_spends_the_shared_budget(monkeypatch):
     gate = threading.Event()
     monkeypatch.setenv("CLOUDSMITH_TELEMETRY_POSTHOG_KEY", "phc_test")
+    # As above: keep session setup from taking the small budget.
+    monkeypatch.setattr(sender, "_session", lambda *a: object())
     monkeypatch.setattr(sender, "_post", lambda *a: gate.wait(10))
     budget = telemetry_common.WaitBudget.shared()
     budget.reset(0.3)
