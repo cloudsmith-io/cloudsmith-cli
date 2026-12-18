@@ -1380,7 +1380,7 @@ def test_print_metadata_retry_hint_emits_copy_paste_command(capsys):
     )
     err = capsys.readouterr().err
     assert "Run this command to attach metadata:" in err
-    assert "cloudsmith metadata add acme/repo/hello-txt-abc" in err
+    assert "cloudsmith package metadata add acme/repo/hello-txt-abc" in err
     assert "--file /tmp/sbom.json" in err
     assert "--source-identity ci@gha" in err
     assert "--content-type application/vnd.cyclonedx+json" in err
@@ -1397,7 +1397,7 @@ def test_print_metadata_retry_hint_omits_default_flags(capsys):
         cli_source_identity=None,
     )
     err = capsys.readouterr().err
-    assert "cloudsmith metadata add acme/repo/hello-txt-abc" in err
+    assert "cloudsmith package metadata add acme/repo/hello-txt-abc" in err
     assert "--file /tmp/sbom.json" in err
     assert "--source-identity" not in err
     assert "--content-type" not in err
