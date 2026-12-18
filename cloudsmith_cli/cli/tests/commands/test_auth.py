@@ -398,6 +398,28 @@ class TestAuthenticateCommand:
         assert "https://status.cloudsmith.com" in result.output
         auth_server.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "args", [[], ["--profile", "default"], ["--profile", "work"]]
+    )
+    def test_host_only_keyring_lookup_falls_back_to_login(
+        self, runner, mock_get_idp_url, mock_auth_server, args
+    ):
+        with (
+            patch("cloudsmith_cli.core.keyring.get_access_token", lambda host: None),
+            patch(
+                "cloudsmith_cli.cli.commands.auth._renew_existing_sso_session",
+                wraps=_renew_existing_sso_session,
+            ),
+        ):
+            result = runner.invoke(
+                main,
+                ["auth", "-w", "acme", "--no-browser", *args],
+                catch_exceptions=False,
+            )
+
+        assert result.exit_code == 0, result.output
+        mock_auth_server.assert_called_once()
+
     def test_throttled_renewal_falls_back_to_browser_login(
         self, runner, mock_get_idp_url, mock_auth_server
     ) -> None:

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- When `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` names a file that does not exist, the CLI now shows an error that names the variable, and explains that the shell does not expand `~` inside quotes. Before, `cloudsmith auth` and other commands stopped with `OSError: Could not find a suitable TLS CA certificate bundle` and sent an error report.
 - When the API host returns an HTML page instead of an API response, the CLI now shows an error and exits with code 1. Examples are a proxy login page, a captive portal, or an `--api-host` that points to a website. Before, commands such as `entitlements list`, `check service`, and `metadata list` stopped with an unexpected error and sent an error report.
 - The `cloudsmith push` progress bar for a single-part upload now shows the real upload progress. Before, it showed 100% long before the upload was complete.
 - A POST request to the API no longer waits without a limit when the API does not reply. A POST or PATCH request now fails after 120 seconds without data. The CLI does not retry a POST or PATCH request after a read timeout or a dropped connection, because the API can have processed it. This also applies to the POST request that uploads a file.
@@ -31,7 +32,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith push` no longer fails with `Failed to upload file! (status: 404 - Not Found)` for a file of 100 MiB or more when the API key is only in the netrc file. (#699)
 - `cloudsmith push` now sends the full file again when it retries an upload after a server error. It also sends the full file again after a 307 or 308 redirect from the upload host. Before, the second request sent an empty body and the upload failed with a read timeout or stopped responding.
 - A `cloudsmith push` upload attempt now times out when the upload host sends or accepts no data for 120 seconds. The CLI retries timed-out PUT requests for multipart uploads. Before, a stalled upload host made the command wait forever. A slow upload that continues to move does not time out.
+- `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
+- `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
 
 ## [1.32.2] - 2026-12-04
 

@@ -41,3 +41,23 @@ jobs:
           path: ${{ steps.attest.outputs.bundle-path }}
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
+      - name: Hash the files and sign the SBOM
+        id: attest-sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          sbom-path: sbom/cloudsmith-cli.cdx.json
+          subject-path: |
+            binaries/*/*.tar.gz
+            binaries/*/*.zip
+            python/*.whl
+            python/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-attestation
+          path: ${{ steps.attest-sbom.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 14
