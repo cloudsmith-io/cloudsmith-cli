@@ -5,7 +5,11 @@ import requests
 from urllib3.exceptions import MaxRetryError
 
 from ...core.api.exceptions import ApiException
-from ...core.session import RetryAfterLimitError
+from ...core.session import (
+    CABundleNotFoundError,
+    RetryAfterLimitError,
+    create_requests_session,
+)
 from ..saml import exchange_2fa_token, get_idp_url, refresh_access_token
 
 
@@ -370,4 +374,26 @@ class TestSaml:
         assert (exc_info.value.status, exc_info.value.detail) == (
             0,
             "ConnectionError\nFailed to resolve 'example.com'",
+        )
+
+    def test_missing_ca_bundle_raises_a_status_0_api_error(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        path = str(tmp_path / "missing.pem")
+        monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", path)
+
+        with pytest.raises(ApiException) as exc_info:
+            get_idp_url(
+                "https://api.example.com",
+                "acme",
+                create_requests_session(retries=0),
+                "http://localhost",
+            )
+
+        assert (exc_info.value.status, exc_info.value.detail) == (
+            0,
+            f"{CABundleNotFoundError.__name__}\nThe CA bundle {path} does not "
+            "exist. The REQUESTS_CA_BUNDLE environment variable sets it; fix or "
+            "unset it.",
         )

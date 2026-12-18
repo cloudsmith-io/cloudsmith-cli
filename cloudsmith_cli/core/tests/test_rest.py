@@ -11,6 +11,7 @@ import urllib3
 from cloudsmith_api.rest import ApiException
 from urllib3.exceptions import MaxRetryError, NameResolutionError, ProxyError, SSLError
 
+from .. import telemetry
 from ..api.init import initialise_api
 from ..rest import (
     NON_IDEMPOTENT_READ_TIMEOUT_SECONDS,
@@ -18,7 +19,7 @@ from ..rest import (
     REQUEST_TIMEOUT_SECONDS,
     RestClient,
 )
-from ..session import create_requests_session
+from ..session import CABundleNotFoundError, create_requests_session
 
 
 @pytest.fixture(autouse=True)
@@ -335,6 +336,54 @@ class TestCreateRequestsSession:
             "https://api.example.com/", {}, None, None, None
         )
         assert settings["proxies"]["https"] == "http://proxy.example.com:3128"
+
+
+class TestMissingCABundle:
+    """A CA bundle path that does not exist is a user error, not a CLI bug."""
+
+    URL = "https://api.example.com/v1/user/self/"
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch):
+        initialise_api()
+        for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            monkeypatch.delenv(name, raising=False)
+
+    @pytest.mark.parametrize("envvar", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
+    def test_names_the_environment_variable(self, monkeypatch, tmp_path, envvar):
+        path = str(tmp_path / "missing.pem")
+        monkeypatch.setenv(envvar, path)
+
+        with pytest.raises(CABundleNotFoundError) as exc_info:
+            create_requests_session().get(self.URL, timeout=5)
+
+        assert str(exc_info.value) == (
+            f"The CA bundle {path} does not exist. "
+            f"The {envvar} environment variable sets it; fix or unset it."
+        )
+        assert isinstance(exc_info.value, requests.RequestException)
+        assert telemetry.is_reportable(exc_info.value) is False
+
+    def test_explains_an_unexpanded_tilde(self, monkeypatch):
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", "~/no-such-dir/ca.pem")
+
+        with pytest.raises(CABundleNotFoundError) as exc_info:
+            create_requests_session().get(self.URL, timeout=5)
+
+        assert str(exc_info.value).endswith(
+            "The shell does not expand ~ inside quotes, so use the full path."
+        )
+
+    def test_a_missing_built_in_bundle_is_still_reported(self, monkeypatch):
+        monkeypatch.setattr(
+            requests.adapters, "DEFAULT_CA_BUNDLE_PATH", "/no/such/certifi.pem"
+        )
+
+        with pytest.raises(OSError) as exc_info:
+            create_requests_session().get(self.URL, timeout=5)
+
+        assert not isinstance(exc_info.value, CABundleNotFoundError)
+        assert telemetry.is_reportable(exc_info.value) is True
 
 
 class TestSSLVerifyStrict:
