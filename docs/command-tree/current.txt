@@ -1,0 +1,1244 @@
+cloudsmith
+├── authenticate (auth)  -> auth login
+│   ├── · --force, -f
+│   ├── · --json
+│   ├── · --no-browser
+│   ├── · --request-api-key
+│   ├── · --save-config
+│   └── · --token, -t
+├── check
+│   ├── rates (limits)  -> doctor
+│   └── service  -> doctor
+├── copy (cp)  -> package copy
+│   ├── · <DESTINATION>
+│   ├── · <OWNER_REPO_PACKAGE>
+│   ├── · --no-wait-for-sync, -W
+│   ├── · --skip-errors, -s
+│   ├── · --sync-attempts INTEGER
+│   └── · --wait-interval, -I FLOAT
+├── credential-helper
+│   ├── cargo  (unchanged)
+│   │   └── · <PROVIDER_ARGS> ...
+│   ├── docker  (unchanged)
+│   │   └── · <OPERATION>
+│   ├── generic  (unchanged)
+│   ├── install  (unchanged)
+│   │   ├── · <HELPER>
+│   │   ├── · --bin-dir TEXT
+│   │   ├── · --domain TEXT
+│   │   ├── · --dry-run
+│   │   ├── · --local
+│   │   ├── · --mavenrc
+│   │   ├── · --no-discover
+│   │   ├── · --refresh
+│   │   └── · --repository, --repo, -r TEXT
+│   ├── list  (unchanged)
+│   ├── pnpm  (unchanged)
+│   │   └── · <REPO>
+│   ├── terraform  (unchanged)
+│   │   ├── · <PARAMS> ...
+│   │   └── · --repository, --repo, -r TEXT
+│   └── uninstall  (unchanged)
+│       ├── · <HELPER>
+│       ├── · --bin-dir TEXT
+│       ├── · --dry-run
+│       └── · --local
+├── delete (rm)  -> package delete
+│   ├── · <OWNER_REPO_PACKAGE>
+│   └── · --yes, -y
+├── dependencies (deps)  -> package dependency list
+│   └── · <OWNER_REPO_PACKAGE>
+├── docs  (unchanged)
+├── domains (domain)
+│   └── list (ls)  -> workspace domain list
+│       ├── · --domain-type TEXT
+│       ├── · --format TEXT
+│       ├── · --page, -p INTEGER
+│       ├── · --page-all
+│       ├── · --page-size, -l INTEGER OR *
+│       ├── · --refresh
+│       └── · --repository, --repo TEXT
+├── download  -> package download
+│   ├── · <NAME>
+│   ├── · <OWNER_REPO>
+│   ├── · --all-files
+│   ├── · --arch TEXT
+│   ├── · --download-all
+│   ├── · --dry-run
+│   ├── · --filename TEXT
+│   ├── · --format TEXT
+│   ├── · --no-overwrite, --overwrite
+│   ├── · --os TEXT
+│   ├── · --outfile PATH
+│   ├── · --tag TEXT
+│   ├── · --version TEXT
+│   └── · --yes, -y
+├── entitlements (ents)
+│   ├── create (new)  -> entitlement-token create
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --name TEXT
+│   │   ├── · --show-tokens
+│   │   └── · --token TEXT
+│   ├── delete (rm)  -> entitlement-token delete
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   └── · --yes, -y
+│   ├── list (ls)  -> entitlement-token list
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   └── · --show-tokens
+│   ├── refresh  -> entitlement-token rotate
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   ├── · --show-tokens
+│   │   └── · --yes, -y
+│   ├── restrict  -> entitlement-token update
+│   │   ├── · <OWNER_REPO_IDENTIFIER>
+│   │   ├── · --limit-bandwidth INTEGER
+│   │   ├── · --limit-bandwidth-unit TEXT
+│   │   ├── · --limit-date-range-from TEXT
+│   │   ├── · --limit-date-range-to TEXT
+│   │   ├── · --limit-num-clients INTEGER
+│   │   ├── · --limit-num-downloads INTEGER
+│   │   ├── · --limit-package-query TEXT
+│   │   ├── · --limit-path-query TEXT
+│   │   └── · --refresh-token TEXT
+│   ├── sync  -> entitlement-token replace
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <SOURCE>
+│   │   ├── · --show-tokens
+│   │   └── · --yes, -y
+│   └── update (set)  -> entitlement-token update
+│       ├── · <OWNER_REPO_IDENTIFIER>
+│       ├── · --name TEXT
+│       ├── · --show-tokens
+│       └── · --token TEXT
+├── help  (unchanged)
+├── list (ls)
+│   ├── dependencies (deps)  -> package dependency list
+│   │   └── · <OWNER_REPO_PACKAGE>
+│   ├── distros  -> distribution list
+│   │   └── · <PACKAGE_FORMAT>
+│   ├── entitlements (ents)  -> entitlement-token list
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   └── · --show-tokens
+│   ├── packages (pkgs)  -> package list
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --include-connected
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   ├── · --query, -q TEXT
+│   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
+│   └── repos  -> repository list
+│       ├── · <OWNER_REPO>
+│       ├── · --page, -p INTEGER
+│       ├── · --page-all
+│       └── · --page-size, -l INTEGER OR *
+├── login (token)  -> auth login
+│   ├── · --login, -l TEXT
+│   └── · --password, -p TEXT
+├── logout  -> auth logout
+│   ├── · --config-only
+│   ├── · --dry-run
+│   └── · --keyring-only
+├── mcp
+│   ├── configure  (unchanged)
+│   │   ├── · --client claude|claude-code|cursor|vscode|gemini-cli
+│   │   └── · --global, --local
+│   ├── list_groups  (unchanged)
+│   │   ├── · --all-tools, -a
+│   │   └── · --allow-destructive-tools, -D
+│   ├── list_tools  (unchanged)
+│   │   ├── · --all-tools, -a
+│   │   └── · --allow-destructive-tools, -D
+│   └── start  (unchanged)
+│       ├── · --all-tools, -a
+│       └── · --allow-destructive-tools, -D
+├── metadata
+│   ├── add  -> package metadata add
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --content TEXT
+│   │   ├── · --content-type TEXT
+│   │   ├── · --file FILE
+│   │   └── · --source-identity TEXT
+│   ├── list (ls)  -> package metadata list
+│   │   ├── · <METADATA_SLUG_PERM>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --classification TEXT
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   ├── · --page-size, -l INTEGER OR *
+│   │   └── · --source-kind TEXT
+│   ├── remove (rm)  -> package metadata remove
+│   │   ├── · <METADATA_SLUG_PERM>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · --yes, -y
+│   └── update  -> package metadata update
+│       ├── · <METADATA_SLUG_PERM>
+│       ├── · <OWNER_REPO_PACKAGE>
+│       ├── · --content TEXT
+│       ├── · --file FILE
+│       └── · --source-identity TEXT
+├── metrics
+│   ├── entitlements (ents, tokens)  -> entitlement-token metric list
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --finish TEXT
+│   │   ├── · --start TEXT
+│   │   └── · --tokens TEXT
+│   └── packages (pkgs)  -> package metric list
+│       ├── · <OWNER_REPO>
+│       ├── · --finish TEXT
+│       ├── · --packages TEXT
+│       └── · --start TEXT
+├── move (mv, promote)  -> package move
+│   ├── · <DESTINATION>
+│   ├── · <OWNER_REPO_PACKAGE>
+│   ├── · --no-wait-for-sync, -W
+│   ├── · --skip-errors, -s
+│   ├── · --sync-attempts INTEGER
+│   ├── · --wait-interval, -I FLOAT
+│   └── · --yes, -y
+├── policy
+│   ├── deny
+│   │   ├── create (new)  (unchanged)
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   ├── delete (rm)  (unchanged)
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   ├── · <OWNER>
+│   │   │   └── · --yes, -y
+│   │   ├── get  -> policy deny view
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   └── · <OWNER>
+│   │   ├── list (ls)  (unchanged)
+│   │   │   ├── · <OWNER>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update (set)  (unchanged)
+│   │       ├── · <IDENTIFIER>
+│   │       ├── · <OWNER>
+│   │       └── · <POLICY_CONFIG_FILE>
+│   ├── license
+│   │   ├── create (new)  (unchanged)
+│   │   │   ├── · <OWNER>
+│   │   │   └── · <POLICY_CONFIG_FILE>
+│   │   ├── delete (rm)  (unchanged)
+│   │   │   ├── · <IDENTIFIER>
+│   │   │   ├── · <OWNER>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  (unchanged)
+│   │   │   ├── · <OWNER>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  (unchanged)
+│   │       ├── · <IDENTIFIER>
+│   │       ├── · <OWNER>
+│   │       └── · <POLICY_CONFIG_FILE>
+│   └── vulnerability
+│       ├── create (new)  (unchanged)
+│       │   ├── · <OWNER>
+│       │   └── · <POLICY_CONFIG_FILE>
+│       ├── delete (rm)  (unchanged)
+│       │   ├── · <IDENTIFIER>
+│       │   ├── · <OWNER>
+│       │   └── · --yes, -y
+│       ├── list (ls)  (unchanged)
+│       │   ├── · <OWNER>
+│       │   ├── · --page, -p INTEGER
+│       │   ├── · --page-all
+│       │   └── · --page-size, -l INTEGER OR *
+│       └── update  (unchanged)
+│           ├── · <IDENTIFIER>
+│           ├── · <OWNER>
+│           └── · <POLICY_CONFIG_FILE>
+├── push (upload, deploy)
+│   ├── alpine  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── cargo  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── cocoapods  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── composer  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── conan  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --conan-channel TEXT
+│   │   ├── · --conan-prefix TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --info-file FILE
+│   │   ├── · --manifest-file FILE
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-file FILE
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── conda  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── cran  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --architecture TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --r-version TEXT
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── dart  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── deb  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --changes-file FILE
+│   │   ├── · --component TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --dsc-file FILE
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sources-file FILE
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── docker  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── generic  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --filepath TEXT
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── go  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── helm  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --provenance-file FILE
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── hex  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── huggingface  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── luarocks  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── maven  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --artifact-id TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --extra-files TEXT
+│   │   ├── · --group-id TEXT
+│   │   ├── · --ivy-file FILE
+│   │   ├── · --javadoc-file FILE
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --packaging TEXT
+│   │   ├── · --pom-file FILE
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --sbt-version TEXT
+│   │   ├── · --scala-version TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sources-file FILE
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --tests-file FILE
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── mcp  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── nix  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --narinfo-file FILE
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── npm  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --npm-dist-tag TEXT
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── nuget  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --symbols-file FILE
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── p2  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── python  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── raw  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --content-type TEXT
+│   │   ├── · --description TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --summary TEXT
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── rpm  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── ruby  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── skills  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --changelog TEXT
+│   │   ├── · --compress
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── swift  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --author-name TEXT
+│   │   ├── · --author-org TEXT
+│   │   ├── · --dry-run, -n
+│   │   ├── · --license-url TEXT
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --readme-url TEXT
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --repository-url TEXT
+│   │   ├── · --scope TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── terraform  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   ├── vagrant  -> package upload
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · <PACKAGE_FILE>
+│   │   ├── · --dry-run, -n
+│   │   ├── · --metadata-content TEXT
+│   │   ├── · --metadata-content-file FILE
+│   │   ├── · --metadata-content-type TEXT
+│   │   ├── · --metadata-source-identity TEXT
+│   │   ├── · --name TEXT
+│   │   ├── · --no-republish, --republish
+│   │   ├── · --no-wait-for-sync, -W
+│   │   ├── · --on-metadata-failure error|warn
+│   │   ├── · --provider TEXT
+│   │   ├── · --release-notes TEXT
+│   │   ├── · --skip-errors, -s
+│   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --tags TEXT
+│   │   ├── · --version TEXT
+│   │   └── · --wait-interval, -I FLOAT
+│   └── vsx  -> package upload
+│       ├── · <OWNER_REPO>
+│       ├── · <PACKAGE_FILE>
+│       ├── · --dry-run, -n
+│       ├── · --metadata-content TEXT
+│       ├── · --metadata-content-file FILE
+│       ├── · --metadata-content-type TEXT
+│       ├── · --metadata-source-identity TEXT
+│       ├── · --no-republish, --republish
+│       ├── · --no-wait-for-sync, -W
+│       ├── · --on-metadata-failure error|warn
+│       ├── · --release-notes TEXT
+│       ├── · --skip-errors, -s
+│       ├── · --sync-attempts INTEGER
+│       ├── · --tags TEXT
+│       └── · --wait-interval, -I FLOAT
+├── quarantine (block)
+│   ├── add  -> package quarantine
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   └── · --page-size, -l INTEGER OR *
+│   └── remove (rm, restore)  -> package unquarantine
+│       ├── · <OWNER_REPO_PACKAGE>
+│       ├── · --page, -p INTEGER
+│       ├── · --page-all
+│       └── · --page-size, -l INTEGER OR *
+├── quota
+│   ├── history  -> workspace quota view
+│   │   ├── · <OWNER>
+│   │   └── · --oss, -oss
+│   └── limits  -> workspace quota view
+│       ├── · <OWNER>
+│       └── · --oss, -oss
+├── repositories (repos)
+│   ├── create (new)  -> repository create
+│   │   ├── · <OWNER>
+│   │   └── · <REPO_CONFIG_FILE>
+│   ├── delete (rm)  -> repository delete
+│   │   ├── · <OWNER_REPO>
+│   │   └── · --yes, -y
+│   ├── get (list, ls)  -> repository list
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --page, -p INTEGER
+│   │   ├── · --page-all
+│   │   └── · --page-size, -l INTEGER OR *
+│   ├── gpg
+│   │   ├── get (list, ls)  -> repository signing-key view
+│   │   │   └── · <OWNER_REPO>
+│   │   ├── regenerate (regen)  -> repository signing-key regenerate
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --dry-run, -n
+│   │   │   └── · --yes, -y
+│   │   └── upload (set)  -> repository signing-key update
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --dry-run, -n
+│   │       ├── · --passphrase-file FILENAME
+│   │       └── · --private-key-file FILENAME
+│   ├── privileges (privilege)
+│   │   ├── list (ls, get)  -> repository privilege list
+│   │   │   └── · <OWNER_REPO>
+│   │   ├── replace  -> repository privilege update
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · <PRIVILEGES_FILE>
+│   │   │   └── · --yes, -y
+│   │   ├── revoke  -> repository privilege remove
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --service TEXT
+│   │   │   ├── · --team TEXT
+│   │   │   ├── · --user TEXT
+│   │   │   └── · --yes, -y
+│   │   └── set  -> repository privilege add
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --privilege read|write|admin
+│   │       ├── · --service TEXT
+│   │       ├── · --team TEXT
+│   │       ├── · --user TEXT
+│   │       └── · --yes, -y
+│   └── update  -> repository update
+│       ├── · <OWNER_REPO>
+│       └── · <REPO_CONFIG_FILE>
+├── resync  -> package resynchronize
+│   ├── · <OWNER_REPO_PACKAGE>
+│   ├── · --no-wait-for-sync, -W
+│   ├── · --skip-errors, -s
+│   ├── · --sync-attempts INTEGER
+│   └── · --wait-interval, -I FLOAT
+├── status  -> package view
+│   └── · <OWNER_REPO_PACKAGE>
+├── tags (tag)
+│   ├── add  -> package tag add
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   ├── · <TAGS>
+│   │   └── · --immutable
+│   ├── clear  -> package tag remove
+│   │   └── · <OWNER_REPO_PACKAGE>
+│   ├── list (ls)  -> package tag list
+│   │   └── · <OWNER_REPO_PACKAGE>
+│   ├── remove (rm)  -> package tag remove
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · <TAGS>
+│   └── replace  -> package tag update
+│       ├── · <OWNER_REPO_PACKAGE>
+│       ├── · <TAGS>
+│       └── · --immutable
+├── telemetry
+│   ├── id  (unchanged)
+│   ├── reset  (unchanged)
+│   └── status  (unchanged)
+├── tokens
+│   ├── create  -> api-key create
+│   │   ├── · --force, -f
+│   │   └── · --save-config
+│   ├── list (ls)  -> api-key list
+│   └── refresh  -> api-key rotate
+│       ├── · <TOKEN_SLUG>
+│       ├── · --force, -f
+│       └── · --save-config
+├── update (upgrade)  (unchanged)
+│   └── · --yes, -y
+├── upstream
+│   ├── alpine
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── cargo
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── conda
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── cran
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── dart
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── deb
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── docker
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── generic
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── go
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── helm
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── hex
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── huggingface
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── maven
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── nix
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── npm
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── nuget
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── python
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── rpm
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── ruby
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   ├── skills
+│   │   ├── create (new)  -> repository upstream create
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   └── · <UPSTREAM_CONFIG_FILE>
+│   │   ├── delete (rm)  -> repository upstream delete
+│   │   │   ├── · <OWNER_REPO_SLUG_PERM>
+│   │   │   └── · --yes, -y
+│   │   ├── list (ls)  -> repository upstream list
+│   │   │   ├── · <OWNER_REPO>
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   └── · --page-size, -l INTEGER OR *
+│   │   └── update  -> repository upstream update
+│   │       ├── · <OWNER_REPO_SLUG_PERM>
+│   │       └── · <UPSTREAM_CONFIG_FILE>
+│   └── swift
+│       ├── create (new)  -> repository upstream create
+│       │   ├── · <OWNER_REPO>
+│       │   └── · <UPSTREAM_CONFIG_FILE>
+│       ├── delete (rm)  -> repository upstream delete
+│       │   ├── · <OWNER_REPO_SLUG_PERM>
+│       │   └── · --yes, -y
+│       ├── list (ls)  -> repository upstream list
+│       │   ├── · <OWNER_REPO>
+│       │   ├── · --page, -p INTEGER
+│       │   ├── · --page-all
+│       │   └── · --page-size, -l INTEGER OR *
+│       └── update  -> repository upstream update
+│           ├── · <OWNER_REPO_SLUG_PERM>
+│           └── · <UPSTREAM_CONFIG_FILE>
+├── vulnerabilities  -> package vulnerability list
+│   ├── · <OWNER_REPO_PACKAGE>
+│   ├── · --non-fixable, --fixable
+│   ├── · --severity TEXT
+│   └── · --show-assessment, -A
+└── whoami  -> auth status
+
+43 groups, 202 commands, 119 aliases, 991 options and arguments
+deprecated paths that run another command: 0
+commands with no target in tree.yaml (-> ?): 0
+Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
+24 global options hidden (--global-options to show):
+  --api-headers --api-host --api-key --api-user-agent --color --config-file --credentials-file --debug --error-retry-backoff --error-retry-codes --error-retry-max --oidc-audience --oidc-detector-order --oidc-discovery-disabled --oidc-service-slug --output-format --profile --proxy --rate-limit-warning --verbose --without-rate-limit --without-ssl-verify --without-ssl-verify-strict --workspace
