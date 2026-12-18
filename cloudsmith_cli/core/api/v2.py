@@ -15,18 +15,19 @@ from .exceptions import ApiException, catch_raise_api_exception
 class V2Client:
     """Small client for v2 endpoints not yet present in cloudsmith_api."""
 
-    def __init__(self, credential):
-        self.config = cloudsmith_api.Configuration()
+    def __init__(self, credential, *, config=None):
+        self.config = config if config is not None else cloudsmith_api.Configuration()
         self.credential = credential
         self.rest_client = RestClient(
+            config=self.config,
             error_retry_cb=getattr(self.config, "error_retry_cb", None),
             respect_retry_after_header=getattr(self.config, "rate_limit", True),
         )
 
 
-def get_client(credential: CredentialResult | None):
+def get_client(credential: CredentialResult | None, *, config=None):
     """Get a v2 API client for the configured host and the resolved credential."""
-    return V2Client(credential)
+    return V2Client(credential, config=config)
 
 
 def _build_url(config, *parts):

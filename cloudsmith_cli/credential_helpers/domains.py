@@ -16,11 +16,15 @@ records as sent; bump ``CACHE_FORMAT_VERSION`` when that shape changes.
 import hashlib
 import json
 import logging
+import os
+import stat
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlparse
 
 from ..cli.config import get_default_config_path
@@ -32,7 +36,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 
-CACHE_FORMAT_VERSION = 3
+# Each verified snapshot has an ID for revocations recorded in the ordinary file.
+CACHE_FORMAT_VERSION = 10
 
 NATIVE_TYPE_PREFIX = "NATIVE_"
 
@@ -136,13 +141,14 @@ def domain_from_payload(raw: dict, workspace: str) -> WorkspaceDomain | None:
     """Build a WorkspaceDomain from one v2 API record, or None to skip it."""
     classified = _classify(raw.get("domain_type"))
     scope = _scope(raw.get("domain_scope"))
-    if classified is None or scope is None or not raw.get("domain_name"):
-        logger.debug("Skipping domain record %r", raw)
+    host = raw.get("domain_name")
+    if classified is None or scope is None or not isinstance(host, str) or not host:
+        logger.debug("Skipping invalid or unsupported domain record")
         return None
 
     domain_type, backend_kind = classified
     return WorkspaceDomain(
-        host=raw["domain_name"],
+        host=host,
         domain_type=domain_type,
         backend_kind=backend_kind,
         scope=scope,
@@ -185,32 +191,112 @@ def _cache_dir_name(api_host: str | None) -> str:
     return f"{_safe_name(urlparse(api_base).hostname or 'default')}-{digest}"
 
 
-def get_cache_dir(api_host: str | None = None) -> Path:
-    """
-    Get the domain cache directory for an API host, creating it where possible.
-
-    ``None`` names the SDK's default API host. A directory that cannot be
-    created is not an error: every read path then resolves to a miss, and
-    :func:`write_cache` already degrades on ``OSError``.
-    """
-    cache_dir = (
-        Path(get_default_config_path()) / "domains_cache" / _cache_dir_name(api_host)
-    )
+def _safe_cache_dir(path: Path, *, create: bool = False) -> bool:
+    """Check each ancestor before descending, including the config directory."""
     try:
-        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    except OSError as exc:
-        logger.debug("Could not create cache directory %s: %s", cache_dir, exc)
+        path = path.absolute()
+        if os.name == "nt":
+            from . import _windows_cache
+
+            if path.drive.startswith("\\"):
+                return False
+        for directory in (*reversed(path.parents), path):
+            try:
+                info = directory.lstat()
+            except FileNotFoundError:
+                if not create:
+                    return False
+                directory.mkdir(mode=0o700, exist_ok=True)
+                info = directory.lstat()
+            if os.name == "nt":
+                if (
+                    not stat.S_ISDIR(info.st_mode)
+                    or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not _windows_cache.is_safe(directory, ancestor=directory != path)
+                ):
+                    return False
+                continue
+            # macOS places temporary user directories under /var and /tmp,
+            # both root-owned links into /private.
+            if (
+                sys.platform == "darwin"
+                and directory in (Path("/var"), Path("/tmp"))
+                and info.st_uid == 0
+                and stat.S_ISLNK(info.st_mode)
+            ):
+                resolved = directory.resolve(strict=True) / path.relative_to(directory)
+                return _safe_cache_dir(resolved, create=create)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()):
+                return False
+            if sys.platform == "darwin":
+                from . import _macos_cache
+
+                if not _macos_cache.is_safe(directory):
+                    return False
+            # A sticky system temp directory protects its owned children.
+            if info.st_mode & 0o022 and not (
+                info.st_uid == 0 and info.st_mode & stat.S_ISVTX and directory != path
+            ):
+                return False
+        return True
+    except (ImportError, OSError, RuntimeError) as exc:
+        logger.debug("Cannot use domain cache directory %s: %s", path, exc)
+        return False
+
+
+def _safe_cache_file(path: Path, *, allow_missing: bool = False) -> bool:
+    """Reject links, special files and entries another user can replace or edit."""
+    if not _safe_cache_dir(path.parent):
+        return False
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return allow_missing
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    if os.name == "nt":
+        from . import _windows_cache
+
+        return (
+            not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and _windows_cache.is_safe(path)
+        )
+    if sys.platform == "darwin":
+        from . import _macos_cache
+
+        if not _macos_cache.is_safe(path):
+            return False
+    return info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
+def get_cache_dir(api_host: str | None = None) -> Path:
+    """Get the API host's cache directory, creating it privately where possible."""
+    cache_dir = (
+        Path(get_default_config_path())
+        / "domains_cache"
+        / f"v{CACHE_FORMAT_VERSION}"
+        / _cache_dir_name(api_host)
+    )
+    _safe_cache_dir(cache_dir, create=True)
     return cache_dir
 
 
-def get_cache_path(workspace: str, api_host: str | None = None) -> Path:
-    """Get the cache file path for a Workspace's domains on an API host."""
-    return get_cache_dir(api_host) / f"{_safe_name(workspace)}.json"
+def get_cache_path(
+    workspace: str, api_host: str | None = None, *, require_verified: bool = False
+) -> Path:
+    """Keep strictly verified Docker entries separate from ordinary lookups."""
+    suffix = ".docker.json" if require_verified else ".json"
+    # Both cache variants and their shared lock use the same exact slug.
+    # Sanitized names collide, especially on case-insensitive filesystems.
+    key = hashlib.sha256(workspace.encode("utf-8")).hexdigest()
+    return get_cache_dir(api_host) / f"{key}{suffix}"
 
 
 def is_cache_valid(cache_path: Path) -> bool:
     """Check if a cache file exists and has not expired."""
-    if not cache_path.exists():
+    if not _safe_cache_file(cache_path):
         return False
 
     try:
@@ -221,7 +307,7 @@ def is_cache_valid(cache_path: Path) -> bool:
         return False
 
 
-def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
+def _read_cache_data(cache_path: Path) -> dict | None:
     """Return the cached domains at `cache_path`, or None for a miss.
 
     ``format_version`` is what separates a document this CLI can read from one
@@ -246,13 +332,116 @@ def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
         )
         return None
 
-    domains = data.get("domains")
-    if not isinstance(domains, list):
+    # Copying or restoring the file can reset its mtime. It must not extend
+    # the lifetime of a verified listing of credential recipients.
+    cached_at = data.get("cached_at")
+    now = time.time()
+    if not isinstance(cached_at, (int, float)) or not (
+        now - CACHE_TTL_SECONDS < cached_at <= now
+    ):
+        return None
+    if not isinstance(data.get("domains"), list):
+        return None
+    if cache_path.name.endswith(".docker.json") and not isinstance(
+        data.get("snapshot"), str
+    ):
+        return None
+    revoked = data.get("revoked_hosts") if "docker_snapshot" in data else []
+    if not isinstance(revoked, list) or not all(
+        isinstance(host, str) for host in revoked
+    ):
         return None
 
-    records = _domains_from_payload(domains, data.get("workspace", ""))
-    logger.debug("Read %d domains from cache: %s", len(records), cache_path)
-    return records
+    return data
+
+
+def read_cache(cache_path: Path) -> list[WorkspaceDomain] | None:
+    """Return the domain records, including an empty listing, or None on a miss."""
+    data = _read_cache_data(cache_path)
+    if data is None:
+        return None
+    return _domains_from_payload(data["domains"], data.get("workspace", ""))
+
+
+def _read_docker_cache(
+    path: Path,
+) -> tuple[list[WorkspaceDomain] | None, list[WorkspaceDomain]]:
+    """Revocations require a strict refresh, with surviving hosts as fallback."""
+    data = _read_cache_data(path)
+    if data is None:
+        return None, []
+    records = _domains_from_payload(data["domains"], data.get("workspace", ""))
+    ordinary = _read_cache_data(path.with_suffix("").with_suffix(".json"))
+    if ordinary is None or ordinary.get("docker_snapshot") != data["snapshot"]:
+        # A missing or mismatched companion may have held a revocation that could not be
+        # written to the verified file. Require a live strict lookup.
+        return None, []
+    revoked = set(ordinary["revoked_hosts"])
+    if data.get("needs_refresh") or revoked:
+        return None, [
+            d
+            for d in records
+            if d.backend_kind == BackendKind.DOCKER and d.host.lower() not in revoked
+        ]
+    return records, []
+
+
+def _read_only_docker_cache(
+    path: Path,
+) -> tuple[list[WorkspaceDomain] | None, list[WorkspaceDomain]]:
+    """Use a stable pair on a read-only mount without taking the write lock.
+
+    Writers atomically replace each file. A revocation can change either file
+    without changing the snapshot ID, so compare the validated results of two
+    complete reads. Retry once after a change, then fail closed on churn.
+    """
+    previous = _read_docker_cache(path)
+    for _ in range(2):
+        current = _read_docker_cache(path)
+        if current == previous:
+            return current
+        previous = current
+    return None, []
+
+
+def _revoke_removed_hosts(ordinary: Path, data: dict, *, prune: bool) -> None:
+    """An ordinary listing can remove verified Docker hosts, never add them."""
+    path = ordinary.with_suffix(".docker.json")
+    trusted = _read_cache_data(path)
+    if trusted is None:
+        return
+    previous = _read_cache_data(ordinary)
+    if previous is None or previous.get("docker_snapshot") != trusted["snapshot"]:
+        # Only a strict lookup can pair these files. If either is lost, the
+        # new ordinary listing must leave the entire old snapshot unusable.
+        return
+    revoked = set(previous["revoked_hosts"])
+    data["docker_snapshot"] = trusted["snapshot"]
+    data["revoked_hosts"] = previous["revoked_hosts"]
+    workspace = data["workspace"]
+    current = {
+        record.host.lower()
+        for record in _domains_from_payload(data["domains"], workspace)
+        if record.backend_kind == BackendKind.DOCKER
+    }
+    retained = []
+    for raw in trusted["domains"]:
+        record = domain_from_payload(raw, workspace) if isinstance(raw, dict) else None
+        if record and record.backend_kind == BackendKind.DOCKER:
+            host = record.host.lower()
+            if host in revoked or host not in current:
+                revoked.add(host)
+                continue
+        retained.append(raw)
+    if not revoked:
+        return
+    # Carry revocations forward even when a write or unlink is denied. A
+    # subsequent ordinary listing must never re-authorize these hosts.
+    data["revoked_hosts"] = sorted(revoked)
+    if prune and len(retained) != len(trusted["domains"]):
+        trusted["domains"] = retained
+        trusted["needs_refresh"] = True
+        _replace_or_invalidate(path, trusted, keep_expiry=True)
 
 
 def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain]:
@@ -264,26 +453,151 @@ def read_all_cached_domains(api_host: str | None = None) -> list[WorkspaceDomain
     skipped rather than reported.
     """
     records: list[WorkspaceDomain] = []
-    for cache_path in sorted(get_cache_dir(api_host).glob("*.json")):
-        cached = read_cache(cache_path)
-        if cached:
-            records.extend(cached)
+    directory = get_cache_dir(api_host)
+    if not _safe_cache_dir(directory):
+        return []
+    # A Docker refresh and an ordinary refresh may happen in either order.
+    # An empty listing also supersedes any older records for the Workspace.
+    newest: dict[str, tuple[int, list[WorkspaceDomain]]] = {}
+    for path in directory.glob("*.json"):
+        if path.name.startswith(".tmp_"):
+            continue
+        name = path.name.partition(".")[0]
+        try:
+            modified = path.lstat().st_mtime_ns
+        except OSError:
+            continue
+        if name in newest and modified <= newest[name][0]:
+            continue
+        cached = read_cache(path)
+        if cached is not None:
+            newest[name] = (modified, cached)
+    for name in sorted(newest):
+        records.extend(newest[name][1])
     return records
 
 
+@contextmanager
+def _workspace_lock(cache_path: Path, *, fetch: bool = False, optional: bool = False):
+    """Serialize cache updates, or elect one Docker caller to fill a cold cache."""
+    from filelock import FileLock
+
+    name = cache_path.name.partition(".")[0]
+    suffix = "fetch" if fetch else "lock"
+    lock_path = cache_path.with_name(f"{name}.{suffix}")
+    if not _safe_cache_file(lock_path, allow_missing=True):
+        yield False
+        return
+    lock = FileLock(
+        lock_path, mode=0o600, timeout=120 if fetch else 10, preserve_lock_file=True
+    )
+    try:
+        lock.acquire()
+    except TimeoutError:
+        # An ordinary listing can bypass the cache, but must never write
+        # without the lock.
+        if optional:
+            yield False
+            return
+        raise
+    except OSError as exc:
+        logger.debug("Domain cache unavailable at %s: %s", lock_path, exc)
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        lock.release()
+
+
 def write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> None:
-    """Write a Workspace's domain records, as the server sent them, to the cache."""
+    """Write an already available listing, serializing changes to both caches."""
+    try:
+        with _workspace_lock(cache_path) as enabled:
+            if enabled:
+                _write_cache(cache_path, workspace, payload)
+    except TimeoutError:
+        logger.debug("Timed out waiting to write %s", cache_path)
+
+
+def _replace_or_invalidate(
+    path: Path, data: dict, *, keep_expiry: bool = False
+) -> bool:
+    """Prefer a cache miss to an obsolete list of credential recipients."""
+    if not _safe_cache_file(path, allow_missing=True):
+        return False
+    try:
+        modified = path.stat().st_mtime_ns if keep_expiry else None
+        atomic_write_json(path, data, mtime_ns=modified)
+        return True
+    except OSError as exc:
+        logger.debug("Failed to write cache %s: %s", path, exc)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "WARNING: Could not update or remove %s. The stale domain cache "
+                "may still authorize removed registries. Remove the file before "
+                "using credential helpers.",
+                path,
+            )
+        return False
+
+
+def _write_cache(cache_path: Path, workspace: str, payload: list[dict]) -> bool:
+    """Publish a listing while holding the Workspace lock."""
     data = {
         "format_version": CACHE_FORMAT_VERSION,
         "workspace": workspace,
         "domains": payload,
         "cached_at": time.time(),
     }
-    try:
-        atomic_write_json(cache_path, data)
-        logger.debug("Wrote %d domains to cache: %s", len(payload), cache_path)
-    except OSError as exc:
-        logger.debug("Failed to write cache %s: %s", cache_path, exc)
+    published = True
+    if cache_path.name.endswith(".docker.json"):
+        # A strict response covers all formats. Update both files independently
+        # so a failure replacing one cannot leave the other stale.
+        snapshot = os.urandom(16).hex()
+        published = _replace_or_invalidate(cache_path, {**data, "snapshot": snapshot})
+        cache_path = cache_path.with_suffix("").with_suffix(".json")
+        if published:
+            data.update(docker_snapshot=snapshot, revoked_hosts=[])
+        else:
+            _revoke_removed_hosts(cache_path, data, prune=False)
+    else:
+        _revoke_removed_hosts(cache_path, data, prune=True)
+    return _replace_or_invalidate(cache_path, data) and published
+
+
+class DomainRefreshError(OSError):
+    """The requested domain refresh could not be committed safely."""
+
+
+def _failed_refresh(strict: bool, reason: str) -> list[WorkspaceDomain]:
+    message = f"Domain refresh failed. {reason} Retry with --refresh."
+    if strict:
+        raise DomainRefreshError(message)
+    logger.warning(message)
+    return []
+
+
+def _uncached_listing(payload: list[dict], workspace: str) -> list[WorkspaceDomain]:
+    logger.warning(
+        "Warning: Could not update the domain cache. Showing live results. "
+        "Docker may still trust removed registries. Check cache permissions "
+        "and disk space, then retry with --refresh."
+    )
+    return _domains_from_payload(payload, workspace)
+
+
+class DomainVerificationRequired(Exception):
+    """Docker lacks a verified cache entry and cannot make a verified request."""
+
+
+class DomainTLS(TypedDict):
+    """TLS settings for a domain lookup that configures its own API client."""
+
+    ssl_verify: bool
+    ssl_verify_strict: bool
 
 
 def get_workspace_domains(
@@ -293,12 +607,15 @@ def get_workspace_domains(
     api_host: str | None = None,
     refresh: bool = False,
     strict: bool = False,
+    require_verified: bool = False,
     configure_api: bool = True,
+    tls: DomainTLS | None = None,
 ) -> list[WorkspaceDomain]:
     """
     Fetch the domains that serve a Cloudsmith Workspace, most-preferred first.
 
-    Results are cached on the filesystem for 7 days to avoid excessive API calls.
+    Verified HTTPS results are cached for 7 days. Docker uses a separate
+    cache populated only by requests with explicit strict X.509 validation.
 
     Args:
         workspace: Workspace slug
@@ -307,17 +624,21 @@ def get_workspace_domains(
         api_host: Cloudsmith API host URL. Taken from the SDK configuration
             default when not provided.
         refresh: When ``True``, skip the cache read and always fetch from the API.
-            The fresh result is still written to the cache.
+            Saving the result is best effort for ordinary listings. A verified
+            Docker refresh also requires a successful cache update.
+        require_verified: Only use verified cache entries or fetch over HTTPS
+            with full certificate verification.
         strict: When ``True``, a failed lookup re-raises its ``ApiException``
             instead of degrading to an empty list. Use it for callers that show
             results to a user, which must not render a typo'd Workspace, a
             missing permission or an unreachable API as "no domains". No
             failure is ever cached, so a strict lookup can still be served from
             the cache.
+        tls: Resolved verification settings to use when configuring the SDK.
         configure_api: When ``True`` (default), configure the SDK from
             ``api_host`` and ``credential``. Pass ``False`` when the caller has
             already done so, since the CLI's ``initialise_api`` also carries
-            proxy, TLS-verification, user-agent and header settings that this
+            proxy, user-agent and header settings that this
             narrower configuration would discard.
 
     Returns:
@@ -331,34 +652,275 @@ def get_workspace_domains(
         Helpers degrade rather than break the tool wrapping them; pass
         ``strict=True`` to fail loudly instead.
     """
-    cache_path = get_cache_path(workspace, api_host)
-    cached = None if refresh else read_cache(cache_path)
-    if cached is not None:
-        logger.debug("Using cached domains for %s", workspace)
-        return cached
-
-    logger.debug("Fetching domains from API for %s", workspace)
-
-    from ..core.api.exceptions import ApiException
-    from ..core.api.init import initialise_api
-    from ..core.api.workspaces import list_domains
-
+    # Resolve the host once. A cache hit in a standalone helper still
+    # avoids importing the SDK, and an initialized caller keeps its headers.
+    config = None
     if configure_api:
-        initialise_api(host=api_host, credential=credential)
+        api_host = api_host or _default_api_host()
+    else:
+        from cloudsmith_api import Configuration
+
+        config = Configuration()
+        api_host = config.host
+    cache_path = get_cache_path(workspace, api_host, require_verified=require_verified)
+    try:
+        with ExitStack() as stack:
+            if require_verified and not refresh:
+                # Check the cache before joining a cold lookup. Explicit
+                # refreshes and warm reads never wait for the fetch lock.
+                with _workspace_lock(cache_path) as enabled:
+                    if enabled:
+                        cached, _ = _read_docker_cache(cache_path)
+                        if cached is not None:
+                            return cached
+                if enabled:
+                    # Do not hold the update lock while waiting. The next
+                    # caller rechecks the cache after acquiring the fetch lock.
+                    stack.enter_context(_workspace_lock(cache_path, fetch=True))
+            return _lookup_workspace_domains(
+                workspace,
+                cache_path,
+                credential=credential,
+                api_host=api_host,
+                refresh=refresh,
+                strict=strict,
+                require_verified=require_verified,
+                config=config,
+                tls=tls,
+            )
+    except TimeoutError as exc:
+        if refresh:
+            return _failed_refresh(strict, "Timed out waiting for the domain cache.")
+        if strict:
+            from ..core.api.exceptions import ApiException
+
+            raise ApiException(
+                status=0, detail="Timed out waiting for domain discovery."
+            ) from exc
+        return []
+
+
+@dataclass(frozen=True)
+class _LookupOrder:
+    """Track starts separately from results published under the Workspace lock."""
+
+    epoch: str
+    started: int
+    published: int
+
+
+def _lookup_order(path: Path) -> _LookupOrder | None:
+    if not _safe_cache_file(path):
+        return None
+    try:
+        epoch, started, published = json.loads(path.read_bytes())
+    except (OSError, ValueError, TypeError):
+        return None
+    if (
+        isinstance(epoch, str)
+        and isinstance(started, int)
+        and isinstance(published, int)
+        and 0 <= published <= started
+    ):
+        return _LookupOrder(epoch, started, published)
+    return None
+
+
+def _begin_lookup(path: Path) -> _LookupOrder | None:
+    """Allocate a sequence number without superseding in-flight requests."""
+    if not _safe_cache_file(path, allow_missing=True):
+        return None
+    order = _lookup_order(path)
+    if order is None:
+        # A lost counter must not make tickets from a previous run valid again.
+        order = _LookupOrder(os.urandom(16).hex(), 0, 0)
+    token = _LookupOrder(order.epoch, order.started + 1, order.published)
+    try:
+        atomic_write_json(path, [token.epoch, token.started, token.published])
+    except OSError as exc:
+        logger.debug("Cannot reserve domain refresh: %s", exc)
+        return None
+    return token
+
+
+def _still_current(path: Path, token: _LookupOrder) -> _LookupOrder | None:
+    order = _lookup_order(path)
+    if (
+        order
+        and order.epoch == token.epoch
+        and order.published < token.started <= order.started
+    ):
+        return order
+    return None
+
+
+def _cache_files(ticket: Path) -> list[os.stat_result | None]:
+    """Identify both atomically replaced entries, including invalidations."""
+    entries = []
+    for suffix in (".json", ".docker.json"):
+        try:
+            entries.append(ticket.with_suffix(suffix).lstat())
+        except FileNotFoundError:
+            entries.append(None)
+    return entries
+
+
+def _publish_lookup(
+    ticket: Path,
+    order: _LookupOrder,
+    token: _LookupOrder,
+    cache_path: Path,
+    workspace: str,
+    payload: list[dict],
+) -> bool:
+    """Commit a complete API result and its ordering under the same lock."""
+    try:
+        before = _cache_files(ticket)
+        # Record the order before changing either file, so a crash between
+        # writes cannot let an older response undo a revocation. No concurrent
+        # publisher can observe the new order until we release the lock.
+        atomic_write_json(ticket, [order.epoch, order.started, token.started])
+        if _write_cache(cache_path, workspace, payload):
+            return True
+        if _cache_files(ticket) == before:
+            # Nothing was updated or invalidated. Earlier requests may still
+            # have valid removals to apply.
+            atomic_write_json(ticket, [order.epoch, order.started, order.published])
+    except OSError as exc:
+        logger.debug("Cannot commit domain refresh: %s", exc)
+    return False
+
+
+def _lookup_workspace_domains(
+    workspace: str,
+    cache_path: Path,
+    *,
+    credential: CredentialResult | None,
+    api_host: str | None,
+    refresh: bool,
+    strict: bool,
+    require_verified: bool,
+    config,
+    tls: DomainTLS | None,
+) -> list[WorkspaceDomain]:
+    ticket = cache_path.with_name(cache_path.name.partition(".")[0] + ".request")
+    ordinary_refresh = refresh and not require_verified
+    with _workspace_lock(cache_path, optional=ordinary_refresh) as enabled:
+        cached = None
+        fallback = []
+        if not refresh:
+            if require_verified:
+                read = _read_docker_cache if enabled else _read_only_docker_cache
+                cached, fallback = read(cache_path)
+            else:
+                # The ordinary cache is one atomically replaced file, so a
+                # read-only mount needs no update lock to read it safely.
+                cached = read_cache(cache_path)
+        if cached is not None:
+            logger.debug("Using cached domains for %s", workspace)
+            return cached
+
+        logger.debug("Fetching domains from API for %s", workspace)
+
+        from ..core.api.exceptions import ApiException
+        from ..core.api.init import initialise_api
+        from ..core.api.workspaces import list_domains
+
+        if config is None:
+            config = initialise_api(
+                host=api_host, credential=credential, set_default=False, **(tls or {})
+            )
+
+        # Docker uses the response to select credential recipients. Refuse an
+        # unverified live request before sending any credentials to the API.
+        verified = (
+            urlparse(config.host).scheme == "https"
+            and config.verify_ssl
+            and getattr(config, "ssl_verify_strict", True)
+        )
+        if require_verified and not verified:
+            if fallback:
+                return fallback
+            if strict:
+                raise DomainVerificationRequired(
+                    "Use HTTPS with full certificate verification and rerun install "
+                    "with --refresh to refresh the domain cache."
+                )
+            return []
+
+        token = _begin_lookup(ticket) if enabled and verified else None
+        if require_verified and token is None:
+            # Without a ticket we cannot tell whether a later lookup revoked
+            # any hosts in a live response. Use only the verified survivors.
+            reason = "Could not reserve the update. Check domain cache permissions and disk space."
+            if refresh:
+                return _failed_refresh(strict, reason)
+            if strict and not fallback:
+                raise DomainVerificationRequired(reason)
+            return fallback
 
     try:
-        payload = list_domains(workspace, credential=credential)
+        payload = list_domains(
+            workspace,
+            credential=credential,
+            require_strict=require_verified,
+            config=config,
+        )
     except ApiException as exc:
+        if fallback and (exc.status == 0 or exc.status >= 500):
+            with _workspace_lock(cache_path) as enabled:
+                if enabled:
+                    cached, remaining = _read_docker_cache(cache_path)
+                    if cached is not None or remaining:
+                        return cached if cached is not None else remaining
         if strict:
             raise
         logger.debug("Failed to fetch domains for %s: HTTP %s", workspace, exc.status)
         return []
 
-    records = _domains_from_payload(payload, workspace)
+    if ordinary_refresh and verified and token is None:
+        return _uncached_listing(payload, workspace)
+    if token is not None:
+        with _workspace_lock(cache_path, optional=ordinary_refresh) as enabled:
+            if not enabled:
+                if ordinary_refresh:
+                    return _uncached_listing(payload, workspace)
+                reason = "The domain cache became unavailable."
+                if refresh:
+                    return _failed_refresh(strict, reason)
+                if require_verified and strict:
+                    raise DomainVerificationRequired(reason)
+                return []
+            order = _still_current(ticket, token)
+            if not order:
+                if refresh:
+                    return _failed_refresh(
+                        strict, "Another lookup superseded the request."
+                    )
+                # A newer result was published. Never return the old response.
+                if require_verified:
+                    cached, remaining = _read_docker_cache(cache_path)
+                    return cached if cached is not None else remaining
+                return read_cache(cache_path) or []
+            published = _publish_lookup(
+                ticket, order, token, cache_path, workspace, payload
+            )
+            if not published:
+                if ordinary_refresh:
+                    return _uncached_listing(payload, workspace)
+                reason = (
+                    "Could not save the domain cache. Check permissions and disk space."
+                )
+                if refresh:
+                    return _failed_refresh(strict, reason)
+                if require_verified:
+                    # No live credential recipient is trusted until publication
+                    # has also excluded older, still-running requests.
+                    if strict:
+                        raise DomainVerificationRequired(reason)
+                    return []
 
-    logger.debug("Fetched %d domains for %s", len(records), workspace)
-    write_cache(cache_path, workspace, payload)
-    return records
+    return _domains_from_payload(payload, workspace)
 
 
 def get_format_domains(
@@ -368,7 +930,9 @@ def get_format_domains(
     credential: CredentialResult | None = None,
     api_host: str | None = None,
     refresh: bool = False,
+    strict: bool = False,
     configure_api: bool = True,
+    tls: DomainTLS | None = None,
 ) -> list[str]:
     """
     Return the hostnames that serve a package format for a Workspace.
@@ -379,6 +943,8 @@ def get_format_domains(
         credential: Optional resolved credential for authentication
         api_host: Cloudsmith API host URL
         refresh: When ``True``, bypass the cache and fetch fresh data from the API.
+        strict: Report lookup failures and verification refusals to the caller.
+        tls: Resolved verification settings to use when configuring the SDK.
         configure_api: When ``True`` (default), configure the SDK from
             ``api_host`` and ``credential``. Pass ``False`` when the caller has
             already done so, for the reasons :func:`get_workspace_domains` gives.
@@ -392,7 +958,10 @@ def get_format_domains(
         credential=credential,
         api_host=api_host,
         refresh=refresh,
+        strict=strict,
+        require_verified=backend_kind == BackendKind.DOCKER,
         configure_api=configure_api,
+        tls=tls,
     )
     return [
         domain.host for domain in domains if domain.backend_kind == int(backend_kind)

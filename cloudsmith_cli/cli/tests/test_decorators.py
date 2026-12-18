@@ -14,6 +14,7 @@ from ...core.utils import get_data_path, read_file
 from ..commands.main import main
 from ..config import ConfigParam, ConfigSchema, Options
 from ..decorators import (
+    common_cli_config_options,
     common_cli_output_options,
     common_package_action_options,
     initialise_api,
@@ -491,19 +492,31 @@ def test_color_choices_are_text_for_click_before_8_2():
     assert result.output == "False\n"
 
 
-@pytest.mark.parametrize("option", ["--api-host", "--proxy"])
-def test_malformed_url_is_a_usage_error(option):
+@pytest.mark.parametrize(
+    "option,setting", [("--api-host", "api_host"), ("--proxy", "proxy")]
+)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[bad",
+        "https://user:dummy-secret@[bad",
+        "https://user:dummy-secret.example.com",
+    ],
+)
+def test_malformed_url_is_a_usage_error_without_echoing_input(option, setting, url):
     @click.command()
     @initialise_session
     def command(opts):
         pass
 
-    result = click.testing.CliRunner().invoke(
-        command, [option, "http://[bad"], obj=Options()
-    )
+    result = click.testing.CliRunner().invoke(command, [option, url], obj=Options())
 
     assert result.exit_code == 2, result.output
-    assert '"http://[bad" is not a valid URL' in result.output
+    assert (
+        f"{setting} is not a valid URL. Check the host and the port." in result.output
+    )
+    assert url not in result.output
+    assert "dummy-secret" not in result.output
 
 
 def test_malformed_proxy_in_cwd_config_is_a_usage_error(tmp_path, monkeypatch):
@@ -513,7 +526,8 @@ def test_malformed_proxy_in_cwd_config_is_a_usage_error(tmp_path, monkeypatch):
     result = click.testing.CliRunner().invoke(main, ["whoami"])
 
     assert result.exit_code == 2, result.output
-    assert '"http://[bad" is not a valid URL' in result.output
+    assert "proxy is not a valid URL. Check the host and the port." in result.output
+    assert "http://[bad" not in result.output
 
 
 @pytest.fixture
@@ -636,3 +650,136 @@ def test_color_env_var_reaches_nested_commands(nested_output_commands):
     )
 
     assert lines[-1] == "leaf color=False output=pretty verbose=False"
+
+
+def _profile_commands():
+    """Return a group and a command that both take -P, as main and its commands do."""
+
+    @click.group()
+    @common_cli_config_options
+    def group(**_options):
+        pass
+
+    @group.command()
+    @common_cli_config_options
+    @click.pass_context
+    def child(ctx, opts):
+        click.echo(f"{ctx.meta['profile']!r} {opts.api_host}")
+
+    return group
+
+
+def test_a_command_profile_drops_the_settings_of_the_parent_profile(
+    telemetry_config_dir,
+):
+    """A key that only the profile of CLOUDSMITH_PROFILE sets does not stay."""
+    (telemetry_config_dir / "config.ini").write_text(
+        "[profile:a]\napi_host=https://a.example.com\n[profile:b]\n"
+    )
+
+    result = click.testing.CliRunner().invoke(
+        _profile_commands(), ["child", "-P", "b"], env={"CLOUDSMITH_PROFILE": "a"}
+    )
+
+    assert result.output == "'b' None\n"
+
+
+def test_a_command_keeps_an_empty_profile_of_the_parent(telemetry_config_dir):
+    """-P '' selects the default profile, also with CLOUDSMITH_PROFILE set."""
+    (telemetry_config_dir / "config.ini").write_text(
+        "[profile:work]\napi_host=https://work.example.com\n"
+    )
+
+    result = click.testing.CliRunner().invoke(
+        _profile_commands(), ["-P", "", "child"], env={"CLOUDSMITH_PROFILE": "work"}
+    )
+
+    assert result.output == "'' None\n"
+
+
+def test_profile_change_after_repeated_load_drops_parent_credentials(
+    telemetry_config_dir,
+):
+    """A group that inherits the root profile must not make its key permanent."""
+    (telemetry_config_dir / "credentials.ini").write_text(
+        "[profile:a]\napi_key=dummy-key\n[profile:b]\n"
+    )
+    opts = Options()
+    opts.load_files(None, None, "a")
+    opts.load_files(None, None, "a")
+    assert opts.api_key == "dummy-key"
+    opts.load_files(None, None, "b")
+    assert opts.api_key is None
+
+
+@pytest.mark.parametrize("override", ["profile", "config", "credentials", "both"])
+def test_list_distros_does_not_inherit_the_group_sdk_credentials(
+    telemetry_config_dir, monkeypatch, tmp_path, override
+):
+    """The SDK copies the defaults set by list when distros loads its profile."""
+    from cloudsmith_api import Configuration
+
+    from ...core.credentials.models import CredentialResult
+
+    config = tmp_path / "parent.ini"
+    credentials = tmp_path / "parent-credentials.ini"
+    empty = tmp_path / "empty.ini"
+    empty.write_text("[profile:a]\n")
+    config.write_text("[profile:a]\napi_host=https://a.example.com\n[profile:b]\n")
+    credentials.write_text("[profile:a]\napi_key=dummy-key\n[profile:b]\n")
+    for name in ("CLOUDSMITH_API_HOST", "CLOUDSMITH_CREDENTIALS_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+    args = [
+        "--config-file",
+        str(config),
+        "--credentials-file",
+        str(credentials),
+        "list",
+        "distros",
+    ]
+    if override == "profile":
+        args.extend(["-P", "b"])
+    if override in ("config", "both"):
+        args.extend(["--config-file", str(empty)])
+    if override in ("credentials", "both"):
+        args.extend(["--credentials-file", str(empty)])
+
+    def from_file(context):
+        if context.api_key_from_file:
+            return CredentialResult(
+                api_key=context.api_key_from_file, source_name="file"
+            )
+        return None
+
+    clients = []
+
+    def list_distros(package_format):
+        clients.append(Configuration())
+        return []
+
+    with (
+        patch(
+            "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+            side_effect=from_file,
+        ) as resolve,
+        patch(
+            "cloudsmith_cli.cli.commands.list_.list_distros", side_effect=list_distros
+        ),
+    ):
+        result = click.testing.CliRunner().invoke(
+            main, args, env={"CLOUDSMITH_PROFILE": "a"}
+        )
+    assert result.exit_code == 0, result.output
+    expected_key = "dummy-key" if override == "config" else None
+    expected_host = (
+        "https://a.example.com"
+        if override == "credentials"
+        else "https://api.cloudsmith.io"
+    )
+    assert [call.args[0].api_key_from_file for call in resolve.call_args_list] == [
+        "dummy-key",
+        expected_key,
+    ]
+    assert clients[0].host == expected_host
+    assert clients[0].api_key.get("X-Api-Key") == expected_key

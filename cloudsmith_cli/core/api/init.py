@@ -37,6 +37,8 @@ def initialise_api(
     error_retry_backoff=None,
     error_retry_codes=None,
     error_retry_cb=None,
+    *,
+    set_default=True,
 ) -> cloudsmith_api.Configuration:
     """Initialise the cloudsmith_api.Configuration."""
     # FIXME: pylint: disable=too-many-arguments
@@ -82,7 +84,8 @@ def initialise_api(
     # present in the cloudsmith_api.Configuration class declaration.
     # By calling the set_default() method, we ensure that future instances of that
     # class will include those attributes, and their (default) values.
-    cloudsmith_api.Configuration.set_default(config)
+    if set_default:
+        cloudsmith_api.Configuration.set_default(config)
 
     return config
 

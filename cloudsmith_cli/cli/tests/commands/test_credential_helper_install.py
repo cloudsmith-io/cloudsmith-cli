@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,12 +23,17 @@ from cloudsmith_cli.credential_helpers.pnpm.installer import PNPMInstaller
 from ....cli.commands.credential_helper import credential_helper
 from ....core import telemetry
 from ....core.credentials.models import CredentialResult
-from ....credential_helpers.docker.installer import DockerInstaller
+from ....credential_helpers.docker.installer import (
+    DockerInstaller,
+    HelperScopeConflict,
+    _check_scope,
+)
 from ....credential_helpers.launchers import (
     UnsafeLauncherValue,
     _launcher_content,
     is_on_path,
     launcher_filename,
+    parse_launcher_env,
     remove_launcher,
     resolve_bin_dir,
     write_launcher,
@@ -47,8 +54,10 @@ def runner():
 
 
 @pytest.fixture(autouse=True)
-def clear_cloudsmith_env(monkeypatch):
-    """Keep the CLOUDSMITH_* settings of the developer shell out of the installs."""
+def clear_cloudsmith_env(monkeypatch, tmp_path):
+    """Isolate installs from the shell and any existing default launcher."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
     for name in [name for name in os.environ if name.startswith("CLOUDSMITH_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv(telemetry.NO_TELEMETRY_ENV, "1")
@@ -146,6 +155,12 @@ def test_windows_launcher_refuses_a_value_a_batch_file_cannot_hold(monkeypatch, 
         _launcher_content("cmd", windows=True, env={"CLOUDSMITH_PROFILE": value})
 
 
+@pytest.mark.parametrize("windows", [False, True])
+def test_parse_launcher_env_reads_the_settings_of_a_launcher(windows):
+    env = {"CLOUDSMITH_PROFILE": "it's a b", "CLOUDSMITH_WORKSPACE": "x=y!"}
+    assert parse_launcher_env(_launcher_content("cmd", windows=windows, env=env)) == env
+
+
 @pytest.fixture()
 def launcher_env(monkeypatch):
     """Register a `settings` helper that keeps install-time settings, and return them."""
@@ -170,8 +185,8 @@ def test_install_passes_flag_and_environment_settings_to_the_launcher(
     """Settings from flags and CLOUDSMITH_* variables go to the launcher.
 
     A value read from a config file does not, because the helper reads that
-    file itself.  Secrets and the proxy never go to the launcher.  A flag on
-    the parent command also counts.
+    file itself.  Secrets, the proxy and the colour settings never go to the
+    launcher.  A flag on the parent command also counts.
     """
     from ....cli.commands.main import main
 
@@ -197,7 +212,11 @@ def test_install_passes_flag_and_environment_settings_to_the_launcher(
         ],
         env={
             "CLOUDSMITH_API_KEY": "k_secret",
+            "CLOUDSMITH_ALLOWED_API_HOST_SUFFIXES": "example.com",
+            "CLOUDSMITH_ALLOWED_PROXY_SUFFIXES": "example.com",
             "CLOUDSMITH_API_HEADERS": "X-Secret=1",
+            "CLOUDSMITH_COLOR": "never",
+            "CLOUDSMITH_FORCE_COLOR": "1",
             "CLOUDSMITH_KEYRING_KEY": "keyring_secret",
             "CLOUDSMITH_KEYRING_DIR": "/var/keyring",
             "CLOUDSMITH_OIDC_AUDIENCE": "cloudsmith-test",
@@ -388,6 +407,37 @@ def test_list_finds_a_launcher_installed_to_the_default_dir(
     )
 
 
+def test_list_shows_each_docker_helper_by_name(runner, tmp_path, monkeypatch):
+    """A launcher stays in `list` after another install takes its hosts."""
+    from ....cli.commands.credential_helper.manage import list_cmd
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    for launcher_env in (
+        {},
+        {"CLOUDSMITH_WORKSPACE": "acme"},
+        {"CLOUDSMITH_WORKSPACE": "beta"},
+    ):
+        DockerInstaller().install(discover=False, launcher_env=launcher_env)
+
+    result = runner.invoke(list_cmd, ["-F", "json"], catch_exceptions=False)
+
+    bin_dir = tmp_path / ".cloudsmith" / "bin"
+    assert [
+        (entry["cred_helper"], entry["launcher"], entry["hosts"])
+        for entry in json.loads(result.stdout)["data"]
+        if entry["helper"] == "docker"
+    ] == [
+        (
+            "cloudsmith-beta",
+            str(bin_dir / "docker-credential-cloudsmith-beta"),
+            ["docker.cloudsmith.io"],
+        ),
+        ("cloudsmith", str(bin_dir / "docker-credential-cloudsmith"), []),
+        ("cloudsmith-acme", str(bin_dir / "docker-credential-cloudsmith-acme"), []),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 4. is_on_path
 # ---------------------------------------------------------------------------
@@ -405,6 +455,11 @@ def test_is_on_path(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # 5. DockerInstaller.install
 # ---------------------------------------------------------------------------
+
+
+def _bin_entries(directory):
+    """All entries except the persistent lock shared by Docker installs."""
+    return (p for p in directory.glob("*") if p.name != ".cloudsmith-docker.lock")
 
 
 def test_docker_installer_install(tmp_path, monkeypatch):
@@ -442,6 +497,1391 @@ def test_docker_installer_install(tmp_path, monkeypatch):
     assert cfg["credHelpers"]["ghcr.io"] == "gh"
     # Launcher written
     assert (bin_dir / "docker-credential-cloudsmith").exists()
+
+
+def test_docker_install_scopes_the_helper_to_the_install_time_settings(
+    tmp_path, monkeypatch
+):
+    """The profile and Workspace name the helper, so installs can coexist."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir), domains=("legacy.example.com",), discover=False
+    )
+
+    actions = installer.install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={
+            "CLOUDSMITH_PROFILE": "Meta",
+            "CLOUDSMITH_WORKSPACE": "iduffy_demo",
+            "CLOUDSMITH_API_HOST": "https://api.example.com",
+        },
+    )
+
+    name = "cloudsmith-meta-iduffy-demo"
+    assert (bin_dir / f"docker-credential-{name}").read_text() == (
+        "#!/usr/bin/env sh\n"
+        "unset CLOUDSMITH_ORG\n"
+        "export CLOUDSMITH_PROFILE=Meta\n"
+        "export CLOUDSMITH_WORKSPACE=iduffy_demo\n"
+        "export CLOUDSMITH_API_HOST=https://api.example.com\n"
+        'exec cloudsmith credential-helper docker "$@"\n'
+    )
+    cfg = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert cfg["credHelpers"] == {
+        "docker.cloudsmith.io": name,
+        "legacy.example.com": "cloudsmith",
+    }
+    assert (
+        "WARNING: credHelpers['docker.cloudsmith.io'] changes from 'cloudsmith'"
+        f" to {name!r}"
+    ) in actions
+    with patch(
+        "cloudsmith_cli.credential_helpers.docker.installer.resolve_bin_dir",
+        return_value=bin_dir,
+    ):
+        assert installer.statuses() == [
+            {
+                "name": name,
+                "launcher": str(bin_dir / f"docker-credential-{name}"),
+                "hosts": ["docker.cloudsmith.io"],
+            },
+            {
+                "name": "cloudsmith",
+                "launcher": str(bin_dir / "docker-credential-cloudsmith"),
+                "hosts": ["legacy.example.com"],
+            },
+        ]
+
+
+def test_docker_launcher_keeps_the_resolved_tls_setting(runner, tmp_path, monkeypatch):
+    """-S overrides CLOUDSMITH_SSL_VERIFY=1, so the launcher turns verification off."""
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    bin_dir = tmp_path / "bin"
+
+    result = runner.invoke(
+        install_cmd,
+        ["docker", "--bin-dir", str(bin_dir), "--no-discover", "-S"],
+        env={"CLOUDSMITH_SSL_VERIFY": "1"},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (bin_dir / "docker-credential-cloudsmith").read_text() == (
+        "#!/usr/bin/env sh\n"
+        "export CLOUDSMITH_SSL_VERIFY=false\n"
+        'exec cloudsmith credential-helper docker "$@"\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "api_host",
+    [
+        "https://user:dummy-secret@api.example.com",
+        "//user:dummy-secret@api.example.com",
+        "  //user:dummy-secret@api.example.com  ",
+        "user:dummy-secret@api.example.com/path://test",
+        "https://api.example.com/?token=dummy-secret",
+        "https://api.example.com/#dummy-secret",
+    ],
+)
+@pytest.mark.parametrize("from_flag", [True, False])
+def test_docker_refuses_an_api_host_with_credentials(
+    runner, tmp_path, monkeypatch, api_host, from_flag
+):
+    """Other users can read the launcher, so it never holds a password."""
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve"
+    ) as resolve:
+        result = runner.invoke(
+            install_cmd,
+            ["docker", "--bin-dir", str(bin_dir), "--no-discover"]
+            + (["--api-host", api_host] if from_flag else []),
+            env={"CLOUDSMITH_API_HOST": None if from_flag else api_host},
+        )
+        resolve.assert_not_called()
+
+    assert result.exit_code == 1
+    if "?" in api_host or "#" in api_host:
+        assert "Remove the query or fragment" in result.output
+    else:
+        assert "config.ini" in result.output
+    assert "dummy-secret" not in result.output
+    assert not bin_dir.exists()
+
+
+@pytest.mark.parametrize("from_flag", [True, False])
+@pytest.mark.parametrize("relative_host", [None, "untrusted.example.com"])
+def test_blank_api_host_is_not_a_trusted_launcher_override(
+    runner, launcher_env, tmp_path, monkeypatch, from_flag, relative_host
+):
+    """A blank value cannot promote a project host to a trusted override."""
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    monkeypatch.chdir(tmp_path)
+    if relative_host:
+        (tmp_path / "config.ini").write_text(f"[default]\napi_host = {relative_host}\n")
+    blank = " \t "
+    flags = ["--api-host", blank] if from_flag else []
+    env = {"CLOUDSMITH_API_HOST": None if from_flag else blank}
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(install_cmd, ["settings", *flags], env=env)
+
+    if relative_host:
+        assert result.exit_code == 2, result.output
+        assert "not an allowed Cloudsmith host" in result.output
+        resolve.assert_not_called()
+    else:
+        assert result.exit_code == 0, result.output
+        resolve.assert_called_once()
+    assert "CLOUDSMITH_API_HOST" not in launcher_env
+
+
+def test_private_api_host_stays_in_config(runner, tmp_path, launcher_env):
+    from ....cli.commands.credential_helper.manage import install_cmd
+
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[default]\napi_host = https://user:dummy-secret@api.example.com\n"
+    )
+    config.chmod(0o600)
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(install_cmd, ["settings", "--config-file", str(config)])
+
+    assert result.exit_code == 0, result.output
+    assert "dummy-secret" in resolve.call_args.args[0].api_host
+    assert "CLOUDSMITH_API_HOST" not in launcher_env
+    assert "dummy-secret" not in result.output
+
+
+@pytest.mark.parametrize("flag", ["-S", "--without-ssl-verify-strict"])
+def test_docker_with_relaxed_tls_requires_verified_cached_domains(
+    runner, tmp_path, monkeypatch, telemetry_config_dir, flag
+):
+    """Neither install nor get may trust a live unverified custom domain."""
+    import cloudsmith_api
+
+    from ....cli.config import OPTIONS
+    from ....core.api import workspaces
+    from ....credential_helpers import domains
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("CLOUDSMITH_API_KEY", "dummy-key")
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    cache_path = domains.get_cache_path("acme", require_verified=True)
+    default = cloudsmith_api.Configuration()
+    lookups = []
+
+    def list_domains(workspace, *, credential, config, require_strict):
+        assert require_strict
+        lookups.append(
+            (workspace, config.verify_ssl, getattr(config, "ssl_verify_strict", None))
+        )
+        return [
+            {
+                "domain_type": "NATIVE_DOCKER",
+                "domain_scope": "workspace",
+                "domain_name": "registry.example.com",
+            }
+        ]
+
+    monkeypatch.setattr(workspaces, "list_domains", list_domains)
+    bin_dir = tmp_path / "bin"
+    result = runner.invoke(
+        credential_helper,
+        [
+            "install",
+            "docker",
+            "--bin-dir",
+            str(bin_dir),
+            "-w",
+            "acme",
+            flag,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"] == {DockerInstaller.DEFAULT_HOST: "cloudsmith-acme"}
+    assert "WARNING: Skipped Docker custom-domain discovery" in result.stderr
+    assert "full certificate verification" in result.stderr
+    assert "--refresh" in result.stderr
+    assert "discovered 0" not in result.output
+    # Docker invokes the launcher in a fresh process.
+    del OPTIONS.value
+    cloudsmith_api.Configuration.set_default(default)
+    assert not cache_path.exists()
+    launcher = next(_bin_entries(bin_dir))
+    settings = parse_launcher_env(launcher.read_text(encoding="utf-8"))
+    result = runner.invoke(
+        credential_helper,
+        ["docker", "get"],
+        input="registry.example.com\n",
+        env=settings,
+    )
+    assert result.exit_code == 1, result.output
+    assert "dummy-key" not in result.output
+    assert lookups == []
+    assert not cache_path.exists()
+
+    # A verified lookup allows both paths to reuse the trusted result.
+    domains.get_workspace_domains("acme", require_verified=True)
+    assert lookups == [("acme", True, True)]
+    del OPTIONS.value
+    result = runner.invoke(
+        credential_helper,
+        ["docker", "get"],
+        input="registry.example.com\n",
+        env=settings,
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["Secret"] == "dummy-key"
+    del OPTIONS.value
+    result = runner.invoke(
+        credential_helper,
+        ["install", "docker", "--bin-dir", str(bin_dir), "-w", "acme", flag],
+    )
+    assert result.exit_code == 0, result.output
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"]["registry.example.com"] == "cloudsmith-acme"
+    assert lookups == [("acme", True, True)]
+
+
+def test_docker_dry_run_shows_the_scoped_launcher_and_its_settings(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+
+    actions = DockerInstaller().install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        dry_run=True,
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme", "CLOUDSMITH_NO_KEYRING": "1"},
+    )
+
+    assert actions[:2] == [
+        f"would write launcher {bin_dir / 'docker-credential-cloudsmith-acme'}",
+        "launcher sets CLOUDSMITH_WORKSPACE, CLOUDSMITH_NO_KEYRING",
+    ]
+    assert not bin_dir.exists()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        ({"CLOUDSMITH_WORKSPACE": "acme"}, [None, "acme", None]),
+        ({"CLOUDSMITH_PROFILE": "work"}, ["work", None, None]),
+        ({}, ["other", "other-workspace", "legacy"]),
+    ],
+)
+def test_docker_launcher_isolates_partial_scope(
+    tmp_path, monkeypatch, settings, expected
+):
+    """Run the actual launcher with a Docker client from another profile."""
+    from ....credential_helpers.docker import installer as docker
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    probe = tmp_path / "scope.py"
+    probe.write_text(
+        "import json, os\n"
+        "print(json.dumps([os.getenv(k) for k in "
+        "('CLOUDSMITH_PROFILE', 'CLOUDSMITH_WORKSPACE', 'CLOUDSMITH_ORG')]))\n"
+    )
+    monkeypatch.setattr(
+        docker, "helper_command", lambda _: f'"{sys.executable}" "{probe}"'
+    )
+    bin_dir = tmp_path / "bin"
+    DockerInstaller().install(
+        bin_dir=str(bin_dir), discover=False, launcher_env=settings
+    )
+    [launcher] = _bin_entries(bin_dir)
+    result = subprocess.run(
+        [str(launcher), "get"],
+        env={
+            **os.environ,
+            "CLOUDSMITH_PROFILE": "other",
+            "CLOUDSMITH_WORKSPACE": "other-workspace",
+            "CLOUDSMITH_ORG": "legacy",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "scope,collision,workspace,key",
+    [
+        (["-w", "acme"], ["-P", "acme"], "acme", "default-key"),
+        (["-P", "work"], ["-w", "work"], "configured", "work-key"),
+        (["-P", "work", "-w", "acme"], ["-P", "work-acme"], "acme", "work-key"),
+        ([], None, "other", "other-key"),
+    ],
+)
+def test_docker_launcher_lifecycle(
+    tmp_path, monkeypatch, scope, collision, workspace, key
+):
+    """Exercise install, upgrade, lookup, revocation and uninstall in separate processes."""
+    from ....credential_helpers import domains
+
+    for name in list(os.environ):
+        if name.startswith("CLOUDSMITH_"):
+            monkeypatch.delenv(name)
+    for name in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setenv("CLOUDSMITH_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("CLOUDSMITH_TELEMETRY", "disable")
+    monkeypatch.setenv("CLOUDSMITH_NO_KEYRING", "1")
+    monkeypatch.setenv("CLOUDSMITH_OIDC_DISCOVERY_DISABLED", "1")
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent), prepend=os.pathsep)
+    config = tmp_path / "settings.ini"
+    config.write_text("[profile:work]\nworkspace = configured\n")
+    creds = tmp_path / "keys.ini"
+    creds.write_text(
+        "[default]\napi_key = default-key\n"
+        "[profile:work]\napi_key = work-key\n"
+        "[profile:other]\napi_key = other-key\n"
+    )
+    creds.chmod(0o600)
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    bin_dir = tmp_path / "bin"
+    registry = "docker.example.com"
+    docker_dir.mkdir()
+    config_path = docker_dir / "config.json"
+    original = {"credHelpers": {"other.example.com": "other-helper"}}
+    config_path.write_text(json.dumps(original))
+
+    def manage(operation, *flags):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "cloudsmith_cli",
+                "credential-helper",
+                operation,
+                "docker",
+                *flags,
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    install_flags = (
+        *scope,
+        "--config-file",
+        str(config),
+        "--credentials-file",
+        str(creds),
+        "--domain",
+        registry,
+        "--no-discover",
+        "-S",
+    )
+    custom = ("--bin-dir", str(bin_dir))
+    installed = manage("install", *custom, *install_flags)
+    assert installed.returncode == 0, installed.stderr
+    mapping = json.loads(config_path.read_text())["credHelpers"]
+    launcher = bin_dir / launcher_filename(
+        "docker-credential-" + mapping[registry], windows=os.name == "nt"
+    )
+
+    # Upgrade to the default directory while the old launcher is on PATH.
+    default = resolve_bin_dir()
+    original_path = os.environ["PATH"]
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join((str(default), str(bin_dir), original_path))
+    )
+    upgraded = manage("install", *install_flags)
+    assert upgraded.returncode == 0, upgraded.stderr
+    old_launcher = launcher
+    launcher = default / launcher.name
+    assert launcher.exists() and old_launcher.exists()
+
+    # Docker and the uninstall command run in a different shell.
+    monkeypatch.setenv("CLOUDSMITH_PROFILE", "other")
+    monkeypatch.setenv("CLOUDSMITH_WORKSPACE", "other")
+    monkeypatch.setenv("CLOUDSMITH_ORG", "legacy")
+    monkeypatch.setenv("PATH", original_path)
+
+    def get():
+        return subprocess.run(
+            [str(launcher), "get"],
+            cwd=tmp_path,
+            input=registry + "\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    # A Docker mapping alone cannot authorize an unverified registry.
+    refused = get()
+    assert refused.returncode == 1, refused.stderr
+    assert refused.stdout.strip() == "credentials not found in native keychain"
+    # Only the intended Workspace has a verified cache entry. The returned
+    # key independently tells us which credentials profile the CLI read.
+    domains.write_cache(
+        domains.get_cache_path(
+            workspace, "https://api.cloudsmith.io", require_verified=True
+        ),
+        workspace,
+        [
+            {
+                "domain_type": "NATIVE_DOCKER",
+                "domain_scope": "WORKSPACE",
+                "domain_name": registry,
+            }
+        ],
+    )
+    allowed = get()
+    assert allowed.returncode == 0, allowed.stderr
+    assert json.loads(allowed.stdout) == {"Username": "token", "Secret": key}
+
+    if collision:
+        # A different profile or Workspace can produce exactly the same filename.
+        before = launcher.read_bytes(), config_path.read_bytes()
+        rejected = manage("uninstall", *collision)
+        assert rejected.returncode == 1, rejected.stderr
+        assert "different profile or Workspace" in rejected.stderr
+        assert (launcher.read_bytes(), config_path.read_bytes()) == before
+
+    # Removing the old copy must leave the off-PATH default usable with the
+    # installed scope, including the same verified registry and credentials.
+    removed_old = manage("uninstall", *custom, *scope)
+    assert removed_old.returncode == 0, removed_old.stderr
+    assert not old_launcher.exists()
+    assert json.loads(config_path.read_text())["credHelpers"] == mapping
+    remaining = get()
+    assert remaining.returncode == 0, remaining.stderr
+    assert json.loads(remaining.stdout) == json.loads(allowed.stdout)
+
+    domains.write_cache(
+        domains.get_cache_path(workspace, "https://api.cloudsmith.io"), workspace, []
+    )
+    revoked = get()
+    assert revoked.returncode == 1, revoked.stderr
+    assert revoked.stdout.strip() == "credentials not found in native keychain"
+    assert key not in revoked.stderr
+
+    removed = manage("uninstall", *scope)
+    assert removed.returncode == 0, removed.stderr
+    assert not launcher.exists()
+    assert json.loads(config_path.read_text()) == original
+
+
+def test_docker_uninstall_takes_the_scope_from_flags_only(
+    runner, tmp_path, monkeypatch
+):
+    """Without flags, uninstall removes the unscoped helper, as before.
+
+    A -P flag on the root command also counts.
+    """
+    from ....cli.commands.credential_helper.manage import install_cmd, uninstall_cmd
+    from ....cli.commands.main import main
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    DockerInstaller().install(bin_dir=str(bin_dir), domains=("legacy.example.com",))
+    args = ["docker", "--bin-dir", str(bin_dir)]
+    env = {"CLOUDSMITH_PROFILE": "work", "CLOUDSMITH_WORKSPACE": "acme"}
+    installed = runner.invoke(
+        install_cmd, [*args, "--domain", "acme.example.com", "--no-discover"], env=env
+    )
+
+    unscoped = runner.invoke(uninstall_cmd, args, env=env)
+    scoped_launchers = sorted(path.name for path in _bin_entries(bin_dir))
+    scoped = runner.invoke(
+        main, ["-P", "work", "credential-helper", "uninstall", *args, "-o", "acme"]
+    )
+
+    assert [installed.exit_code, unscoped.exit_code, scoped.exit_code] == [0, 0, 0]
+    assert scoped_launchers == ["docker-credential-cloudsmith-work-acme"]
+    assert not list(_bin_entries(bin_dir))
+    cfg = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert "credHelpers" not in cfg
+
+
+def test_docker_refuses_the_helper_of_another_install(runner, tmp_path, monkeypatch):
+    """-P acme and -w acme give the same helper name."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    launcher = bin_dir / "docker-credential-cloudsmith-acme"
+    content = launcher.read_text()
+
+    with pytest.raises(HelperScopeConflict, match="docker -P acme --bin-dir "):
+        installer.install(
+            bin_dir=str(bin_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    result = runner.invoke(
+        uninstall_cmd, ["docker", "--bin-dir", str(bin_dir), "-w", "acme"]
+    )
+
+    assert result.exit_code == 1
+    assert "uninstall docker -P acme" in result.output
+    assert launcher.read_text() == content
+
+
+def test_docker_reinstalls_a_launcher_with_a_line_break_in_a_setting(
+    tmp_path, monkeypatch
+):
+    """A quoted value in a Unix launcher can hold a line break."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    launcher_env = {
+        "CLOUDSMITH_CONFIG_FILE": str(tmp_path / "a\nb"),
+        "CLOUDSMITH_WORKSPACE": "acme",
+    }
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False, launcher_env=launcher_env)
+
+    installer.install(bin_dir=str(bin_dir), discover=False, launcher_env=launcher_env)
+    installer.uninstall(bin_dir=str(bin_dir), workspace="acme")
+
+    assert not list(_bin_entries(bin_dir))
+
+
+@pytest.mark.parametrize(
+    "workspace,flag,expected",
+    [(" acme ", "acme", "acme"), ("acme", " acme ", "acme"), ("   ", "  ", None)],
+)
+def test_docker_workspace_whitespace(
+    runner, tmp_path, monkeypatch, workspace, flag, expected
+):
+    from ....cli.commands.credential_helper.manage import install_cmd, uninstall_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    args = ["docker", "--bin-dir", str(bin_dir)]
+    installed = runner.invoke(
+        install_cmd, [*args, "--no-discover"], env={"CLOUDSMITH_WORKSPACE": workspace}
+    )
+    assert installed.exit_code == 0, installed.output
+    [launcher] = _bin_entries(bin_dir)
+    assert (
+        parse_launcher_env(launcher.read_text()).get("CLOUDSMITH_WORKSPACE") == expected
+    )
+    assert launcher.name == "docker-credential-cloudsmith" + (
+        "-acme" if expected else ""
+    )
+    if expected:
+        # A pre-fix launcher may have saved the Workspace without trimming it.
+        launcher.write_text(
+            _launcher_content(
+                "cmd", windows=False, env={"CLOUDSMITH_WORKSPACE": "acme "}
+            )
+        )
+    removed = runner.invoke(uninstall_cmd, [*args, "-w", flag])
+    assert removed.exit_code == 0, removed.output
+    assert not launcher.exists()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("missing", ["launcher", "config"])
+def test_docker_uninstall_only_locks_the_remaining_file(tmp_path, monkeypatch, missing):
+    """Either file can outlive its counterpart in an administrator-managed directory."""
+    docker = tmp_path / ".docker"
+    docker.mkdir()
+    config = docker / "config.json"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    if missing == "launcher":
+        config.write_text(
+            json.dumps({"credHelpers": {"old.example.com": "cloudsmith"}})
+        )
+        read_only = bin_dir
+    else:
+        launcher = write_launcher(
+            bin_dir,
+            "docker-credential-cloudsmith",
+            "cloudsmith credential-helper docker",
+        )
+        read_only = docker
+
+    read_only.chmod(0o555)
+    try:
+        DockerInstaller().uninstall(bin_dir=str(bin_dir))
+        assert not list(read_only.iterdir())
+        if missing == "launcher":
+            assert "credHelpers" not in json.loads(config.read_text())
+        else:
+            assert not launcher.exists()
+    finally:
+        read_only.chmod(0o755)
+
+
+@pytest.mark.windows
+def test_docker_uninstall_preserves_unrelated_read_only_config(tmp_path, monkeypatch):
+    docker = tmp_path / "docker"
+    docker.mkdir()
+    config = docker / "config.json"
+    original = b'{"credHelpers":{"other.example.com":"other-helper"}}'
+    config.write_bytes(original)
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    launcher = write_launcher(
+        bin_dir, "docker-credential-cloudsmith", "cloudsmith credential-helper docker"
+    )
+    docker.chmod(0o555)
+    try:
+        DockerInstaller().uninstall(bin_dir=str(bin_dir))
+        assert not launcher.exists()
+        assert list(docker.iterdir()) == [config]
+        assert config.read_bytes() == original
+    finally:
+        docker.chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX advisory directory lock")
+def test_shared_docker_bin_directory_uses_no_private_lock_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "config"))
+    shared = tmp_path / "bin"
+    shared.mkdir()
+    shared.chmod(0o775)
+    monkeypatch.setenv("PATH", str(shared))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(shared), discover=False)
+    assert [entry.name for entry in shared.iterdir()] == [
+        "docker-credential-cloudsmith"
+    ]
+    installer.uninstall(bin_dir=str(shared))
+    assert not list(shared.iterdir())
+
+
+@pytest.mark.windows
+def test_docker_remove_stale_mappings_requires_a_missing_scoped_launcher(
+    runner, tmp_path, monkeypatch
+):
+    """Cleanup previews and removes only the named mapping after the launcher was deleted."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    docker_dir = tmp_path / "docker"
+    docker_dir.mkdir()
+    config = docker_dir / "config.json"
+    original = {
+        "auths": {"example.org": {}},
+        "credHelpers": {"other.example.com": "cloudsmith-other"},
+    }
+    config.write_text(json.dumps(original))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    DockerInstaller().install(
+        bin_dir=str(bin_dir),
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        discover=False,
+    )
+    [launcher] = _bin_entries(bin_dir)
+    installed = config.read_bytes()
+
+    base = ["docker", "--bin-dir", str(bin_dir)]
+    flag = "--remove-stale-mappings"
+    scope = ["-w", "acme"]
+    for args in (
+        [*base, flag],
+        [*base, *scope, flag],
+        [*base, "-P", "acme", flag],
+        [*base, "--dry-run", *scope, flag],
+    ):
+        refused = runner.invoke(uninstall_cmd, args)
+        assert refused.exit_code == 1, refused.output
+        assert launcher.exists()
+        assert config.read_bytes() == installed
+
+    launcher.unlink()
+    refused = runner.invoke(uninstall_cmd, [*base, *scope])
+    assert refused.exit_code == 1
+    assert flag in refused.output
+    preview = runner.invoke(uninstall_cmd, [*base, *scope, flag, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert (
+        "would remove credHelpers entries with value 'cloudsmith-acme'"
+        in preview.output
+    )
+    assert config.read_bytes() == installed
+    removed = runner.invoke(uninstall_cmd, [*base, *scope, flag])
+    assert removed.exit_code == 0, removed.output
+    assert json.loads(config.read_text()) == original
+    assert not list(_bin_entries(bin_dir))
+
+
+def test_remove_stale_mappings_is_docker_only(runner):
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    result = runner.invoke(uninstall_cmd, ["cargo", "--remove-stale-mappings"])
+    assert result.exit_code == 2
+    assert "--remove-stale-mappings applies only to docker" in result.output
+
+
+def test_docker_uninstall_removes_a_launcher_with_an_empty_profile(
+    tmp_path, monkeypatch
+):
+    """An empty CLOUDSMITH_PROFILE gives the helper of an install without a profile."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir), discover=False, launcher_env={"CLOUDSMITH_PROFILE": ""}
+    )
+
+    installer.uninstall(bin_dir=str(bin_dir))
+
+    assert not list(_bin_entries(bin_dir))
+
+
+@pytest.mark.parametrize("env", [{}, {"CLOUDSMITH_PROFILE": "other"}])
+def test_docker_never_suggests_uninstalling_a_different_helper(tmp_path, env):
+    """A copied launcher may describe a different installation."""
+    launcher = tmp_path / "docker-credential-cloudsmith-acme"
+    launcher.write_text(_launcher_content("cmd", windows=False, env=env))
+
+    with pytest.raises(HelperScopeConflict) as conflict:
+        _check_scope(launcher, (None, "acme"))
+
+    assert str(launcher) in str(conflict.value)
+    assert "uninstall docker" not in str(conflict.value)
+
+
+def test_docker_conflict_command_removes_the_conflicting_launcher(
+    runner, tmp_path, monkeypatch
+):
+    """The command in the conflict message names the --bin-dir of the launcher."""
+    from ....cli.commands.main import main
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    with pytest.raises(HelperScopeConflict) as conflict:
+        installer.install(
+            bin_dir=str(bin_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+
+    command = shlex.split(str(conflict.value).partition("run: ")[2])
+    result = runner.invoke(main, command[1:])
+
+    assert result.exit_code == 0, result.output
+    assert not list(_bin_entries(bin_dir))
+
+
+def test_docker_refuses_a_helper_name_that_another_directory_on_path_uses(
+    tmp_path, monkeypatch
+):
+    """Docker finds a helper by its name on PATH, so the bin directory does not matter."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    path_dir, other_dir = tmp_path / "on-path", tmp_path / "other"
+    # An earlier directory cannot claim the name of a different scope.
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (other_dir, path_dir))))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(path_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+
+    with pytest.raises(HelperScopeConflict, match="on-path"):
+        installer.install(
+            bin_dir=str(other_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    with pytest.raises(HelperScopeConflict, match="on-path"):
+        installer.uninstall(bin_dir=str(other_dir), workspace="acme")
+
+
+def test_docker_sanitisation_keeps_nonempty_profiles_scoped(tmp_path, monkeypatch):
+    """A punctuation-only profile must not take over the unscoped launcher."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    unscoped = bin_dir / "docker-credential-cloudsmith"
+    original = unscoped.read_bytes()
+    installer.install(
+        bin_dir=str(bin_dir), discover=False, launcher_env={"CLOUDSMITH_PROFILE": "___"}
+    )
+    assert unscoped.read_bytes() == original
+    installer.uninstall(bin_dir=str(bin_dir), profile="___")
+    assert list(_bin_entries(bin_dir)) == [unscoped]
+
+
+def test_docker_rechecks_scope_after_domain_discovery(tmp_path, monkeypatch):
+    """A competing install can claim the name while this process waits for the API."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+
+    def discover(*args, **kwargs):
+        installer.install(
+            bin_dir=str(bin_dir),
+            discover=False,
+            launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+        )
+        return ["other.example.com"]
+
+    monkeypatch.setattr(_INSTALLER_GET_FORMAT_DOMAINS, discover)
+    with pytest.raises(HelperScopeConflict, match="different profile"):
+        installer.install(
+            bin_dir=str(bin_dir),
+            org="acme",
+            credential=CredentialResult(api_key="dummy", source_name="test"),
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    [launcher] = _bin_entries(bin_dir)
+    assert parse_launcher_env(launcher.read_text()) == {"CLOUDSMITH_PROFILE": "acme"}
+    config = json.loads((tmp_path / ".docker" / "config.json").read_text())
+    assert config["credHelpers"] == {installer.DEFAULT_HOST: "cloudsmith-acme"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_linux_helper_lock_survives_login_and_occupied_names(tmp_path, monkeypatch):
+    """The same private directory works before and after the runtime dir exists."""
+    from ....credential_helpers.docker import installer as docker
+
+    root = tmp_path / "tmp"
+    root.mkdir()
+    root.chmod(0o777)
+    with pytest.raises(OSError, match="Unsafe system temporary"):
+        docker._private_lock_dirs(root)
+    root.chmod(0o1777)
+    occupied = root / f"cloudsmith-docker-{os.geteuid()}-0"
+    occupied.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(
+        docker, "Path", lambda path: root if path == "/tmp" else Path(path)
+    )
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    [directory] = docker._user_lock_dirs()
+    assert directory != occupied
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    occupied.unlink()
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    assert directory in docker._user_lock_dirs()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_linux_competing_lock_directories_still_serialize(tmp_path, monkeypatch):
+    """A second process can claim a lower slot while a higher one is in use."""
+    from ....credential_helpers.docker import installer as docker
+
+    root = tmp_path / "tmp"
+    root.mkdir(mode=0o700)
+    occupied = root / f"cloudsmith-docker-{os.geteuid()}-0"
+    occupied.touch()
+    monkeypatch.setattr(
+        docker, "_user_lock_dirs", lambda: docker._private_lock_dirs(root)
+    )
+    with docker._helper_lock("cloudsmith", timeout=0):
+        occupied.unlink()
+        # Slot 0 is now available while the first install still holds slot 1.
+        with pytest.raises(TimeoutError), docker._helper_lock("cloudsmith", timeout=0):
+            pytest.fail("the second install bypassed the first")
+        assert occupied.is_dir()
+    with docker._helper_lock("cloudsmith", timeout=0):
+        assert len(docker._private_lock_dirs(root)) == 2
+
+
+@pytest.mark.windows
+def test_docker_config_updates_exclude_other_processes(tmp_path, monkeypatch):
+    """Both operations hold the same process lock while committing Docker config."""
+    from ....credential_helpers.docker import installer as docker
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    other_temp = tmp_path / "other-temp"
+    other_temp.mkdir()
+    merge = docker.merge_config_file
+    attempts = []
+
+    def check_locked(*args, **kwargs):
+        if kwargs.get("dry_run"):
+            return merge(*args, **kwargs)
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+from pathlib import Path
+import sys
+from cloudsmith_cli.credential_helpers.docker.installer import _docker_locks
+base = Path(sys.argv[1])
+for config, target, helper in [
+    (base / ".docker", base / "other-bin", "cloudsmith-other"),
+    (base / "other-config", base / ".cloudsmith" / "bin", "cloudsmith-other"),
+    (base / "other-config", base / "other-bin", "cloudsmith"),
+    (base / "other-config", base / "other-bin", "cloudsmith-other"),
+]:
+    try:
+        with _docker_locks(config, target, helper, timeout=0):
+            print("acquired")
+    except TimeoutError:
+        print("locked")
+""",
+                str(tmp_path),
+            ],
+            env={
+                **os.environ,
+                **dict.fromkeys(("TMP", "TEMP", "TMPDIR"), str(other_temp)),
+            },
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        attempts.append(process.stdout.splitlines())
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(docker, "merge_config_file", check_locked)
+    installer = DockerInstaller()
+    installer.install(discover=False)
+    installer.uninstall()
+    assert attempts == [["locked", "locked", "locked", "acquired"]] * 2
+
+
+def test_docker_checks_default_launcher_even_without_mappings(tmp_path, monkeypatch):
+    """Docker Desktop can see the default launcher after another install took its hosts."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    installer = DockerInstaller()
+    installer.install(discover=False, launcher_env={"CLOUDSMITH_PROFILE": "acme"})
+    installer.install(discover=False)
+    other = tmp_path / "other"
+    with pytest.raises(HelperScopeConflict, match="different profile"):
+        installer.install(
+            bin_dir=str(other),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    assert not other.exists()
+
+
+def test_docker_detects_a_shadowed_symlink(tmp_path, monkeypatch):
+    """Replacing a symlink would leave the earlier PATH entry unchanged."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    active, other = tmp_path / "active", tmp_path / "other"
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (active, other))))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(active), discover=False)
+    other.mkdir()
+    link = other / "docker-credential-cloudsmith"
+    link.symlink_to(active / link.name)
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.install(bin_dir=str(other), discover=False)
+    assert link.is_symlink()
+
+
+def test_docker_custom_paths_need_no_writable_home(tmp_path, monkeypatch):
+    """The home directory need not even exist when both paths are explicit."""
+    home = tmp_path / "missing"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    installer.uninstall(bin_dir=str(bin_dir))
+    assert not home.exists()
+
+
+def test_docker_explicit_paths_without_a_home(tmp_path, monkeypatch):
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", staticmethod(no_home))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    with pytest.raises(HelperScopeConflict):
+        installer.uninstall(bin_dir=str(bin_dir), workspace="acme")
+    installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+    assert not list(_bin_entries(bin_dir))
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("malformed", [False, True])
+@pytest.mark.parametrize("uninstall_path", ["original", "neither", "old"])
+def test_docker_upgrade_to_an_earlier_path_directory(
+    tmp_path, monkeypatch, malformed, uninstall_path
+):
+    """The future launcher wins on PATH, but cannot be uninstalled before it exists."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    target, old = resolve_bin_dir(), tmp_path / "old"
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (target, old))))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(old), discover=False)
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall()
+    installer.install(discover=False, dry_run=True)
+    assert not target.exists()
+    installer.install(discover=False)
+    [status] = installer.statuses()
+    name = launcher_filename("docker-credential-cloudsmith", windows=os.name == "nt")
+    assert Path(status["launcher"]) == target / name
+    old_launcher = old / name
+    if uninstall_path != "original":
+        monkeypatch.setenv("PATH", str(old if uninstall_path == "old" else tmp_path))
+    config_path = tmp_path / ".docker" / "config.json"
+    if malformed:
+        config_path.write_text("{")
+    original = config_path.read_bytes()
+    # Only the shadowed file needs to be touched. The config belongs to the
+    # active launcher and may be read-only or broken.
+    from ....credential_helpers.docker import installer as docker
+
+    lock = docker._directory_lock
+
+    def lock_launcher_only(directory, timeout):
+        assert directory == old.resolve()
+        return lock(directory, timeout)
+
+    monkeypatch.setattr(docker, "_directory_lock", lock_launcher_only)
+    preview = installer.uninstall(bin_dir=str(old), dry_run=True)
+    assert old_launcher.exists()
+    assert any("keep" in action and "credHelpers" in action for action in preview)
+    installer.uninstall(bin_dir=str(old))
+    assert not old_launcher.exists()
+    assert (target / name).exists()
+    assert config_path.read_bytes() == original
+
+
+def test_docker_uses_the_launcher_directory_on_path(tmp_path, monkeypatch):
+    """A second directory would leave Docker using the first launcher's settings."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    active, other = tmp_path / "active", tmp_path / "other"
+    monkeypatch.setenv("PATH", str(active))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    installer.install(bin_dir=str(active), discover=False, launcher_env=settings)
+
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.install(
+            bin_dir=str(other),
+            discover=False,
+            launcher_env={
+                **settings,
+                "CLOUDSMITH_API_HOST": "https://other.example.com",
+            },
+        )
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall(bin_dir=str(other), profile="acme")
+    [status] = installer.statuses()
+    assert status["launcher"] == str(next(_bin_entries(active)))
+    assert status["hosts"] == [installer.DEFAULT_HOST]
+    assert not other.exists()
+    installer.uninstall(bin_dir=str(active), profile="acme")
+    assert not list(_bin_entries(active))
+
+
+@pytest.mark.parametrize("operation", ["install", "reinstall", "uninstall"])
+def test_failed_docker_config_write_preserves_launcher(
+    tmp_path, monkeypatch, operation
+):
+    """A failed config update must leave the previous launcher usable for retries."""
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    config = docker_dir / "config.json"
+    original = None
+    if operation != "install":
+        installer.install(bin_dir=str(bin_dir), discover=False, launcher_env=settings)
+        original = config.read_bytes()
+    before = {p.name: p.read_bytes() for p in _bin_entries(bin_dir)}
+
+    with (
+        patch(
+            "cloudsmith_cli.core.cache_utils._atomic_write_text",
+            side_effect=OSError("disk full"),
+        ),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        if operation == "uninstall":
+            installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+        else:
+            installer.install(
+                bin_dir=str(bin_dir),
+                discover=False,
+                domains=("new.example.com",),
+                launcher_env={
+                    **settings,
+                    "CLOUDSMITH_API_HOST": "https://new.example.com",
+                },
+            )
+
+    assert {p.name: p.read_bytes() for p in _bin_entries(bin_dir)} == before
+    assert (config.read_bytes() if config.exists() else None) == original
+    if operation != "install":
+        installer.uninstall(bin_dir=str(bin_dir), profile="acme")
+        assert not list(_bin_entries(bin_dir))
+
+
+def test_docker_refuses_unverified_mappings_outside_path(tmp_path, monkeypatch):
+    """Docker Desktop can see a launcher that is missing from this shell's PATH."""
+    docker_dir = tmp_path / ".docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    installer = DockerInstaller()
+    installer.install(
+        bin_dir=str(tmp_path / "first"),
+        discover=False,
+        launcher_env={"CLOUDSMITH_PROFILE": "acme"},
+    )
+    config_path = docker_dir / "config.json"
+    original = config_path.read_bytes()
+    other = tmp_path / "other"
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.install(
+            bin_dir=str(other),
+            discover=False,
+            launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+        )
+    with pytest.raises(HelperScopeConflict, match="--bin-dir"):
+        installer.uninstall(bin_dir=str(other), workspace="acme")
+    assert not other.exists()
+    assert config_path.read_bytes() == original
+
+
+def test_docker_ignores_a_shim_with_the_helper_name_on_path(tmp_path, monkeypatch):
+    """A version manager shim has the name of the helper, but no scope."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    shim_dir = tmp_path / "shims"
+    shim_dir.mkdir()
+    shim = shim_dir / "docker-credential-cloudsmith-acme"
+    shim.write_bytes(b"\xcf\xfa\xed\xfe")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(shim_dir))
+
+    DockerInstaller().install(
+        bin_dir=str(tmp_path / "bin"),
+        discover=False,
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+    )
+
+    assert (tmp_path / "bin" / "docker-credential-cloudsmith-acme").exists()
+
+
+def test_docker_conflict_command_uses_windows_quoting(tmp_path, monkeypatch):
+    """cmd.exe reads only double quotes, and splits a command at an unquoted &."""
+    monkeypatch.setattr(
+        "cloudsmith_cli.credential_helpers.docker.installer.is_windows", lambda: True
+    )
+    bin_dir = tmp_path / "my bin&tools"
+    bin_dir.mkdir()
+    launcher = bin_dir / "docker-credential-cloudsmith-work-team.cmd"
+    launcher.write_text(
+        _launcher_content("cmd", windows=True, env={"CLOUDSMITH_PROFILE": "work&team"})
+    )
+
+    with pytest.raises(HelperScopeConflict) as conflict:
+        _check_scope(launcher, (None, "acme"))
+
+    assert str(conflict.value).endswith(f' -P "work&team" --bin-dir "{bin_dir}"')
+
+
+def test_docker_names_a_launcher_that_it_cannot_read(tmp_path):
+    """A launcher with an unclosed quote stops the install with its path."""
+    launcher = tmp_path / "docker-credential-cloudsmith-acme"
+    launcher.write_text("#!/bin/sh\nexport CLOUDSMITH_WORKSPACE='acme\n")
+
+    with pytest.raises(HelperScopeConflict) as conflict:
+        _check_scope(launcher, (None, "acme"))
+
+    assert str(launcher) in str(conflict.value)
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "root, leaf, env",
+    [
+        (None, None, "env"),
+        ("root", None, "env"),
+        (None, "leaf", "env"),
+        ("root", "leaf", "env"),
+        ("root", None, "missing"),
+    ],
+)
+def test_docker_uses_and_keeps_the_same_config_files(
+    runner, tmp_path, monkeypatch, root, leaf, env
+):
+    """Discovery and the generated launcher must select the same account."""
+    from ....cli.commands.main import main
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+
+    def files(source):
+        return tmp_path / f"{source}.ini", tmp_path / f"{source}-keys.ini"
+
+    def flags(source):
+        if source is None:
+            return []
+        config, creds = files(source)
+        return ["--config-file", str(config), "--credentials-file", str(creds)]
+
+    for source in ("env", "root", "leaf"):
+        config, creds = files(source)
+        config.write_text(f"[default]\napi_host=https://{source}.example.com\n")
+        creds.write_text(f"[default]\napi_key={source}-key\n")
+    env_config, env_creds = files(env)
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(
+            main,
+            [
+                *flags(root),
+                "credential-helper",
+                "install",
+                "docker",
+                "--bin-dir",
+                str(bin_dir),
+                "--no-discover",
+                *flags(leaf),
+            ],
+            env={
+                "CLOUDSMITH_CONFIG_FILE": str(env_config),
+                "CLOUDSMITH_CREDENTIALS_FILE": str(env_creds),
+            },
+        )
+
+    assert result.exit_code == 0, result.output
+    expected = leaf or root or env
+    context = resolve.call_args.args[0]
+    assert context.api_key_from_file == f"{expected}-key"
+    assert context.api_host == f"https://{expected}.example.com"
+    [launcher] = _bin_entries(bin_dir)
+    settings = parse_launcher_env(launcher.read_text())
+    config, creds = files(expected)
+    assert settings["CLOUDSMITH_CONFIG_FILE"] == str(config.resolve())
+    assert settings["CLOUDSMITH_CREDENTIALS_FILE"] == str(creds.resolve())
+
+
+def test_docker_root_profile_flag_overrides_the_environment(
+    runner, tmp_path, monkeypatch
+):
+    """A -P flag on the root command overrides CLOUDSMITH_PROFILE."""
+    from ....cli.commands.main import main
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    args = ["docker", "--bin-dir", str(bin_dir), "-w", "acme"]
+    env = {"CLOUDSMITH_PROFILE": "other"}
+
+    installed = runner.invoke(
+        main,
+        ["-P", "work", "credential-helper", "install", *args, "--no-discover"],
+        env=env,
+    )
+    launchers = sorted(path.name for path in _bin_entries(bin_dir))
+    uninstalled = runner.invoke(
+        main, ["-P", "work", "credential-helper", "uninstall", *args], env=env
+    )
+
+    assert installed.exit_code == 0, installed.output
+    assert uninstalled.exit_code == 0, uninstalled.output
+    assert launchers == ["docker-credential-cloudsmith-work-acme"]
+    assert not list(_bin_entries(bin_dir))
+
+
+@pytest.mark.parametrize("flag", ["-w", "--oidc-org"])
+@pytest.mark.parametrize("value", ["acme", ""])
+def test_uninstall_of_another_helper_refuses_a_workspace(
+    runner, tmp_path, monkeypatch, flag, value
+):
+    """Only a Docker helper has a Workspace scope, so the flag cannot select a setup."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    result = runner.invoke(uninstall_cmd, ["maven", "--dry-run", flag, value])
+
+    assert result.exit_code == 2
+    assert "--workspace applies only to docker." in result.output
+
+
+def test_docker_uninstall_accepts_the_oidc_org_alias(runner, tmp_path, monkeypatch):
+    """--oidc-org works, but warns that it is deprecated."""
+    from ....cli.commands.credential_helper.manage import uninstall_cmd
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    DockerInstaller().install(
+        bin_dir=str(bin_dir),
+        discover=False,
+        launcher_env={"CLOUDSMITH_WORKSPACE": "acme"},
+    )
+
+    result = runner.invoke(
+        uninstall_cmd, ["docker", "--bin-dir", str(bin_dir), "--oidc-org", "acme"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert not list(_bin_entries(bin_dir))
+    assert "`--oidc-org` is deprecated" in result.stderr
 
 
 def test_pnpm_installer_install(tmp_path: Path, monkeypatch: MonkeyPatch):
@@ -773,7 +2213,7 @@ def test_pnpm_uninstall_removes_launcher_without_npmrc(
 
 
 def test_docker_installer_status_type_contract(tmp_path, monkeypatch):
-    """status()['launcher'] is str when installed and None when not — never a Path.
+    """statuses()[0]['launcher'] is a str when installed, else None, never a Path.
 
     Retained guard: the -F json Path-serialization regression.
     """
@@ -788,7 +2228,7 @@ def test_docker_installer_status_type_contract(tmp_path, monkeypatch):
         "cloudsmith_cli.credential_helpers.docker.installer.resolve_bin_dir",
         return_value=bin_dir,
     ):
-        result_before = installer.status()
+        [result_before] = installer.statuses()
 
     assert result_before["launcher"] is None
     assert not isinstance(result_before["launcher"], Path)
@@ -799,7 +2239,7 @@ def test_docker_installer_status_type_contract(tmp_path, monkeypatch):
         "cloudsmith_cli.credential_helpers.docker.installer.resolve_bin_dir",
         return_value=bin_dir,
     ):
-        result_after = installer.status()
+        [result_after] = installer.statuses()
 
     launcher = result_after["launcher"]
     assert launcher is not None
@@ -1042,7 +2482,8 @@ def test_autodiscovery(tmp_path, monkeypatch, scenario):
         assert (bin_dir / "docker-credential-cloudsmith").exists()
         warning_actions = [a for a in actions if a.startswith("WARNING")]
         assert warning_actions, f"Expected a WARNING action, got: {actions}"
-        assert any("network down" in a for a in warning_actions)
+        assert all("network down" not in a for a in warning_actions)
+        assert any("--refresh" in a for a in warning_actions)
 
 
 # ---------------------------------------------------------------------------
@@ -1359,11 +2800,13 @@ def test_output_format_json(
     Retained guard: list -F json serialises a launcher path (str), not a Path object.
     """
 
-    def _docker_stub_status_fn(_self):
-        return {
-            "launcher": "/some/bin/docker-credential-cloudsmith",
-            "hosts": ["docker.cloudsmith.io"],
-        }
+    def _docker_stub_statuses_fn(_self):
+        return [
+            {
+                "launcher": "/some/bin/docker-credential-cloudsmith",
+                "hosts": ["docker.cloudsmith.io"],
+            }
+        ]
 
     def _pnpm_stub_status_fn(_self):
         return {
@@ -1373,7 +2816,7 @@ def test_output_format_json(
 
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
     monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(tmp_path / ".npmrc"))
-    monkeypatch.setattr(DockerInstaller, "status", _docker_stub_status_fn)
+    monkeypatch.setattr(DockerInstaller, "statuses", _docker_stub_statuses_fn)
     monkeypatch.setattr(PNPMInstaller, "status", _pnpm_stub_status_fn)
 
     from ....cli.commands.credential_helper import manage as manage_mod
@@ -1481,6 +2924,7 @@ def test_docker_unparsable_config_fails_without_write(
     assert str(config_path) in result.output
     assert config_path.read_text(encoding="utf-8") == original_text
     assert not (docker_dir / "config.json.bak").exists()
+    assert not list(_bin_entries(tmp_path / "bin"))
 
 
 def test_pnpm_install_coerces_malformed_cred_helpers(tmp_path: Path, monkeypatch):
@@ -1755,3 +3199,448 @@ def test_group_help_shows_helper_summary(runner, helper: str, summary: str) -> N
     assert result.exit_code == 0
     command_rows = [line.split(None, 1) for line in result.stdout.splitlines()]
     assert [helper, summary] in command_rows
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix shell quoting")
+@pytest.mark.parametrize("setting", ["CLOUDSMITH_PROFILE", "CLOUDSMITH_WORKSPACE"])
+@pytest.mark.parametrize("separator", ["\r", "\r\n"])
+def test_docker_preserves_carriage_returns_in_scope(
+    tmp_path, monkeypatch, setting, separator
+):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = str(tmp_path / "bin")
+    installer = DockerInstaller()
+    scope = f"team{separator}one"
+    for _ in range(2):
+        installer.install(
+            bin_dir=bin_dir, discover=False, launcher_env={setting: scope}
+        )
+
+    def uninstall(value):
+        if setting == "CLOUDSMITH_PROFILE":
+            installer.uninstall(bin_dir=bin_dir, profile=value)
+        else:
+            installer.uninstall(bin_dir=bin_dir, workspace=value)
+
+    with pytest.raises(HelperScopeConflict):
+        uninstall("team\none")
+    uninstall(scope)
+    assert not list(_bin_entries(Path(bin_dir)))
+
+
+@pytest.mark.windows
+def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows permissions")
+    import win32security
+
+    def acl(path):
+        descriptor = win32security.GetFileSecurity(
+            str(path), win32security.DACL_SECURITY_INFORMATION
+        )
+        entries = descriptor.GetSecurityDescriptorDacl()
+        return [entries.GetAce(i) for i in range(entries.GetAceCount())]
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    subprocess.run(
+        ["icacls", str(bin_dir), "/grant", "*S-1-1-0:(OI)(CI)(RX)"], check=True
+    )
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    [launcher] = _bin_entries(bin_dir)
+    inherited = acl(launcher)
+    everyone = win32security.ConvertStringSidToSid("S-1-1-0")
+    assert any(entry[2] == everyone for entry in inherited)
+    subprocess.run(["icacls", str(launcher), "/inheritance:d"], check=True)
+    original = acl(launcher)
+    assert original != inherited
+    with (
+        patch(
+            "cloudsmith_cli.core.cache_utils._atomic_write_text",
+            side_effect=OSError("disk full"),
+        ),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        installer.install(
+            bin_dir=str(bin_dir), discover=False, domains=("new.example.com",)
+        )
+    assert acl(launcher) == original
+    installer.install(bin_dir=str(bin_dir), discover=False)
+    assert acl(launcher) == inherited
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("config_state", ["existing", "new", "unchanged"])
+def test_failed_launcher_replacement_preserves_concurrent_docker_edits(
+    tmp_path, monkeypatch, config_state
+):
+    """Docker can update its config after our write without taking our locks."""
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    target = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(target))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    inode = launcher.stat()
+    original = launcher.read_bytes()
+    if config_state == "new":
+        config.unlink()
+    elif config_state == "existing":
+        config.write_bytes(b'{"auths":{"other.example":{}}}')
+    concurrent = b'{\r\n  "auths": {"concurrent.example": {}}\r\n}\r\n'
+    backup = config.with_name("config.json.bak")
+    backup.write_bytes(b"old unrelated backup")
+    host = installer.DEFAULT_HOST if config_state == "unchanged" else "new.example"
+    replace = Path.replace
+
+    def fail_publish(path, destination):
+        if destination == launcher:
+            assert json.loads(config.read_text())["credHelpers"][host] == "cloudsmith"
+            config.write_bytes(concurrent)
+            raise PermissionError("publish denied")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(OSError) as exc:
+        installer.install(bin_dir=str(target), domains=(host,), discover=False)
+    assert config.read_bytes() == concurrent
+    if config_state == "unchanged":
+        assert "publish denied" in str(exc.value)
+    else:
+        assert "retry the install" in str(exc.value)
+        assert "credHelpers" in str(exc.value)
+    if config_state != "existing":
+        assert backup.read_bytes() == b"old unrelated backup"
+    assert os.path.samestat(launcher.stat(), inode)
+    assert launcher.read_bytes() == original
+    assert list(_bin_entries(target)) == [launcher]
+
+
+@pytest.mark.windows
+def test_docker_reinstall_keeps_old_launcher_until_config_is_saved(
+    tmp_path, monkeypatch
+):
+    from ....credential_helpers.docker import installer as docker
+
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    target = tmp_path / "bin"
+    monkeypatch.setenv("PATH", str(target))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    inode = launcher.stat()
+    merge = docker.merge_config_file
+
+    def check_launcher(*args, **kwargs):
+        assert os.path.samestat(launcher.stat(), inode)
+        return merge(*args, **kwargs)
+
+    monkeypatch.setattr(docker, "merge_config_file", check_launcher)
+    with patch.object(os, "link", side_effect=OSError("hard links unsupported")):
+        installer.install(
+            bin_dir=str(target),
+            discover=False,
+            domains=("new.example",),
+            launcher_env={"CLOUDSMITH_API_HOST": "https://new.example"},
+        )
+    assert "new.example" in launcher.read_text()
+    assert "new.example" in json.loads(config.read_text())["credHelpers"]
+
+
+def test_docker_discovery_transport_error_is_actionable_and_redacted(
+    tmp_path, monkeypatch
+):
+    from ....core.api.exceptions import ApiException
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    with patch(
+        _INSTALLER_GET_FORMAT_DOMAINS,
+        side_effect=ApiException(status=0, detail="https://secret.example.com/key"),
+    ):
+        actions = DockerInstaller().install(
+            bin_dir=str(tmp_path / "bin"),
+            org="acme",
+            credential=CredentialResult(api_key="dummy", source_name="test"),
+        )
+    message = " ".join(actions)
+    assert "API connection" in message and "certificate" in message
+    assert "status 0" not in message and "secret.example" not in message
+
+
+@pytest.mark.parametrize("failure", ["reservation", "superseded", "publish"])
+def test_failed_explicit_refresh_leaves_docker_unchanged(
+    tmp_path, monkeypatch, runner, failure
+):
+    from ....credential_helpers import domains
+
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    monkeypatch.setenv("CLOUDSMITH_API_KEY", "dummy")
+    monkeypatch.setenv("CLOUDSMITH_API_HOST", "https://api.cloudsmith.io")
+    docker = domains.get_cache_path(
+        "acme", "https://api.cloudsmith.io", require_verified=True
+    )
+    domains.write_cache(
+        docker,
+        "acme",
+        [
+            {
+                "domain_name": "stale.example",
+                "domain_scope": "WORKSPACE",
+                "domain_type": "NATIVE_DOCKER",
+            }
+        ],
+    )
+    config = tmp_path / ".docker" / "config.json"
+    config.parent.mkdir()
+    original = b'{"credHelpers":{"unrelated.example":"other"}}'
+    config.write_bytes(original)
+    if failure == "reservation":
+        monkeypatch.setattr(domains, "_begin_lookup", lambda path: None)
+    elif failure == "superseded":
+        monkeypatch.setattr(domains, "_still_current", lambda *args: False)
+    else:
+        monkeypatch.setattr(
+            domains, "_replace_or_invalidate", lambda *args, **kwargs: False
+        )
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains", lambda *args, **kwargs: []
+    )
+    result = runner.invoke(
+        credential_helper,
+        [
+            "install",
+            "docker",
+            "-w",
+            "acme",
+            "--refresh",
+            "--bin-dir",
+            str(tmp_path / "bin"),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "retry" in result.stderr.lower()
+    assert config.read_bytes() == original
+    assert not list(_bin_entries(tmp_path / "bin"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory locking")
+def test_docker_directory_lock_on_nfs(tmp_path, monkeypatch):
+    """Simulate Linux NFS denying a write lock on a directory descriptor."""
+    import errno
+    import filelock
+    from ....credential_helpers.docker.installer import _directory_lock
+
+    def reject_directory(fd, *, blocking):
+        assert stat.S_ISDIR(os.fstat(fd).st_mode)
+        raise OSError(errno.EBADF, "read-only directory descriptor")
+
+    monkeypatch.setattr(filelock, "lock_descriptor", reject_directory)
+    config, target = tmp_path / "docker", tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    monkeypatch.setenv("PATH", str(target))
+    target.mkdir()
+    target.chmod(0o775)
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    for directory, mode in [(config, 0o600), (target, 0o660)]:
+        path = directory / ".cloudsmith-docker.lock"
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+        with filelock.FileLock(path, preserve_lock_file=True):
+            with pytest.raises(TimeoutError), _directory_lock(directory, timeout=0):
+                pytest.fail("contended lock was bypassed")
+    installer.uninstall(bin_dir=str(target))
+    assert not list(_bin_entries(target))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory locking")
+def test_docker_busy_directory_does_not_fall_back_to_a_file(tmp_path):
+    from ....credential_helpers.docker.installer import _directory_lock
+
+    with _directory_lock(tmp_path, timeout=0):
+        with pytest.raises(TimeoutError), _directory_lock(tmp_path, timeout=0):
+            pytest.fail("contended directory was bypassed")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["tls", "transport", "api", "unexpected", "workspace", "credential", "no-discover"],
+)
+def test_failed_docker_discovery_aborts_explicit_reinstall(
+    tmp_path, monkeypatch, failure
+):
+    from ....core.api.exceptions import ApiException
+    from ....credential_helpers.domains import DomainRefreshError
+
+    config = tmp_path / "docker" / "config.json"
+    target = tmp_path / "bin"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setenv("PATH", str(target))
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(target), discover=False)
+    [launcher] = _bin_entries(target)
+    original = launcher.read_bytes(), config.read_bytes()
+
+    def fail_lookup(*args, **kwargs):
+        if failure == "unexpected":
+            raise ValueError("private.example")
+        assert failure in ("api", "transport")
+        raise ApiException(
+            status=403 if failure == "api" else 0, detail="private.example"
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", fail_lookup)
+    monkeypatch.setattr(
+        "cloudsmith_cli.credential_helpers.domains.get_default_config_path",
+        lambda: str(tmp_path),
+    )
+    with pytest.raises(DomainRefreshError) as error:
+        installer.install(
+            bin_dir=str(target),
+            discover=failure != "no-discover",
+            refresh=True,
+            org=None if failure == "workspace" else "acme",
+            credential=None
+            if failure == "credential"
+            else CredentialResult(api_key="dummy", source_name="test"),
+            api_host="https://api.example",
+            tls={"ssl_verify": failure != "tls", "ssl_verify_strict": True},
+            launcher_env={"CLOUDSMITH_API_HOST": "https://api.example"},
+            domains=("new.example",),
+        )
+    assert "private.example" not in str(error.value)
+    assert (launcher.read_bytes(), config.read_bytes()) == original
+    assert not config.with_name("config.json.bak").exists()
+
+
+@pytest.mark.parametrize(
+    "missing", ["workspace", "credential", "verification", "discovery", None]
+)
+def test_docker_refresh_preview_validates_without_discovery(
+    tmp_path, monkeypatch, missing
+):
+    from ....credential_helpers.domains import DomainRefreshError
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "docker"))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(
+        _INSTALLER_GET_FORMAT_DOMAINS,
+        lambda *args, **kwargs: pytest.fail("live discovery"),
+    )
+
+    def preview():
+        return DockerInstaller().install(
+            bin_dir=str(tmp_path / "bin"),
+            dry_run=True,
+            refresh=True,
+            discover=missing != "discovery",
+            org=None if missing == "workspace" else "acme",
+            credential=None
+            if missing == "credential"
+            else CredentialResult(api_key="dummy", source_name="test"),
+            tls={"ssl_verify": missing != "verification", "ssl_verify_strict": True},
+        )
+
+    if missing:
+        with pytest.raises(DomainRefreshError):
+            preview()
+    else:
+        assert any("dry run" in action for action in preview())
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["order", "cache"])
+def test_uncommitted_discovery_cannot_supply_docker_credentials_or_mappings(
+    tmp_path, monkeypatch, failure
+):
+    from ....credential_helpers import domains
+    from ....credential_helpers.backends import BackendKind
+
+    config = tmp_path / "docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    host = "https://api.example"
+    entry = {
+        "domain_name": "uncommitted.example",
+        "domain_scope": "WORKSPACE",
+        "domain_type": "NATIVE_DOCKER",
+    }
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: [entry],
+    )
+    write = domains.atomic_write_json
+
+    def fail_commit(path, data, **kwargs):
+        if failure == "order" and path.suffix == ".request" and data[2]:
+            raise OSError("order write failed")
+        if failure == "cache" and path.suffix == ".json":
+            raise OSError("cache write failed")
+        write(path, data, **kwargs)
+
+    monkeypatch.setattr(domains, "atomic_write_json", fail_commit)
+    assert domains.get_format_domains("acme", BackendKind.DOCKER, api_host=host) == []
+    installer = DockerInstaller()
+    actions = installer.install(
+        bin_dir=str(tmp_path / "bin"),
+        org="acme",
+        api_host=host,
+        credential=CredentialResult(api_key="dummy", source_name="test"),
+    )
+    assert any("WARNING" in action and "Could not save" in action for action in actions)
+    assert json.loads(config.read_text())["credHelpers"] == {
+        installer.DEFAULT_HOST: "cloudsmith"
+    }
+
+
+@pytest.mark.windows
+def test_off_path_scoped_default_retains_mappings_until_last_uninstall(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    config = tmp_path / ".docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    old, default = tmp_path / "old", resolve_bin_dir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    installer = DockerInstaller()
+    settings = {"CLOUDSMITH_PROFILE": "acme"}
+    installer.install(bin_dir=str(default), discover=False, launcher_env=settings)
+    [launcher] = _bin_entries(default)
+    old.mkdir()
+    (old / launcher.name).write_bytes(launcher.read_bytes())
+    original = config.read_bytes()
+    with pytest.raises(HelperScopeConflict):
+        installer.uninstall(bin_dir=str(old), workspace="acme")
+    for dry_run in (True, False):
+        actions = installer.uninstall(bin_dir=str(old), profile="acme", dry_run=dry_run)
+        assert any(str(launcher) in a and "credHelpers" in a for a in actions)
+        assert (old / launcher.name).exists() is dry_run
+        assert launcher.exists()
+        assert config.read_bytes() == original
+    installer.uninstall(profile="acme")
+    assert not launcher.exists()
+    assert not json.loads(config.read_text()).get("credHelpers")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink")
+def test_off_path_default_link_still_needs_its_target(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    config = tmp_path / ".docker" / "config.json"
+    monkeypatch.setenv("DOCKER_CONFIG", str(config.parent))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    old, default = tmp_path / "old", resolve_bin_dir()
+    installer = DockerInstaller()
+    installer.install(bin_dir=str(old), discover=False)
+    [launcher] = _bin_entries(old)
+    default.mkdir(parents=True)
+    (default / launcher.name).symlink_to(launcher)
+    original = config.read_bytes()
+    with pytest.raises(HelperScopeConflict, match="links to"):
+        installer.uninstall(bin_dir=str(old))
+    assert launcher.exists()
+    assert config.read_bytes() == original

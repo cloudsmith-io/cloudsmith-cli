@@ -20,6 +20,11 @@ def _warn(context: CredentialContext, message: str, *args: object) -> None:
         logger.warning("%s", rendered)
 
 
+def _sensitive_host(context: CredentialContext) -> bool:
+    """A private configuration can supply URL credentials or a token."""
+    return any(delimiter in context.api_host for delimiter in "@?#")
+
+
 def _log_exchange_diagnostics(
     *,
     context: CredentialContext,
@@ -32,7 +37,8 @@ def _log_exchange_diagnostics(
     _warn(context, "OIDC exchange diagnostics:")
     _warn(context, "  Workspace: %s", org)
     _warn(context, "  Service slug: %s", service_slug)
-    _warn(context, "  Cloudsmith API host: %s", context.api_host)
+    if not _sensitive_host(context):
+        _warn(context, "  Cloudsmith API host: %s", context.api_host)
     _warn(context, "  Vendor detector: %s", detector_name)
 
     try:
@@ -160,7 +166,11 @@ class OidcProvider(CredentialProvider):
                 oidc_token=vendor_token,
             )
         except OidcExchangeError as exc:
-            _warn(context, "OIDC: Token exchange failed: %s", exc)
+            # HTTP errors can echo the request URL.
+            if _sensitive_host(context):
+                _warn(context, "OIDC: Token exchange failed.")
+            else:
+                _warn(context, "OIDC: Token exchange failed: %s", exc)
             _log_exchange_diagnostics(
                 context=context,
                 detector_name=detector.name,
@@ -174,7 +184,8 @@ class OidcProvider(CredentialProvider):
                 context,
                 "OIDC: Token exchange failed unexpectedly. Use --debug for details.",
             )
-            logger.debug("OidcProvider: OIDC token exchange error", exc_info=True)
+            if not _sensitive_host(context):
+                logger.debug("OidcProvider: OIDC token exchange error", exc_info=True)
             _log_exchange_diagnostics(
                 context=context,
                 detector_name=detector.name,

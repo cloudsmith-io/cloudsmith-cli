@@ -9,7 +9,7 @@ Provides ``credential-helper install``, ``credential-helper uninstall``, and
 from __future__ import annotations
 
 import sys
-from functools import partial
+from functools import partial, wraps
 from urllib.parse import urlsplit
 
 import click
@@ -45,9 +45,13 @@ from cloudsmith_cli.credential_helpers.terraform.terraformrc import (
 from cloudsmith_cli.credential_helpers.yarn.installer import YarnInstaller
 
 from ....core.session import create_requests_session
-from ....credential_helpers.docker.installer import DockerInstaller
-from ... import early_access, utils
+from ....credential_helpers.docker.installer import (
+    DockerInstaller,
+    HelperScopeConflict,
+)
+from ... import deprecation, early_access, utils, validators
 from ...decorators import (
+    command_line_value,
     common_api_auth_options,
     common_cli_config_options,
     common_cli_output_options,
@@ -171,20 +175,22 @@ def _terraform_helper_args(ctx, opts, repo: str | None = None) -> tuple[str, ...
         args.extend(["--credentials-file", creds_file])
     if opts.api_host:
         args.extend(["--api-host", opts.api_host])
-    if opts.proxy and not _proxy_has_credentials(opts.proxy):
+    if opts.proxy and not _url_has_credentials(opts.proxy):
         args.extend(["--proxy", opts.proxy])
     return tuple(args)
 
 
-def _proxy_has_credentials(proxy: str) -> bool:
-    """Return True if the proxy URL carries a username or password."""
-    parsed = urlsplit(proxy if "://" in proxy else f"//{proxy}")
+def _url_has_credentials(url: str) -> bool:
+    """Return True if the URL carries a username or password."""
+    # Only a leading scheme introduces the authority. A path can contain ://.
+    authority = validators.API_HOST_SCHEME_RE.sub("", url.strip()).lstrip("/")
+    parsed = urlsplit("//" + authority)
     return parsed.username is not None or parsed.password is not None
 
 
 def _terraform_proxy_next_steps(opts) -> list[str]:
     """Return the post-install guidance when the proxy was not baked in."""
-    if not opts.proxy or not _proxy_has_credentials(opts.proxy):
+    if not opts.proxy or not _url_has_credentials(opts.proxy):
         return []
     return [
         (
@@ -196,8 +202,18 @@ def _terraform_proxy_next_steps(opts) -> list[str]:
 
 
 # Other users can read a launcher, so it never holds a secret.  A proxy URL can
-# hold credentials.
-_NEVER_KEPT = ("api_key", "api_headers", "keyring_key", "proxy")
+# hold credentials.  The colour settings are for the terminal of the install.
+# Trust exceptions for directory-relative config belong to the runtime environment.
+_NEVER_KEPT = (
+    "allowed_api_host_suffixes",
+    "allowed_proxy_suffixes",
+    "api_key",
+    "api_headers",
+    "keyring_key",
+    "proxy",
+    "color",
+    "force_color_env",
+)
 
 
 def _main_envvar(option) -> str:
@@ -216,10 +232,9 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
     deprecated spelling is kept under the environment variable of the option
     that replaces it.
     """
-    contexts = []
-    while ctx is not None:
-        contexts.insert(0, ctx)
-        ctx = ctx.parent
+    contexts = [ctx]
+    while (parent := contexts[0].parent) is not None:
+        contexts.insert(0, parent)
 
     supplied = (ParameterSource.COMMANDLINE, ParameterSource.ENVIRONMENT)
     settings = {}
@@ -239,6 +254,46 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
                     str(value).lower() if isinstance(value, bool) else value
                 )
     return settings
+
+
+def _validate_launcher_host(f):
+    """Reject secrets before credential providers can report the API host."""
+
+    @click.pass_context
+    @wraps(f)
+    def wrapper(ctx, *args, **kwargs):
+        installer = _INSTALLERS.get(kwargs["helper"])
+        if getattr(installer, "KEEPS_INSTALL_TIME_SETTINGS", False):
+            # Config-file values stay in the file. Only a flag or environment
+            # value will be copied into the launcher.
+            context = ctx
+            while context is not None:
+                if context.get_parameter_source("api_host") in (
+                    ParameterSource.COMMANDLINE,
+                    ParameterSource.ENVIRONMENT,
+                ):
+                    _check_launcher_host(context.params["api_host"])
+                    break
+                context = context.parent
+        return ctx.invoke(f, *args, **kwargs)
+
+    return wrapper
+
+
+def _check_launcher_host(api_host: str) -> None:
+    """Only allow API host URLs safe to persist in a readable launcher."""
+    if "?" in api_host or "#" in api_host:
+        raise click.ClickException(
+            "Remove the query or fragment from the API host. The CLI needs a base "
+            "URL to append API paths. If the URL also contains credentials, keep "
+            "the cleaned base URL in a private config.ini profile."
+        )
+    if "@" in api_host:
+        raise click.ClickException(
+            "The API host contains credentials and other users can read the launcher. "
+            "Set api_host in a profile of a config.ini file that only you can read. "
+            "Then install with -P <profile>, without --api-host or CLOUDSMITH_API_HOST."
+        )
 
 
 _REPO_FLAGS = ("-r", "--repo", "--repository")
@@ -371,6 +426,7 @@ def _terraform_workspace_next_steps(helper_args: tuple[str, ...]) -> list[str]:
 @common_cli_config_options
 @common_cli_output_options
 @common_api_auth_options
+@_validate_launcher_host
 @resolve_credentials
 @click.pass_context
 def install_cmd(
@@ -395,6 +451,21 @@ def install_cmd(
     NuGet 6.13+ (.NET SDK 9.0.200+, Visual Studio 17.13+) finds the provider
     on PATH. Add the launcher directory to PATH in the shell or IDE that runs
     NuGet. Use --workspace to discover custom feeds or --domain to name a host.
+
+    Docker keeps the profile and Workspace supplied by flags or environment
+    variables in a named launcher. When you supply only one, the other uses
+    the configuration or its default. Without either, the launcher reads both
+    from the environment where Docker runs. API keys stay out of the launcher.
+
+    Docker may run the launcher from another directory. If you rely on a
+    project-local config.ini or credentials.ini, pass --config-file or
+    --credentials-file explicitly so the launcher keeps its absolute path.
+
+    Docker requires verified HTTPS to discover custom registries. With
+    verification disabled, only previously verified cache entries can
+    authorize custom registries. Docker --refresh requires discovery, a
+    Workspace and credentials. If the refresh fails, the launcher and
+    Docker config stay unchanged.
 
     Important for pnpm: The tokenHelper directive is only honored in the
     user-level ~/.npmrc file, not in a project-level .npmrc. This is a pnpm
@@ -459,6 +530,11 @@ def install_cmd(
         helper_args = _terraform_helper_args(ctx, opts, repo)
         install_kwargs["helper_args"] = helper_args
 
+    if helper == "docker":
+        install_kwargs["tls"] = {
+            "ssl_verify": opts.ssl_verify,
+            "ssl_verify_strict": opts.ssl_verify_strict,
+        }
     if getattr(installer, "KEEPS_INSTALL_TIME_SETTINGS", False):
         install_kwargs["launcher_env"] = _launcher_settings_from_cli(ctx)
     install_kwargs.update(_progress_option(installer))
@@ -474,6 +550,7 @@ def install_cmd(
         ExtensionsFileError,
         ConfigFileConflict,
         UnsafeLauncherValue,
+        HelperScopeConflict,
         MavenrcNotSupported,
         BuildToolError,
     ) as exc:
@@ -551,17 +628,50 @@ def install_cmd(
     help="Maven, sbt and Yarn only: remove the setup of the project in the "
     "current directory.",
 )
+@click.option(
+    "--remove-stale-mappings",
+    cls=HelperOption,
+    helpers=("docker",),
+    is_flag=True,
+    help="Docker only: remove mappings for a missing scoped launcher. "
+    "Supply the original -P or -w flags and check --dry-run first. "
+    "This never deletes a launcher.",
+)
+@click.option(
+    "-w",
+    "--workspace",
+    "workspace",
+    help="Docker only: remove the helper that was installed for this Workspace.",
+)
+@deprecation.alias_options(deprecation.WORKSPACE_ALIASES)
 @common_cli_config_options
 @common_cli_output_options
 @click.pass_context
 def uninstall_cmd(
-    ctx, opts, helper: str, bin_dir: str | None, dry_run: bool, local: bool
+    ctx,
+    opts,
+    helper: str,
+    bin_dir: str | None,
+    dry_run: bool,
+    local: bool,
+    workspace: str | None,
+    **workspace_aliases,
 ) -> None:
     """Uninstall a credential helper launcher and remove its config entries.
 
     HELPER is the name of the credential helper to uninstall: one of ``cargo``,
     ``docker``, ``gradle``, ``maven``, ``nuget``, ``pnpm``, ``sbt``, ``terraform`` or
     ``yarn``.
+
+    For Docker, use -P and -w to match the profile and Workspace supplied by
+    flags or environment variables at install time. For example, remove a
+    Workspace-only install with ``uninstall docker -w acme``. With neither flag,
+    uninstall selects the unscoped helper regardless of the current environment.
+    If you installed with --bin-dir, pass that directory again.
+
+    If a scoped launcher was deleted, use --remove-stale-mappings only after
+    checking that no other installation uses that helper name. The mapping
+    records the name alone, so the original scope cannot be verified.
 
     Examples:
 
@@ -578,17 +688,31 @@ def uninstall_cmd(
         $ cloudsmith credential-helper uninstall maven
     """
     installer = _get_installer(helper)
-    try:
-        actions = installer.uninstall(
-            bin_dir=bin_dir,
-            dry_run=dry_run,
-            **_helper_options(ctx, helper),
-            **_progress_option(installer),
+    alias_workspace = deprecation.pop_alias_options(
+        ctx, workspace_aliases, deprecation.WORKSPACE_ALIASES
+    )
+    if helper != "docker" and (workspace is not None or alias_workspace is not None):
+        raise click.UsageError("--workspace applies only to docker.", ctx)
+    uninstall_kwargs = {
+        "bin_dir": bin_dir,
+        "dry_run": dry_run,
+        **_helper_options(ctx, helper),
+        **_progress_option(installer),
+    }
+    # The scope comes only from flags, so that a shell with CLOUDSMITH_PROFILE
+    # or CLOUDSMITH_WORKSPACE can still remove the unscoped helper.
+    if helper == "docker":
+        uninstall_kwargs["profile"] = command_line_value(ctx, "profile")
+        uninstall_kwargs["workspace"] = (
+            workspace if workspace is not None else alias_workspace
         )
+    try:
+        actions = installer.uninstall(**uninstall_kwargs)
     except (
         ConfigFileParseError,
         ProjectNotFound,
         ConfigFileConflict,
+        HelperScopeConflict,
         BuildToolError,
     ) as exc:
         raise click.ClickException(str(exc))
@@ -654,14 +778,17 @@ def list_cmd(ctx, opts) -> None:
     data = []
     for name, cls in sorted(_INSTALLERS.items()):
         installer = cls()
-        st = installer.status()
-        data.append(
+        # Docker can have one helper for each profile and Workspace.
+        statuses = getattr(installer, "statuses", None)
+        data.extend(
             {
                 "helper": name,
                 "summary": installer.summary,
+                "cred_helper": st.get("name"),
                 "launcher": st.get("launcher"),
                 "hosts": st.get("hosts", []),
             }
+            for st in (statuses() if statuses else [installer.status()])
         )
 
     if utils.maybe_print_as_json(opts, data):
@@ -674,6 +801,8 @@ def list_cmd(ctx, opts) -> None:
         summary = entry["summary"]
 
         click.echo(f"{name}  ({summary})", err=use_stderr)
+        if entry["cred_helper"]:
+            click.echo(f"  helper   : {entry['cred_helper']}", err=use_stderr)
         if launcher:
             click.echo(f"  launcher : {launcher}", err=use_stderr)
         else:

@@ -23,7 +23,9 @@ class ConfigFileParseError(ValueError):
     """The config file exists but does not contain a valid object."""
 
 
-def _atomic_write_text(dest: str, text: str, *, mode: int = 0o600) -> None:
+def _atomic_write_text(
+    dest: str, text: str, *, mode: int = 0o600, mtime_ns: int | None = None
+) -> None:
     """Atomically write *text* to *dest* using a sibling temp file.
 
     Caller is responsible for ensuring the parent directory exists.
@@ -36,6 +38,8 @@ def _atomic_write_text(dest: str, text: str, *, mode: int = 0o600) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp_path, mode)
+        if mtime_ns is not None:
+            os.utime(tmp_path, ns=(mtime_ns, mtime_ns))
         os.replace(tmp_path, dest)
     except (OSError, TypeError, ValueError):
         try:
@@ -45,16 +49,22 @@ def _atomic_write_text(dest: str, text: str, *, mode: int = 0o600) -> None:
         raise
 
 
-def atomic_write_json(path: str | os.PathLike, data: Any, *, mode: int = 0o600) -> None:
+def atomic_write_json(
+    path: str | os.PathLike,
+    data: Any,
+    *,
+    mode: int = 0o600,
+    mtime_ns: int | None = None,
+) -> None:
     """Atomically write JSON to a file with restrictive permissions.
 
     Writes to a sibling temp file, fsyncs, sets mode, then renames over the
     destination. Concurrent readers never see a partial file. Temp file is
     removed on error. Caller is responsible for ensuring the parent directory
-    exists.
+    exists. Supply ``mtime_ns`` to keep a cache expiry unchanged across replacement.
     """
     dest = os.fspath(path)
-    _atomic_write_text(dest, json.dumps(data), mode=mode)
+    _atomic_write_text(dest, json.dumps(data), mode=mode, mtime_ns=mtime_ns)
 
 
 def _parse_config_text(
