@@ -33,18 +33,20 @@ The CLI currently supports the following commands (and sub-commands):
 - `dependencies`|`deps`:  List direct (non-transitive) dependencies for a package.
 - `docs`:                 Launch the help website in your browser.
 - `download`:  Download a package from a repository.
-- `entitlements`|`ents`:  Manage the entitlements for a repository.
-  - `create`|`new`:         Create a new entitlement in a repository.
-  - `delete`|`rm`:          Delete an entitlement from a repository.
-  - `list`|`ls`:            List entitlements for a repository.
-  - `refresh`:              Refresh an entitlement in a repository.
+- `entitlement-token`:    Manage the entitlement tokens for a repository (see [Entitlement Tokens](#entitlement-tokens)).
+  - `create`:               Create a new entitlement token in a repository.
+  - `delete`:               Delete an entitlement token from a repository.
+  - `list`:                 List entitlement tokens for a repository.
+  - `metric`:               See the usage metrics for entitlement tokens.
+  - `rotate`:               Refresh an entitlement token (replaces `entitlements refresh`).
+  - `update`:               Update an entitlement token.
+- `entitlements`|`ents`:  The entitlement commands that haven't moved to `entitlement-token` yet.
+  - `restrict`:             Restrict an entitlement token using the provided limits.
   - `sync`:                 Sync entitlements from another repository.
-  - `update`|`set`:         Update (patch) a entitlement in a repository.
 - `help`:                 Display the delightful help message and exit.
-- `list`|`ls`:            List distros, packages, repos and entitlements.
+- `list`|`ls`:            List distros, packages and repos.
   - `dependencies`|`deps`   List direct (non-transitive) dependencies for a package.
   - `distros`:              List available distributions.
-  - `entitlements`|`ents`:  List entitlements for a repository.
   - `packages`:             List packages for a repository. (Aliases `repos list`)
   - `repos`:                List repositories for a namespace (owner).
 - `login`|`token`:        [DEPRECATED] Retrieve your API authentication token/key via login.
@@ -55,7 +57,6 @@ The CLI currently supports the following commands (and sub-commands):
   - `update`:               Replace content or source identity on an existing metadata entry.
   - `remove`|`rm`:          Remove a metadata entry from a package.
 - `metrics`:              Metrics and statistics for a repository.
-  - `tokens`:               Retrieve bandwidth usage for entitlement tokens.
   - `packages`:             Retrieve package usage for repository.
 - `move`|`mv`|`promote`:  Move (promote) a package to another repo.
 - `package`|`pkg`:        Manage the packages in a repository.
@@ -584,6 +585,34 @@ To downgrade failures to a warning (the package is still uploaded, and a copy-pa
    [default]
    metadata_failure_mode = warn
    ```
+
+
+## Entitlement Tokens
+
+Manage a repository's entitlement tokens with the `cloudsmith entitlement-token` command. It replaces most of `cloudsmith entitlements` (`ents`), whose old commands still work but print a deprecation warning, and will be removed in version 2.0.0.
+
+```
+# List the tokens, as JSON for a script
+cloudsmith entitlement-token list your-org/your-repo -F json
+
+# Create, rename, rotate and delete a token
+cloudsmith entitlement-token create your-org/your-repo --name 'CI'
+cloudsmith entitlement-token update your-org/your-repo/TOKEN_ID --name 'CI builds'
+cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID
+cloudsmith entitlement-token delete your-org/your-repo/TOKEN_ID --yes
+```
+
+To update a script:
+
+| Before | After |
+|---|---|
+| `cloudsmith entitlements list your-org/your-repo` | `cloudsmith entitlement-token list your-org/your-repo` |
+| `cloudsmith ents -F json ls your-org/your-repo` | `cloudsmith entitlement-token list your-org/your-repo -F json` |
+| `cloudsmith entitlements refresh your-org/your-repo/TOKEN_ID` | `cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID` |
+
+- Put options such as `-F json` and `--api-key` after the command (`list`). `entitlement-token` doesn't accept them before it.
+- Spell out `entitlement-token`. A shortened name such as `entitle` now matches more than one command, so it no longer works. Shortened names aren't part of the CLI's contract (see [`VERSIONING.md`](VERSIONING.md)).
+- `entitlements sync` and `entitlements restrict` haven't moved yet. Keep using them.
 
 
 ## MCP server
