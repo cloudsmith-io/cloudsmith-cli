@@ -9,7 +9,7 @@ from ....core.api.exceptions import ApiException
 from ...commands.list_ import repos as list_repos
 from ...commands.main import main
 from ...commands.repos import create, delete, get, update
-from ..utils import random_str
+from ..utils import eventually, random_str
 
 HERMETIC_ARGS = ["--api-key", "fake-api-key"]
 
@@ -192,13 +192,16 @@ def test_repos_commands(runner, organization, tmp_path):
     )
 
     # Try getting the repository via the cli.
-    result = runner.invoke(get, [owner_slash_repo], catch_exceptions=False)
-    assert result.exit_code == 0
-    assert "Getting list of repositories ... OK" in result.output
-    assert "Results: 1 repository visible" in result.output
-    assert_output_is_equal_to_repo_config(
-        result.output, organization, repo_config_file_path
-    )
+    def assert_repository_matches_config():
+        result = runner.invoke(get, [owner_slash_repo], catch_exceptions=False)
+        assert result.exit_code == 0
+        assert "Getting list of repositories ... OK" in result.output
+        assert "Results: 1 repository visible" in result.output
+        assert_output_is_equal_to_repo_config(
+            result.output, organization, repo_config_file_path
+        )
+
+    eventually(assert_repository_matches_config)
 
     # Demonstrate list repos with --page-size '-1'succeeds (no pagination args).
     result = runner.invoke(
