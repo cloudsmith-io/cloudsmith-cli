@@ -82,7 +82,9 @@ class KeyringProvider(CredentialProvider):
 
         api_host = context.api_host
         profile = context.profile
-        access_token = keyring.get_access_token(api_host, profile=profile)
+        access_token = keyring.read_sso_token(
+            keyring.get_access_token, api_host, profile
+        )
 
         if not access_token:
             return None

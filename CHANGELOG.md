@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - A `cloudsmith push` upload attempt now times out when the upload host sends or accepts no data for 120 seconds. The CLI retries timed-out PUT requests for multipart uploads. Before, a stalled upload host made the command wait forever. A slow upload that continues to move does not time out.
 - `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
+- `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
 
 ## [1.32.2] - 2026-12-04
 
