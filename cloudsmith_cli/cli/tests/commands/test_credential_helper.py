@@ -1340,7 +1340,9 @@ def test_ordinary_lookup_uses_valid_cache_on_read_only_mount():
     assert hosts == ["npm.example"]
 
 
-@pytest.mark.parametrize("state", ["warm", "revoked", "expired", "missing", "refresh"])
+@pytest.mark.parametrize(
+    "state", ["warm", "revoked", "expired", "restored", "missing", "refresh"]
+)
 def test_docker_read_only_cache_validates_both_files(monkeypatch, state):
     import filelock
     from ....credential_helpers import domains
@@ -1355,6 +1357,11 @@ def test_docker_read_only_cache_validates_both_files(monkeypatch, state):
         write_cache(ordinary, "acme", [keep])
     elif state == "expired":
         os.utime(docker, (0, 0))
+    elif state == "restored":
+        # Restoring a backup gives an old verified snapshot a fresh mtime.
+        data = json.loads(docker.read_text())
+        data["cached_at"] = time.time() - domains.CACHE_TTL_SECONDS
+        docker.write_text(json.dumps(data))
     elif state == "missing":
         ordinary.unlink()
 

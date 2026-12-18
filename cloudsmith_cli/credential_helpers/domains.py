@@ -332,6 +332,14 @@ def _read_cache_data(cache_path: Path) -> dict | None:
         )
         return None
 
+    # Copying or restoring the file can reset its mtime. It must not extend
+    # the lifetime of a verified listing of credential recipients.
+    cached_at = data.get("cached_at")
+    now = time.time()
+    if not isinstance(cached_at, (int, float)) or not (
+        now - CACHE_TTL_SECONDS < cached_at <= now
+    ):
+        return None
     if not isinstance(data.get("domains"), list):
         return None
     if cache_path.name.endswith(".docker.json") and not isinstance(
