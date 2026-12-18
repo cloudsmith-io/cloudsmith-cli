@@ -243,17 +243,39 @@ def _warn_unrecognised_telemetry_values(ctx, opts):
         )
 
 
+def command_line_value(ctx, name):
+    """Return the innermost explicit flag, ignoring defaults and the environment."""
+    while ctx is not None:
+        if ctx.get_parameter_source(name) == ParameterSource.COMMANDLINE:
+            return ctx.params[name]
+        ctx = ctx.parent
+    return None
+
+
+class _ConfigOption(click.Option):
+    """Don't let Click reapply an environment value over a parent flag."""
+
+    def value_from_envvar(self, ctx):
+        # Skip the environment before Click validates the path. An ignored
+        # environment variable may point to a file that no longer exists.
+        if command_line_value(ctx.parent, self.name) is not None:
+            return None
+        return super().value_from_envvar(ctx)
+
+
 def common_cli_config_options(f):
     """Add common CLI config options to commands."""
 
     @click.option(
         *option_names.CONFIG_FILE,
+        cls=_ConfigOption,
         envvar=option_names.CONFIG_FILE_ENV,
         type=click.Path(dir_okay=True, exists=True, writable=False, resolve_path=True),
         help="The path to your config.ini file.",
     )
     @click.option(
         "--credentials-file",
+        cls=_ConfigOption,
         envvar=option_names.CREDENTIALS_FILE_ENV,
         type=click.Path(dir_okay=True, exists=True, writable=False, resolve_path=True),
         help="The path to your credentials.ini file.",
@@ -261,6 +283,7 @@ def common_cli_config_options(f):
     @click.option(
         *option_names.PROFILE,
         default=None,
+        cls=_ConfigOption,
         envvar=option_names.PROFILE_ENV,
         help="The name of the profile to use for configuration.",
     )
@@ -270,12 +293,8 @@ def common_cli_config_options(f):
         # pylint: disable=missing-docstring
         opts = config.get_or_create_options(ctx)
         profile = kwargs.pop("profile")
-        # A -P flag of a parent command overrides CLOUDSMITH_PROFILE.
-        if (
-            ctx.get_parameter_source("profile") != ParameterSource.COMMANDLINE
-            and ctx.meta.get("profile") is not None
-        ):
-            profile = ctx.meta["profile"]
+        if profile is None:
+            profile = ctx.meta.get("profile")
         config_file = kwargs.pop("config_file") or ctx.meta.get("config_file")
         creds_file = kwargs.pop("credentials_file") or ctx.meta.get("creds_file")
 

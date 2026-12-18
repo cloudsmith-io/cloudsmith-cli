@@ -49,6 +49,7 @@ from ....credential_helpers.docker.installer import (
 )
 from ... import deprecation, utils, validators
 from ...decorators import (
+    command_line_value,
     common_api_auth_options,
     common_cli_config_options,
     common_cli_output_options,
@@ -248,9 +249,6 @@ def _launcher_settings_from_cli(ctx: click.Context) -> dict[str, str]:
                 settings[envvar] = (
                     str(value).lower() if isinstance(value, bool) else value
                 )
-    # Keep the profile that the install used to load the config files.
-    if "CLOUDSMITH_PROFILE" in settings:
-        settings["CLOUDSMITH_PROFILE"] = contexts[-1].meta["profile"]
     return settings
 
 
@@ -292,15 +290,6 @@ def _check_launcher_host(api_host: str) -> None:
             "Set api_host in a profile of a config.ini file that only you can read. "
             "Then install with -P <profile>, without --api-host or CLOUDSMITH_API_HOST."
         )
-
-
-def _profile_flag(ctx) -> str | None:
-    """Return the ``-P`` value of this command or of a parent command."""
-    while ctx is not None:
-        if ctx.get_parameter_source("profile") == ParameterSource.COMMANDLINE:
-            return ctx.params["profile"]
-        ctx = ctx.parent
-    return None
 
 
 _REPO_FLAGS = ("-r", "--repo", "--repository")
@@ -695,7 +684,7 @@ def uninstall_cmd(
     # The scope comes only from flags, so that a shell with CLOUDSMITH_PROFILE
     # or CLOUDSMITH_WORKSPACE can still remove the unscoped helper.
     if helper == "docker":
-        uninstall_kwargs["profile"] = _profile_flag(ctx)
+        uninstall_kwargs["profile"] = command_line_value(ctx, "profile")
         uninstall_kwargs["workspace"] = (
             workspace if workspace is not None else alias_workspace
         )

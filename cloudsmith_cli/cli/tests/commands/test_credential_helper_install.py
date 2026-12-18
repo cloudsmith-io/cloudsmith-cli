@@ -1740,6 +1740,74 @@ def test_docker_names_a_launcher_that_it_cannot_read(tmp_path):
     assert str(launcher) in str(conflict.value)
 
 
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "root, leaf, env",
+    [
+        (None, None, "env"),
+        ("root", None, "env"),
+        (None, "leaf", "env"),
+        ("root", "leaf", "env"),
+        ("root", None, "missing"),
+    ],
+)
+def test_docker_uses_and_keeps_the_same_config_files(
+    runner, tmp_path, monkeypatch, root, leaf, env
+):
+    """Discovery and the generated launcher must select the same account."""
+    from ....cli.commands.main import main
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
+    bin_dir = tmp_path / "bin"
+
+    def files(source):
+        return tmp_path / f"{source}.ini", tmp_path / f"{source}-keys.ini"
+
+    def flags(source):
+        if source is None:
+            return []
+        config, creds = files(source)
+        return ["--config-file", str(config), "--credentials-file", str(creds)]
+
+    for source in ("env", "root", "leaf"):
+        config, creds = files(source)
+        config.write_text(f"[default]\napi_host=https://{source}.example.com\n")
+        creds.write_text(f"[default]\napi_key={source}-key\n")
+    env_config, env_creds = files(env)
+    with patch(
+        "cloudsmith_cli.cli.decorators.CredentialProviderChain.resolve",
+        return_value=None,
+    ) as resolve:
+        result = runner.invoke(
+            main,
+            [
+                *flags(root),
+                "credential-helper",
+                "install",
+                "docker",
+                "--bin-dir",
+                str(bin_dir),
+                "--no-discover",
+                *flags(leaf),
+            ],
+            env={
+                "CLOUDSMITH_CONFIG_FILE": str(env_config),
+                "CLOUDSMITH_CREDENTIALS_FILE": str(env_creds),
+            },
+        )
+
+    assert result.exit_code == 0, result.output
+    expected = leaf or root or env
+    context = resolve.call_args.args[0]
+    assert context.api_key_from_file == f"{expected}-key"
+    assert context.api_host == f"https://{expected}.example.com"
+    [launcher] = _bin_entries(bin_dir)
+    settings = parse_launcher_env(launcher.read_text())
+    config, creds = files(expected)
+    assert settings["CLOUDSMITH_CONFIG_FILE"] == str(config.resolve())
+    assert settings["CLOUDSMITH_CREDENTIALS_FILE"] == str(creds.resolve())
+
+
 def test_docker_root_profile_flag_overrides_the_environment(
     runner, tmp_path, monkeypatch
 ):
