@@ -8,7 +8,18 @@ from ...commands.delete import delete
 from ...commands.package import package
 from ...commands.push import push
 from ...commands.status import status
-from ..utils import random_str
+from ..utils import eventually, random_str
+
+
+def assert_listed_packages(runner, org_repo, count):
+    """List the packages, assert that there are *count* of them, and return them."""
+    result = runner.invoke(
+        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
+    )
+    payload = json.loads(result.output)
+    assert "data" in payload, result.output
+    assert len(payload["data"]) == count
+    return payload["data"]
 
 
 @pytest.mark.usefixtures("set_api_key_env_var", "set_api_host_env_var")
@@ -25,11 +36,7 @@ def test_push_and_delete_raw_package(
 ):
     # List packages again - should be empty.
     org_repo = f"{organization}/{tmp_repository['slug']}"
-    result = runner.invoke(
-        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
-    )
-    data = json.loads(result.output)["data"]
-    assert len(data) == 0
+    eventually(lambda: assert_listed_packages(runner, org_repo, 0))
 
     # Create a file of the requested size.
     pkg_file = tmp_path / f"{random_str()}.txt"
@@ -43,11 +50,7 @@ def test_push_and_delete_raw_package(
     )
 
     # List packages, check that it is there.
-    result = runner.invoke(
-        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
-    )
-    data = json.loads(result.output)["data"]
-    assert len(data) == 1
+    data = eventually(lambda: assert_listed_packages(runner, org_repo, 1))
     small_file_data = data[0]
     assert small_file_data["filename"] == pkg_file.name
 
@@ -81,11 +84,7 @@ def test_push_and_delete_raw_package(
         raise TimeoutError("Test timed out waiting for package deletion")
 
     # List packages again - should be empty.
-    result = runner.invoke(
-        package, args=["list", org_repo, "-F", "json"], catch_exceptions=False
-    )
-    data = json.loads(result.output)["data"]
-    assert len(data) == 0
+    eventually(lambda: assert_listed_packages(runner, org_repo, 0))
 
 
 @pytest.mark.usefixtures("set_api_key_env_var", "set_api_host_env_var")
