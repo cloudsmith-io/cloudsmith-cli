@@ -97,6 +97,7 @@ def is_cloudsmith_domain(
     api_host=None,
     backend_kind=None,
     org=None,
+    configure_api=True,
     *,
     tls: DomainTLS | None = None,
 ):
@@ -117,6 +118,8 @@ def is_cloudsmith_domain(
         org: Workspace slug whose custom domains to match against, as the CLI
             resolved it from --workspace, CLOUDSMITH_WORKSPACE,
             CLOUDSMITH_ORG, workspace in config.ini, or a legacy config alias
+        configure_api: Passed to the domain lookup. Pass ``False`` when the
+            caller has already configured the SDK.
 
     Returns:
         bool: True if this is a Cloudsmith domain
@@ -144,6 +147,7 @@ def is_cloudsmith_domain(
                 backend_kind,
                 credential=credential,
                 api_host=api_host,
+                configure_api=configure_api,
                 tls=tls,
             )
         }
@@ -151,7 +155,11 @@ def is_cloudsmith_domain(
         hosts = {
             d.host.lower()
             for d in get_workspace_domains(
-                org, credential=credential, api_host=api_host, tls=tls
+                org,
+                credential=credential,
+                api_host=api_host,
+                configure_api=configure_api,
+                tls=tls,
             )
         }
     return hostname in hosts

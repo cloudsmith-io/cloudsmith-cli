@@ -49,7 +49,7 @@ def get(deprecation_id):
 #: on a warning in the middle of a `docker pull` or `terraform init`, so these
 #: commands print none.
 CREDENTIAL_HELPER_RUNTIMES = frozenset(
-    {"cargo", "docker", "generic", "pnpm", "terraform"}
+    {"cargo", "docker", "generic", "nuget", "pnpm", "terraform"}
 )
 
 #: Deprecated config.ini keys and the keys that replace them.

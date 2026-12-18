@@ -31,8 +31,8 @@ from ....credential_helpers.docker.installer import (
 from ....credential_helpers.launchers import (
     UnsafeLauncherValue,
     _launcher_content,
-    _launcher_filename,
     is_on_path,
+    launcher_filename,
     parse_launcher_env,
     remove_launcher,
     resolve_bin_dir,
@@ -113,7 +113,7 @@ def test_launcher_filename_and_content(
     ``NotImplementedError`` on Python < 3.12).
     """
     assert (
-        _launcher_filename(f"{format}-credential-cloudsmith", windows=windows)
+        launcher_filename(f"{format}-credential-cloudsmith", windows=windows)
         == expected_name
     )
     assert (
@@ -905,7 +905,7 @@ def test_docker_launcher_lifecycle(
     installed = manage("install", *custom, *install_flags)
     assert installed.returncode == 0, installed.stderr
     mapping = json.loads(config_path.read_text())["credHelpers"]
-    launcher = bin_dir / _launcher_filename(
+    launcher = bin_dir / launcher_filename(
         "docker-credential-" + mapping[registry], windows=os.name == "nt"
     )
 
@@ -1576,7 +1576,7 @@ def test_docker_upgrade_to_an_earlier_path_directory(
     assert not target.exists()
     installer.install(discover=False)
     [status] = installer.statuses()
-    name = _launcher_filename("docker-credential-cloudsmith", windows=os.name == "nt")
+    name = launcher_filename("docker-credential-cloudsmith", windows=os.name == "nt")
     assert Path(status["launcher"]) == target / name
     old_launcher = old / name
     if uninstall_path != "original":
