@@ -7,9 +7,11 @@ from unittest.mock import MagicMock
 import httpretty
 import pytest
 import requests
+import truststore
 import urllib3
 from cloudsmith_api.rest import ApiException
 from urllib3.exceptions import MaxRetryError, NameResolutionError, ProxyError, SSLError
+from urllib3.util.ssl_ import create_urllib3_context
 
 from .. import telemetry
 from ..api.init import initialise_api
@@ -20,6 +22,7 @@ from ..rest import (
     RestClient,
 )
 from ..session import CABundleNotFoundError, create_requests_session
+from .test_tls import serve_https
 
 
 @pytest.fixture(autouse=True)
@@ -428,6 +431,107 @@ class TestSSLVerifyStrict:
         session = create_requests_session()
 
         assert "ssl_context" in self._pool_kwargs(session)
+
+
+class TestSSLSystemTrustStore:
+    _pool_kwargs = staticmethod(TestSSLVerifyStrict._pool_kwargs)
+
+    def test_uses_the_system_trust_store(self):
+        session = create_requests_session(ssl_system_trust_store=True)
+
+        ctx = self._pool_kwargs(session)["ssl_context"]
+        assert isinstance(ctx, truststore.SSLContext)
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname
+        assert ctx.verify_flags == create_urllib3_context().verify_flags
+
+    def test_without_strict_clears_the_strict_flag(self):
+        session = create_requests_session(
+            ssl_system_trust_store=True, ssl_verify_strict=False
+        )
+
+        ctx = self._pool_kwargs(session)["ssl_context"]
+        assert isinstance(ctx, truststore.SSLContext)
+        assert not ctx.verify_flags & ssl.VERIFY_X509_STRICT
+
+    def test_context_not_used_when_verification_disabled(self):
+        session = create_requests_session(ssl_system_trust_store=True)
+
+        assert "ssl_context" not in self._pool_kwargs(session, verify=False)
+
+    @pytest.mark.parametrize("verify, uses_truststore", [(True, True), (False, False)])
+    def test_verifies_an_https_proxy_with_the_system_trust_store(
+        self, verify, uses_truststore
+    ):
+        proxy = "https://proxy.example:3128"
+        session = create_requests_session(ssl_system_trust_store=True, proxy=proxy)
+        request = requests.Request("GET", "https://api.example/").prepare()
+
+        conn = session.get_adapter(request.url).get_connection_with_tls_context(
+            request, verify, session.proxies
+        )
+
+        proxy_context = conn.proxy_config.ssl_context
+        assert isinstance(proxy_context, truststore.SSLContext) is uses_truststore
+
+    @pytest.mark.windows
+    @pytest.mark.parametrize("trusted", [True, False])
+    def test_http_forwarding_verifies_https_proxy(self, tls_server, trusted):
+        proxy, ca_bundle = tls_server
+        with create_requests_session(
+            ssl_system_trust_store=True, proxy=proxy, retries=0
+        ) as session:
+            session.trust_env = False
+            # The loopback server answers the forwarded GET directly.
+            url = "http://127.0.0.1:1/"
+            if trusted:
+                response = session.get(url, verify=ca_bundle, timeout=10)
+                assert response.json()["detail"] == "local TLS test"
+            else:
+                with pytest.raises(
+                    requests.exceptions.ProxyError, match="SSLCertVerificationError"
+                ):
+                    session.get(url, timeout=10)
+
+    def test_https_proxy_with_a_bad_ca_bundle_raises_a_requests_error(self, tmp_path):
+        bad_bundle = tmp_path / "bad.pem"
+        bad_bundle.write_text("not a certificate\n")
+        session = create_requests_session(
+            ssl_system_trust_store=True, proxy="https://proxy.example:3128"
+        )
+
+        with pytest.raises(requests.exceptions.SSLError):
+            session.get("https://api.example/", verify=str(bad_bundle), timeout=10)
+
+    def test_falls_back_to_the_sdk_configuration(self):
+        initialise_api(ssl_system_trust_store=True)
+
+        session = create_requests_session()
+
+        assert isinstance(
+            self._pool_kwargs(session)["ssl_context"], truststore.SSLContext
+        )
+
+    @pytest.mark.windows
+    def test_trusts_the_ca_bundle_in_addition(self, tls_server):
+        url, ca_bundle = tls_server
+        session = create_requests_session(ssl_system_trust_store=True, retries=0)
+
+        assert session.get(url, verify=ca_bundle, timeout=10).status_code == 200
+
+    @pytest.mark.windows
+    def test_rejects_a_ca_that_no_store_trusts(self, tls_server):
+        url, _ = tls_server
+        session = create_requests_session(ssl_system_trust_store=True, retries=0)
+
+        with pytest.raises(requests.exceptions.SSLError):
+            session.get(url, timeout=10)
+
+
+@pytest.fixture
+def tls_server(tmp_path):
+    with serve_https(tmp_path) as (url, ca_bundle):
+        yield url, str(ca_bundle)
 
 
 @pytest.fixture
