@@ -65,6 +65,28 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
+def ensure_no_other_drafts(tag):
+    """Keep a partial publication from being skipped by a later release."""
+    drafts = output(
+        "gh",
+        "api",
+        "--paginate",
+        "repos/{owner}/{repo}/releases?per_page=100",
+        "--jq",
+        ".[] | select(.draft == true) | .tag_name",
+    )
+    pending = sorted(
+        name
+        for name in drafts.splitlines()
+        if name != tag and re.fullmatch(r"v\d+\.\d+\.\d+", name)
+    )
+    if pending:
+        raise SystemExit(
+            "Reconcile these draft releases before releasing another tag: "
+            + ", ".join(pending)
+        )
+
+
 def previous_releases(tag, published):
     """Find the last published commits on all lines that merged into HEAD."""
     tags = output(
@@ -134,6 +156,7 @@ def history(tag):
 
 if __name__ == "__main__":
     release = os.environ["GITHUB_REF_NAME"]
+    ensure_no_other_drafts(release)
     active = set(features(main))
     previous, published = history(release) if active else ({}, {})
     report, earliest = manifest(

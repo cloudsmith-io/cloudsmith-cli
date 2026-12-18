@@ -84,11 +84,11 @@ $ git tag v<major>.<minor>.<patch>
 $ git push origin v<major>.<minor>.<patch>
 ```
 
-Pushing the tag starts the release workflow, which fails unless the built version equals the tag. Tagged releases queue one at a time through publication so each run can read the previous early access inventory. A pending approval holds up later tags.
+Pushing the tag starts the release workflow, which fails unless the built version equals the tag. Tagged releases queue one at a time through publication so each run can read the previous early access inventory. A pending approval holds up later tags. A versioned GitHub draft from another tag also blocks a release, even if it has no early access features, because its files may already be public. Retrying the same tag is allowed.
 
 The workflow checks deadlines again after the `release` environment approves the PyPI job, immediately before the first public upload. If validation expires while waiting, decide on the overdue features and tag a corrected version. The GitHub draft remains unpublished. Cloudsmith and container publishing wait for PyPI to succeed.
 
-If a later publisher fails, use **Re-run failed jobs** on the same workflow run so the remaining jobs can finish the approved version, even after midnight UTC. If PyPI itself fails after a partial upload, check which files are public. Before the deadline, retry the failed job to upload missing files. Once the deadline passes, ship a corrected version with a new tag. Never move a published tag.
+If a later publisher fails, use **Re-run failed jobs** on the same workflow run so the remaining jobs can finish the approved version, even after midnight UTC. If PyPI itself fails after a partial upload, check which files are public. Before the deadline, retry the failed job to upload missing files. Once the deadline passes, reconcile the partial publication and its first-shipped history before shipping a corrected version with a new tag. Do not delete a draft to bypass the check if any files are public. If no files were published, remove the abandoned draft before starting the corrected release. Never move a published tag.
 
 Between tags, a build reports a development version such as `1.32.1.dev3+g1a2b3c4`. Reinstall (`uv sync`) after new commits or tags to refresh it.
 

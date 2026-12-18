@@ -48,16 +48,61 @@ def release(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
 
-    def run(*responses, version="2.1", today="2026-07-30"):
+    def run(*responses, version="2.1", today="2026-07-30", drafts=""):
         monkeypatch.setenv(FEATURE_VERSION_ENVVAR, version)
         with freeze_time(today):
-            monkeypatch.setattr(subprocess, "check_output", Mock(side_effect=responses))
+            monkeypatch.setattr(
+                subprocess, "check_output", Mock(side_effect=(drafts, *responses))
+            )
             runpy.run_path(str(SCRIPT), run_name="__main__")
         inventory = (tmp_path / "early-access.json").read_text(encoding="utf-8")
         outputs = output.read_text(encoding="utf-8").splitlines()
         return json.loads(inventory), outputs[-1]
 
     return run
+
+
+@pytest.mark.parametrize("version", ["1.32", "2.1"])
+def test_other_versioned_drafts_block_even_without_active_features(release, version):
+    with pytest.raises(SystemExit, match="Reconcile.*v2.0.0"):
+        release(version=version, drafts="v2.0.0\nv2.1.0\n")
+
+
+def test_current_and_nonrelease_drafts_do_not_block_retry(release):
+    assert release(version="1.32", drafts="v2.1.0\nnotes\nv3.0.0-rc1\n") == (
+        {},
+        "deadline=9999-12-31",
+    )
+    subprocess.check_output.assert_called_once_with(
+        (
+            "gh",
+            "api",
+            "--paginate",
+            "repos/{owner}/{repo}/releases?per_page=100",
+            "--jq",
+            ".[] | select(.draft == true) | .tag_name",
+        ),
+        text=True,
+    )
+
+
+def test_reconciled_release_preserves_first_tag(release):
+    with pytest.raises(SystemExit, match="Reconcile.*v2.0.0"):
+        release(drafts="v2.0.0\n")
+    inventory, deadline = release(
+        "v2.0.0\t2026-03-01T00:00:00Z",
+        "v2.0.0 previous",
+        "previous",
+        str(SCRIPT),
+        json.dumps({REPORTS: "v2.0.0", LIMIT: "v2.0.0"}),
+    )
+    assert inventory == {REPORTS: "v2.0.0", LIMIT: "v2.0.0", STYLE: "v2.1.0"}
+    assert deadline == "deadline=2026-09-01"
+
+
+def test_draft_lookup_failure_does_not_allow_release(release):
+    with pytest.raises(subprocess.CalledProcessError):
+        release(drafts=subprocess.CalledProcessError(1, "gh"))
 
 
 def test_hidden_group_and_descendants_count_once_the_gate_opens(release):
