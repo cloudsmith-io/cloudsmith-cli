@@ -227,7 +227,7 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 
 ## Moving a command
 
-`tags` → `package tag` (`cloudsmith_cli/cli/commands/package/tag.py` and `tags.py`) is the worked example.
+`tags` → `package tag` (`cloudsmith_cli/cli/commands/package/tag.py` and `tags.py`) is the worked example. `status` → `package view` (`package/view.py` and `status.py`) shows a top-level command.
 
 A noun with many verbs can be a package, as `commands/package/` is: `noun.py` declares the noun and maps each verb to its module (`VERBS`), each verb group has its own module, and `__init__.py` imports only the noun. Running a verb imports only its module, so other modules import a verb from its own module (`from .package.download import download_package`), not from the package.
 
