@@ -38,6 +38,13 @@ class TestKeyringProvider:
             result = provider.resolve(CredentialContext())
             assert result is None
 
+    def test_host_only_reader_respects_profile_scope(self):
+        provider = KeyringProvider()
+        with patch.object(keyring, "get_access_token", lambda host: "token"):
+            result = provider.resolve(CredentialContext(skip_keyring_refresh=True))
+            assert result.api_key == "token"
+            assert provider.resolve(CredentialContext(profile="work")) is None
+
     def test_returns_bearer_token(self):
         provider = KeyringProvider()
         env = os.environ.copy()

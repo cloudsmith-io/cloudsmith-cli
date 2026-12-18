@@ -449,11 +449,12 @@ def test_setting_sources_use_the_setting_names(
 
 
 def test_forwarding_command_keeps_the_login_method(
-    usage_events, notice_seen, no_repos_api, monkeypatch
+    usage_events, notice_seen, no_repos_api, monkeypatch, tmp_path
 ):
-    # `list repos` resolves credentials again inside `repositories get`
-    # (ctx.forward), where the env key is not passed on; that later None
-    # must not hide the login method the run used.
+    # Forwarding to `repositories get` must not switch the source to netrc.
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login token password netrc-key\n")
+    monkeypatch.setenv("NETRC", str(netrc))
     monkeypatch.setenv("CLOUDSMITH_API_KEY", "not-a-real-key")
     args = ["list", "repos", "acme/x", "-F", "json"]
     assert main(args=args, standalone_mode=False) in (0, None)

@@ -317,9 +317,8 @@ def record_session(ctx):
 def record_credential(ctx, credential):
     """Record how the run logged in, by provider name only.
 
-    A command that hands off (``list repos`` to ``repositories get``)
-    resolves credentials again where the env key is not passed on, so a
-    later ``None`` must not replace the login the run used.
+    Groups and subcommands can each resolve credentials. Keep the last
+    successful resolution if a later lookup returns ``None``.
     """
     source = getattr(credential, "source_name", None)
     if source:

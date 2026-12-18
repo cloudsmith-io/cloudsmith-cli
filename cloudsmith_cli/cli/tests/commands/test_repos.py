@@ -1,13 +1,15 @@
 import json
 from unittest.mock import patch
 
+import httpretty
+import httpretty.core
 import pytest
 
 from ....core.api.exceptions import ApiException
 from ...commands.list_ import repos as list_repos
 from ...commands.main import main
 from ...commands.repos import create, delete, get, update
-from ..utils import random_str
+from ..utils import eventually, random_str
 
 HERMETIC_ARGS = ["--api-key", "fake-api-key"]
 
@@ -25,6 +27,52 @@ _GPG_KEY = {
     "fingerprint_short": "EEEE5555",
     "public_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n...\n-----END PGP PUBLIC KEY BLOCK-----",
 }
+
+
+@pytest.mark.parametrize(
+    "args, env_key, expected",
+    [
+        (["repositories", "get"], "env-key", "env-key"),
+        (["list", "repos"], "env-key", "env-key"),
+        (["list", "repos", "--api-key", "flag-key"], "env-key", "flag-key"),
+        (["list", "--api-key", "group-key", "repos"], "env-key", "group-key"),
+        (
+            ["list", "--api-key", "group-key", "repos", "-k", "leaf-key"],
+            None,
+            "leaf-key",
+        ),
+        (["list", "repos"], None, "netrc-key"),
+    ],
+)
+@httpretty.activate(allow_net_connect=False)
+def test_repo_listing_api_key_precedence(
+    runner, monkeypatch, telemetry_config_dir, args, env_key, expected
+):
+    """Both repo commands must send the highest priority key to the API."""
+    netrc = telemetry_config_dir / "netrc"
+    netrc.write_text("machine api.cloudsmith.io login token password netrc-key\n")
+    monkeypatch.setenv("NETRC", str(netrc))
+    monkeypatch.setenv("CLOUDSMITH_API_HOST", "https://api.cloudsmith.io")
+    monkeypatch.delenv("CLOUDSMITH_CREDENTIALS_FILE", raising=False)
+    monkeypatch.setattr(
+        httpretty.core.fakesock.socket,
+        "shutdown",
+        lambda self, how: None,
+        raising=False,
+    )
+    httpretty.register_uri(
+        httpretty.GET,
+        "https://api.cloudsmith.io/repos/",
+        body="[]",
+        content_type="application/json",
+    )
+
+    result = runner.invoke(main, args, env={"CLOUDSMITH_API_KEY": env_key})
+
+    assert result.exit_code == 0, result.output
+    headers = httpretty.last_request().headers
+    assert headers["X-Api-Key"] == expected
+    assert "Authorization" not in headers
 
 
 def gpg_command_args(command, *args):
@@ -144,13 +192,16 @@ def test_repos_commands(runner, organization, tmp_path):
     )
 
     # Try getting the repository via the cli.
-    result = runner.invoke(get, [owner_slash_repo], catch_exceptions=False)
-    assert result.exit_code == 0
-    assert "Getting list of repositories ... OK" in result.output
-    assert "Results: 1 repository visible" in result.output
-    assert_output_is_equal_to_repo_config(
-        result.output, organization, repo_config_file_path
-    )
+    def assert_repository_matches_config():
+        result = runner.invoke(get, [owner_slash_repo], catch_exceptions=False)
+        assert result.exit_code == 0
+        assert "Getting list of repositories ... OK" in result.output
+        assert "Results: 1 repository visible" in result.output
+        assert_output_is_equal_to_repo_config(
+            result.output, organization, repo_config_file_path
+        )
+
+    eventually(assert_repository_matches_config)
 
     # Demonstrate list repos with --page-size '-1'succeeds (no pagination args).
     result = runner.invoke(

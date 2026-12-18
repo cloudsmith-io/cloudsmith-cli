@@ -154,6 +154,20 @@ Available targets: `linux-x86_64-gnu`, `linux-x86_64-musl`, `linux-aarch64-gnu`,
 
 Standalone binaries include all optional features, including AWS OIDC support.
 
+#### Verifying build provenance
+
+For releases with an `attestation.json` asset, download it alongside the standalone archive, Python wheel or source distribution. Set `FILE` to the downloaded package, `TAG` to its full release tag and `COMMIT` to the independently reviewed 40-character commit SHA. Use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) before extracting or installing the file.
+
+```bash
+gh attestation verify "$FILE" --bundle attestation.json \
+  --repo cloudsmith-io/cloudsmith-cli \
+  --signer-workflow cloudsmith-io/cloudsmith-cli/.github/workflows/provenance.yml \
+  --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
+  --source-digest "$COMMIT" --signer-digest "$COMMIT"
+```
+
+The release workflow builds the packages, then a separate reusable workflow on a GitHub-hosted runner computes the digests and signs them. The release workflow checks every package against that bundle before staging. The bundle covers the listed files only. Container images have a separate build process.
+
 #### Verifying Linux binaries
 
 The four Linux archives (`linux-x86_64-gnu`, `linux-x86_64-musl`, `linux-aarch64-gnu`, `linux-aarch64-musl`) are GPG-signed with a detached binary signature published alongside each archive as `<archive>.sig`. To verify, import the Cloudsmith CLI release public key (`cloudsmith-cli-release-key.asc`, attached to each GitHub release) and check the signature:
@@ -374,6 +388,7 @@ Give your API key to the CLI in one of these ways:
 
 - Set the `CLOUDSMITH_API_KEY` environment variable: `export CLOUDSMITH_API_KEY=your_key_here`.
 - Put the key into your `credentials.ini` file.
+- Put the key into your netrc file, as the password of the entry for the API host: `machine api.cloudsmith.io login token password your_key_here`. The CLI reads the file that the `NETRC` environment variable names. Without that variable, the CLI reads `~/.netrc`, or `~/_netrc` when `~/.netrc` does not exist. If the file has no entry for the API host, the CLI uses the `default` entry. The CLI ignores the `login` value and the entries for other hosts.
 - Pass the key to the CLI with the `-k your_key_here` flag.
 
 *Note:* The `cloudsmith login` command and its `cloudsmith token` alias are deprecated. They retrieve your API key with your email address and password, and they will stop working on November 20, 2026, when Cloudsmith disables username and password login. See the [Cloudsmith changelog](https://cloudsmith.com/changelog). After that, both commands fail with a message that explains how to get an API key instead.
@@ -569,6 +584,10 @@ To downgrade failures to a warning (the package is still uploaded, and a copy-pa
    metadata_failure_mode = warn
    ```
 
+
+## MCP server
+
+Start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`.
 
 ## Telemetry
 
