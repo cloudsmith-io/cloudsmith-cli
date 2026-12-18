@@ -94,11 +94,11 @@ def access_token_is_valid(access_token, now=None):
 
 
 def _load_sso_tokens(api_host, profile):
-    access_token = keyring.get_access_token(api_host, profile=profile)
+    access_token = keyring.read_sso_token(keyring.get_access_token, api_host, profile)
     return SsoTokens(
         access_token=access_token,
         refresh_token=(
-            keyring.get_refresh_token(api_host, profile=profile)
+            keyring.read_sso_token(keyring.get_refresh_token, api_host, profile)
             if access_token
             else None
         ),

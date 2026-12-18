@@ -196,7 +196,7 @@ def execute(
 
     if verb in ("store", "forget"):
         # Credentials are resolved from the Cloudsmith CLI's own provider chain
-        # (API key, credentials.ini, keyring, OIDC), so there is nothing for
+        # (API key, credentials.ini, netrc, keyring, OIDC), so there is nothing for
         # Terraform to store or forget here.
         return (
             1,

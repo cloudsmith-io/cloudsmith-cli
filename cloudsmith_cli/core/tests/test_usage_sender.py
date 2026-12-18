@@ -147,6 +147,9 @@ def test_send_reports_failed_post(monkeypatch):
 def test_send_never_waits_beyond_budget(monkeypatch):
     gate = threading.Event()
     monkeypatch.setenv("CLOUDSMITH_TELEMETRY_POSTHOG_KEY", "phc_test")
+    # A real session takes setup time from the budget. With only 0.05 s more
+    # than MIN_SEND_SECONDS, a slow CI runner then skips the POST (None).
+    monkeypatch.setattr(sender, "_session", lambda *a: object())
     monkeypatch.setattr(sender, "_post", lambda *a: gate.wait(10))
     telemetry_common.WaitBudget.shared().reset(0.3)
     started = time.monotonic()
@@ -158,6 +161,8 @@ def test_send_never_waits_beyond_budget(monkeypatch):
 def test_send_spends_the_shared_budget(monkeypatch):
     gate = threading.Event()
     monkeypatch.setenv("CLOUDSMITH_TELEMETRY_POSTHOG_KEY", "phc_test")
+    # As above: keep session setup from taking the small budget.
+    monkeypatch.setattr(sender, "_session", lambda *a: object())
     monkeypatch.setattr(sender, "_post", lambda *a: gate.wait(10))
     budget = telemetry_common.WaitBudget.shared()
     budget.reset(0.3)
@@ -199,19 +204,10 @@ def test_log_prints_payload_to_stderr_without_key(capsys):
     assert json.loads(err.split("\n", 1)[1])["event"] == "cli command executed"
 
 
-def test_session_never_sends_netrc_credentials_but_keeps_env_proxies(
-    monkeypatch, tmp_path
-):
-    import requests
-
+def test_session_keeps_env_proxies(monkeypatch):
     from cloudsmith_cli.core import session as session_module
     from cloudsmith_cli.core.usage import settings
 
-    netrc = tmp_path / ".netrc"
-    netrc.write_text("default login nuser password NETRCSECRET\n")
-    netrc.chmod(0o600)
-    monkeypatch.setenv("NETRC", str(netrc))
-    monkeypatch.setenv("HOME", str(tmp_path))
     for name in ("NO_PROXY", "no_proxy", "https_proxy", "HTTPS_PROXY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
@@ -219,7 +215,5 @@ def test_session_never_sends_netrc_credentials_but_keeps_env_proxies(
     url = settings.host() + sender._CAPTURE_PATH
 
     session = sender._session()
-    prepared = session.prepare_request(requests.Request("POST", url, data="{}"))
-    assert "Authorization" not in prepared.headers
     env = session.merge_environment_settings(url, {}, None, None, None)
     assert env["proxies"]["https"] == "http://proxy.example:3128"

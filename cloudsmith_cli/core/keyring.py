@@ -295,6 +295,23 @@ def get_access_token(api_host, profile=None):
     return _get_value_with_fallback(ACCESS_TOKEN_KEY, api_host, profile)
 
 
+def read_sso_token(getter, api_host, profile):
+    """Support host-only token readers without dropping a named profile."""
+    try:
+        return getter(api_host, profile=profile)
+    except TypeError:
+        # Only adapt a signature mismatch. A TypeError inside a reader
+        # that accepts profile must propagate without a second lookup.
+        from inspect import signature
+
+        reader = signature(getter, follow_wrapped=False)
+        try:
+            reader.bind(api_host, profile=profile)
+        except TypeError:
+            return None if _is_scoped_profile(profile) else getter(api_host)
+        raise
+
+
 def update_refresh_attempted_at(api_host, refresh_time=None, profile=None):
     from keyring.errors import KeyringError
 

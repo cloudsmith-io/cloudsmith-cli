@@ -1,5 +1,6 @@
 """HTTP session creation with retry support."""
 
+import os
 import socket
 import ssl
 import sys
@@ -39,12 +40,50 @@ def get_default_proxy():
     return _default_proxy["url"]
 
 
+NON_IDEMPOTENT_METHODS = frozenset({"POST", "PATCH"})
+
+#: Environment variables that requests reads a CA bundle path from, in the
+#: order it checks them.
+CA_BUNDLE_ENVVARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+class CABundleNotFoundError(requests.exceptions.SSLError):
+    """The CA bundle that the user configured does not exist."""
+
+    #: A user configuration error, not a CLI bug (see core.telemetry).
+    report_to_telemetry = False
+
+
+def ca_bundle_not_found_message(path: str) -> str:
+    """Explain that the CA bundle at *path* does not exist, and where it was set."""
+    message = f"The CA bundle {path} does not exist."
+    envvar = next(
+        (name for name in CA_BUNDLE_ENVVARS if os.environ.get(name) == path), None
+    )
+    if envvar:
+        message += f" The {envvar} environment variable sets it; fix or unset it."
+    if path.startswith("~"):
+        message += " The shell does not expand ~ inside quotes, so use the full path."
+    return message
+
+
+def _url_credentials_only(request):
+    """Apply the credentials in the request URL, and no other credentials."""
+    request.prepare_auth(None)
+    return request
+
+
 class ApiKeySafeSession(requests.Session):
     """A session that drops the API key on a redirect to another host."""
 
+    def __init__(self):
+        super().__init__()
+        # requests adds netrc credentials only to a session that has no auth.
+        self.auth = _url_credentials_only
+
     def rebuild_auth(self, prepared_request, response):
-        super().rebuild_auth(prepared_request, response)
         if self.should_strip_auth(response.request.url, prepared_request.url):
+            prepared_request.headers.pop("Authorization", None)
             prepared_request.headers.pop("X-Api-Key", None)
 
     def merge_environment_settings(self, url, proxies, stream, verify, cert):
@@ -118,6 +157,8 @@ class RetryWithCallback(Retry):
             find_certificate_error(error) is not None or _is_unknown_host_error(error)
         ):
             raise MaxRetryError(_pool, url, error) from error
+        if self._can_repeat_processed_request(method, error):
+            raise error
         if self.retry_after_budget is None or response is None:
             return super().increment(method, url, response, error, _pool, _stacktrace)
 
@@ -146,6 +187,16 @@ class RetryWithCallback(Retry):
             raise MaxRetryError(_pool, url, reason) from exc
         retry.retry_after_waited = waited
         return retry
+
+    def _can_repeat_processed_request(
+        self, method: str | None, error: Exception | None
+    ) -> bool:
+        """Return True when a retry can send a request that the server processed."""
+        return (
+            isinstance(method, str)
+            and method.upper() in NON_IDEMPOTENT_METHODS
+            and self._is_read_error(error)
+        )
 
     def sleep_for_retry(self, response=None):
         retry_after = self.get_retry_after(response)
@@ -203,6 +254,17 @@ class SSLContextAdapter(HTTPAdapter):
                 self.ssl_contexts[key] = self.ssl_context_factory()
             pool_kwargs["ssl_context"] = self.ssl_contexts[key]
         return host_params, pool_kwargs
+
+    def cert_verify(self, conn, url, verify, cert):
+        # requests raises a bare OSError for a missing CA bundle, outside its
+        # own error handling. A path comes only from the user (the CLI passes
+        # a bool), so raise it as a request error that callers already handle.
+        try:
+            super().cert_verify(conn, url, verify, cert)
+        except OSError as error:
+            if not isinstance(verify, str) or os.path.exists(verify):
+                raise
+            raise CABundleNotFoundError(ca_bundle_not_found_message(verify)) from error
 
 
 def _create_non_strict_ssl_context():

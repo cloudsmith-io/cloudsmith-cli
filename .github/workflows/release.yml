@@ -145,12 +145,37 @@ jobs:
           printf '%s\n' "${OUTPUT}"
           printf '%s\n' "${OUTPUT}" | grep -Fq "CLI Package Version: ${VERSION}"
 
+      # The binaries bundle the runtime dependencies with every extra.
+      - name: Export the CycloneDX SBOM from the lockfile
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          # uv.lock names PyPI, so check it against PyPI. The export sends no request.
+          uv export --format cyclonedx1.5 --preview-features sbom-export \
+            --locked --offline --default-index https://pypi.org/simple --no-dev --extra all \
+            --output-file sbom/cloudsmith-cli.cdx.json >/dev/null
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-distributions
           path: dist/
           retention-days: 14
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
+          retention-days: 14
+          if-no-files-found: error
+
+  provenance:
+    needs: [binaries, python-distributions]
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/provenance.yml
 
   sign-linux:
     needs: [validate, binaries]
@@ -203,7 +228,7 @@ jobs:
           retention-days: 14
 
   stage-github:
-    needs: [validate, binaries, python-distributions, sign-linux]
+    needs: [validate, binaries, python-distributions, sign-linux, provenance]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -229,10 +254,32 @@ jobs:
           name: linux-signatures
           path: binaries
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: provenance
+          path: proof
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-attestation
+          path: sbom-proof
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Verify the signed build provenance before distribution
+        run: bash source/.github/scripts/verify-provenance.sh
+
       - name: Stage verified assets on a draft release
         run: |
           set -euo pipefail
-          ASSETS=()
+          ASSETS=("proof/attestation.json")
           SUM_ARCHIVES=()
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
@@ -262,6 +309,9 @@ jobs:
             sha256sum "${SUM_ARCHIVES[@]}" > SHA256SUMS
           )
           ASSETS+=("binaries/SHA256SUMS")
+          cp sbom/cloudsmith-cli.cdx.json "sbom/cloudsmith-cli-${VERSION}.cdx.json"
+          cp sbom-proof/attestation.json sbom/sbom-attestation.json
+          ASSETS+=("sbom/cloudsmith-cli-${VERSION}.cdx.json" "sbom/sbom-attestation.json")
 
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft -q .isDraft)" = true
@@ -362,28 +412,6 @@ jobs:
               "${file}"
           }
 
-          package_version_count() {
-            # Args: <namespace/repo> <package-name> <version>. Manifests all share
-            # the filename manifest.txt, so existence is checked by name + version.
-            cloudsmith ls packages "$1" -q "name:^$2\$ AND version:^$3\$" -F json \
-              | python3 -c 'import sys, json; print(len(json.load(sys.stdin).get("data", [])))'
-          }
-
-          push_manifest_if_absent() {
-            # Args: <namespace/repo> <file> <package-name> <comma-separated-tags>
-            local repo="$1" file="$2" name="$3" tags="$4"
-            if [ "$(package_version_count "${repo}" "${name}" "${VERSION}")" != "0" ]; then
-              echo "skip (already published): ${name}@${VERSION}"
-              return 0
-            fi
-            cloudsmith push raw \
-              "${repo}" \
-              "${file}" \
-              --name "${name}" \
-              --version "${VERSION}" \
-              --tags "${tags}"
-          }
-
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
             if [ "${TARGET}" = windows-x86_64 ]; then
@@ -427,7 +455,7 @@ jobs:
             # Per-target install manifest, fetched by the install scripts at
             # .../raw/names/cloudsmith-cli-manifest-<target>/versions/{<v>|latest}/manifest.txt.
             # The cloudsmith-cli-v<MAJOR>-manifest-<target> copy is the channel of one major version.
-            # Pushed after the archive so it never references a missing archive.
+            # The publish-manifests job pushes it after the archive and the GitHub release are public.
             ARCHIVE_BASE="cloudsmith-${VERSION}-${TARGET}${EXT}"
             ARCHIVE_SHA256="$(sha256sum "${ARCHIVE}" | awk '{print $1}')"
             RECORDED_SHA256="$(awk '{print $1}' "${ARCHIVE}.sha256")"
@@ -443,16 +471,7 @@ jobs:
               printf 'url=%s\n' "${ARCHIVE_URL}"
               printf 'sha256=%s\n' "${ARCHIVE_SHA256}"
             } > "manifests/${TARGET}/manifest.txt"
-            push_manifest_if_absent \
-              "${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}" \
-              "manifests/${TARGET}/manifest.txt" \
-              "cloudsmith-cli-manifest-${TARGET}" \
-              "install-manifest,${COMMON}"
-            push_manifest_if_absent \
-              "${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}" \
-              "manifests/${TARGET}/manifest.txt" \
-              "cloudsmith-cli-v${VERSION%%.*}-manifest-${TARGET}" \
-              "install-manifest,${COMMON}"
+            printf 'install-manifest,%s\n' "${COMMON}" > "manifests/${TARGET}/tags"
           done
           push_python_if_absent \
             "${CLOUDSMITH_NAMESPACE}/cli" \
@@ -460,6 +479,91 @@ jobs:
           push_python_if_absent \
             "${CLOUDSMITH_NAMESPACE}/cli" \
             "python/cloudsmith_cli-${VERSION}-py3-none-any.whl"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-manifests
+          path: manifests
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-manifests:
+    needs: [validate, publish-github]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CLOUDSMITH_NAMESPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
+      CLOUDSMITH_REPO: ${{ vars.CLOUDSMITH_REPO }}
+      CLOUDSMITH_WORKSPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
+      CLOUDSMITH_SERVICE_SLUG: ${{ vars.CLOUDSMITH_SERVICE_SLUG }}
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cloudsmith-linux-x86_64-gnu
+          path: binaries
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: install-manifests
+          path: manifests
+
+      - name: Set up the built cloudsmith binary on the runner
+        uses: ./.github/actions/setup-cloudsmith-binary
+        with:
+          version: ${{ needs.validate.outputs.version }}
+
+      - name: Pre-authenticate with OIDC
+        run: |
+          set -euo pipefail
+          cloudsmith whoami
+
+      - name: Publish install manifests
+        run: |
+          set -euo pipefail
+
+          package_version_count() {
+            # Args: <namespace/repo> <package-name> <version>. Manifests all share
+            # the filename manifest.txt, so existence is checked by name + version.
+            cloudsmith ls packages "$1" -q "name:^$2\$ AND version:^$3\$" -F json \
+              | python3 -c 'import sys, json; print(len(json.load(sys.stdin).get("data", [])))'
+          }
+
+          push_manifest_if_absent() {
+            # Args: <namespace/repo> <file> <package-name> <comma-separated-tags>
+            local repo="$1" file="$2" name="$3" tags="$4"
+            if [ "$(package_version_count "${repo}" "${name}" "${VERSION}")" != "0" ]; then
+              echo "skip (already published): ${name}@${VERSION}"
+              return 0
+            fi
+            cloudsmith push raw \
+              "${repo}" \
+              "${file}" \
+              --name "${name}" \
+              --version "${VERSION}" \
+              --tags "${tags}"
+          }
+
+          for TARGET in ${BINARY_TARGETS}; do
+            TAGS="$(cat "manifests/${TARGET}/tags")"
+            push_manifest_if_absent \
+              "${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}" \
+              "manifests/${TARGET}/manifest.txt" \
+              "cloudsmith-cli-manifest-${TARGET}" \
+              "${TAGS}"
+            push_manifest_if_absent \
+              "${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}" \
+              "manifests/${TARGET}/manifest.txt" \
+              "cloudsmith-cli-v${VERSION%%.*}-manifest-${TARGET}" \
+              "${TAGS}"
+          done
 
   publish-pypi:
     needs: [validate, stage-github, python-distributions]
@@ -486,6 +590,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      attestations: write
       id-token: write
     env:
       CLOUDSMITH_NAMESPACE: ${{ vars.CLOUDSMITH_NAMESPACE }}
@@ -543,6 +648,7 @@ jobs:
               --password-stdin
 
       - name: Build once and push the same image to both registries
+        id: build
         run: |
           set -euo pipefail
           AMD64="binaries/cloudsmith-${VERSION}-linux-x86_64-musl.tar.gz"
@@ -555,12 +661,23 @@ jobs:
           # Immutable Cloudsmith repo: push the tag only if absent (inspect runs
           # post-auth, so non-zero = not present). Docker Hub is mutable.
           CLOUDSMITH_IMAGE="docker.cloudsmith.io/${CLOUDSMITH_NAMESPACE}/${CLOUDSMITH_REPO}/cloudsmith-cli:${VERSION}"
-          TAGS=()
           if docker buildx imagetools inspect "${CLOUDSMITH_IMAGE}" >/dev/null 2>&1; then
             echo "skip (already published): ${CLOUDSMITH_IMAGE}"
-          else
-            TAGS+=(-t "${CLOUDSMITH_IMAGE}")
+            DIGEST="$(docker buildx imagetools inspect "${CLOUDSMITH_IMAGE}" --format '{{json .Manifest}}' | jq -r .digest)"
+            # Copy the published image instead of rebuilding it, so both
+            # registries hold the same digest and one attestation covers both.
+            if [ "${HAS_DOCKERHUB}" = "true" ]; then
+              docker buildx imagetools create \
+                -t "${DOCKERHUB_REPOSITORY}:${VERSION}" \
+                "${CLOUDSMITH_IMAGE%:*}@${DIGEST}"
+            fi
+            {
+              echo "name=${CLOUDSMITH_IMAGE%:*}"
+              echo "digest=${DIGEST}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          TAGS=(-t "${CLOUDSMITH_IMAGE}")
           # Docker Hub (mutable): pinned tag here. The promote-channels job
           # moves the floating tags (latest/major/major.minor).
           # Cloudsmith (immutable) keeps only the pinned :${VERSION} tag.
@@ -568,22 +685,37 @@ jobs:
             TAGS+=(-t "${DOCKERHUB_REPOSITORY}:${VERSION}")
           fi
 
-          if [ "${#TAGS[@]}" -eq 0 ]; then
-            echo "image ${VERSION} already published; skipping"
-            exit 0
-          fi
-
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --build-arg "CLOUDSMITH_CLI_VERSION=${VERSION}" \
             --build-arg "VCS_REF=${GITHUB_SHA}" \
+            --metadata-file "${RUNNER_TEMP}/image-metadata.json" \
             "${TAGS[@]}" \
             --push .
+          {
+            echo "name=${TAGS[1]%:*}"
+            echo "digest=$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/image-metadata.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.build.outputs.digest != ''
+        with:
+          name: sbom
+          path: sbom
+
+      # The attestation is stored on GitHub by digest, so it covers the image in both registries.
+      - name: Sign the SBOM for the image
+        if: steps.build.outputs.digest != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.build.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/cloudsmith-cli.cdx.json
 
   notify-downstream-repos:
     # Sends a cloudsmith-cli-release event with the version to each repository
     # in the matrix. The workflow in each repository opens a bump pull request.
-    needs: [validate, publish-github]
+    needs: [validate, publish-manifests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -628,7 +760,7 @@ jobs:
         run: |
           set -euo pipefail
           PRESENT=$(gh release view "${GITHUB_REF_NAME}" --json assets -q '.assets[].name')
-          EXPECTED=()
+          EXPECTED=("attestation.json")
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
             if [ "${TARGET}" = windows-x86_64 ]; then
@@ -644,6 +776,8 @@ jobs:
           EXPECTED+=("cloudsmith-cli-release-key.asc")
           EXPECTED+=("cloudsmith_cli-${VERSION}.tar.gz")
           EXPECTED+=("cloudsmith_cli-${VERSION}-py3-none-any.whl")
+          EXPECTED+=("cloudsmith-cli-${VERSION}.cdx.json")
+          EXPECTED+=("sbom-attestation.json")
           MISSING=()
           for ASSET in "${EXPECTED[@]}"; do
             if ! printf '%s\n' "${PRESENT}" | grep -Fxq "${ASSET}"; then
