@@ -26,9 +26,7 @@ def _setup_api(monkeypatch):
     initialise_api() registers retry attributes the REST client expects, and
     keyring is stubbed so tests never touch the real OS keyring.
     """
-    monkeypatch.setattr(keyring, "get_access_token", lambda host: None)
-    monkeypatch.setattr(keyring, "get_refresh_token", lambda host: None)
-    monkeypatch.setattr(keyring, "should_refresh_access_token", lambda host: False)
+    monkeypatch.setattr(keyring, "_get_value", lambda key: None)
     monkeypatch.setattr(
         httpretty.core.fakesock.socket,
         "shutdown",
