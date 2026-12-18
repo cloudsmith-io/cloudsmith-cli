@@ -19,9 +19,9 @@ from ..commands.push import (
     upload_file,
     upload_files_and_create_package,
     validate_metadata_payload,
-    wait_for_package_sync,
 )
 from ..metadata_common import ResolvedMetadata
+from ..package_sync import wait_for_package_sync
 
 
 # pylint: disable=too-many-instance-attributes,too-many-public-methods
@@ -1500,7 +1500,7 @@ def test_wait_for_package_sync_json_mode_prints_status_reason_on_failure(capsys)
 
     with (
         patch(
-            "cloudsmith_cli.cli.commands.push.get_package_status",
+            "cloudsmith_cli.cli.package_sync.get_package_status",
             return_value=failed_status,
         ),
         pytest.raises(click.exceptions.Exit) as exc_info,

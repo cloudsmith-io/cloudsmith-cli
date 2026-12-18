@@ -13,10 +13,16 @@ VERBS = {
     "list": "list_",
     "view": "view",
     "metadata": "metadata",
+    "copy": "copy",
+    "delete": "delete",
+    "move": "move",
+    "resynchronize": "resynchronize",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.
-VERB_ALIASES = {}
+VERB_ALIASES = {
+    "resynchronize": ["resync"],
+}
 
 package = nouns.noun(
     "package",
