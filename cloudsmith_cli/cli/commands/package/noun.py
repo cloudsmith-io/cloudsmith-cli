@@ -21,6 +21,7 @@ VERBS = {
     "unquarantine": "quarantine",
     "dependency": "dependency",
     "vulnerability": "vulnerability",
+    "metric": "metric",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.

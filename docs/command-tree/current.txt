@@ -141,11 +141,7 @@ cloudsmith
 │   └── update  [deprecated]  -> package metadata update
 ├── metrics
 │   ├── entitlements  [deprecated]  -> entitlement-token metric list
-│   └── packages (pkgs)  -> package metric list
-│       ├── · <OWNER_REPO>
-│       ├── · --finish TEXT
-│       ├── · --packages TEXT
-│       └── · --start TEXT
+│   └── packages  [deprecated]  -> package metric list
 ├── move  [deprecated]  -> package move
 ├── package (pkg)
 │   ├── copy  (unchanged)
@@ -209,6 +205,12 @@ cloudsmith
 │   │       ├── · --content TEXT
 │   │       ├── · --file FILE
 │   │       └── · --source-identity TEXT
+│   ├── metric
+│   │   └── list  (unchanged)
+│   │       ├── · <OWNER_REPO>
+│   │       ├── · --finish TEXT
+│   │       ├── · --packages TEXT
+│   │       └── · --start TEXT
 │   ├── move  (unchanged)
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
@@ -1257,8 +1259,8 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-50 groups, 199 commands, 102 aliases, 980 options and arguments
-deprecated paths that run another command: 28
+51 groups, 199 commands, 101 aliases, 980 options and arguments
+deprecated paths that run another command: 29
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):
