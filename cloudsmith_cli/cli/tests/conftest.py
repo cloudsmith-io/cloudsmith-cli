@@ -3,10 +3,11 @@ import os
 import click.testing
 import pytest
 
+from ...core.api.exceptions import ApiException
 from ...core.api.init import initialise_api
-from ...core.api.repos import create_repo, delete_repo
+from ...core.api.repos import create_repo, delete_repo, list_repos
 from ...core.credentials.models import CredentialResult
-from .utils import random_str
+from .utils import eventually, random_str
 
 
 def _get_env_var_or_skip(key):
@@ -62,8 +63,14 @@ def tmp_repository(organization, api_host, api_key):
         host=api_host, credential=CredentialResult(api_key=api_key, source_name="test")
     )
     repo_data = create_repo(organization, {"name": random_str()})
-    yield repo_data
-    delete_repo(organization, repo_data["slug"])
+    try:
+        eventually(
+            lambda: list_repos(organization, repo=repo_data["slug"]),
+            retry_on=ApiException,
+        )
+        yield repo_data
+    finally:
+        delete_repo(organization, repo_data["slug"])
 
 
 @pytest.fixture()
