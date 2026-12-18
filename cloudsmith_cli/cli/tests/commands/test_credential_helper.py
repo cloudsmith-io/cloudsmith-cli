@@ -29,6 +29,7 @@ from ....credential_helpers.docker.runtime import (
 )
 from ....credential_helpers.domains import (
     CACHE_FORMAT_VERSION,
+    DomainTLS,
     get_cache_path,
     get_format_domains,
     get_workspace_domains,
@@ -381,7 +382,9 @@ def test_domain_cache_versions_cannot_overwrite_each_other(tmp_path, monkeypatch
         previous = get_cache_path("acme", API_HOST)
         assert current.parent != previous.parent
         write_cache(previous, "acme", [])
-    assert [domain.host for domain in read_cache(current)] == ["docker.acme.com"]
+    cached = read_cache(current)
+    assert cached is not None
+    assert [domain.host for domain in cached] == ["docker.acme.com"]
 
 
 @httpretty.activate(allow_net_connect=False)
@@ -687,15 +690,13 @@ def test_is_cloudsmith_domain(
             cached_domains,
         )
 
-    kwargs = {
-        "credential": CredentialResult(api_key="k_abc", source_name="test"),
-        "api_host": API_HOST,
-        "org": org,
-    }
-    if backend_kind is not None:
-        kwargs["backend_kind"] = backend_kind
-
-    result = is_cloudsmith_domain(host, **kwargs)
+    result = is_cloudsmith_domain(
+        host,
+        credential=CredentialResult(api_key="k_abc", source_name="test"),
+        api_host=API_HOST,
+        org=org,
+        backend_kind=backend_kind,
+    )
     assert result is expected
 
 
@@ -927,7 +928,7 @@ def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
     write_cache(ordinary, "acme", [keep, revoked])
     assert docker.stat().st_mtime_ns == original_mtime
     assert json.loads(docker.read_text())["cached_at"] == original_time
-    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
     assert get_format_domains(
         "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
     ) == ["keep.example"]
@@ -1050,7 +1051,7 @@ def test_refresh_invalidates_unwritable_cache(
     assert docker.exists() is not can_remove
     assert ("may still authorize removed registries" in caplog.text) is not can_remove
     assert read_cache(get_cache_path("acme", API_HOST)) == []
-    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
     assert not get_format_domains(
         "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
     )
@@ -1077,7 +1078,7 @@ def test_domain_cache_and_lock_use_exact_workspace_name(first, second):
     other = get_cache_path(second, API_HOST)
     other_docker = get_cache_path(second, API_HOST, require_verified=True)
     write_cache(docker, first, [_server_domain("private.example", "NATIVE_DOCKER")])
-    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
     assert not get_format_domains(
         second, BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
     )
@@ -1260,7 +1261,7 @@ def test_ordinary_refresh_cannot_repair_lost_docker_revocations(monkeypatch, los
     def write_ordinary(path, data, **kwargs):
         return path != docker and replace(path, data, **kwargs)
 
-    relaxed = {"ssl_verify": False, "ssl_verify_strict": False}
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
 
     def cached():
         return get_format_domains(
@@ -1403,6 +1404,7 @@ def test_docker_read_only_cache_rechecks_concurrent_revocation(monkeypatch):
             revoked = True
             # A writer on a different mount records a revocation while the
             # read-only client is still processing the old companion.
+            assert data is not None
             data_new = dict(data, revoked_hosts=["removed.example"])
             domains.atomic_write_json(path, data_new)
         return data
@@ -1484,7 +1486,9 @@ def test_only_published_or_invalidated_results_supersede_a_docker_refresh(
             if newer == "pending":
                 finish.set()
                 assert other.result(timeout=2) == ["new.example"]
-                assert [entry.host for entry in read_cache(docker)] == ["new.example"]
+                cached = read_cache(docker)
+                assert cached is not None
+                assert [entry.host for entry in cached] == ["new.example"]
         finally:
             release.set()
             finish.set()

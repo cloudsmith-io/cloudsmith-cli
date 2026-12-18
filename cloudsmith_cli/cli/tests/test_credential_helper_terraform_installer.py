@@ -753,6 +753,7 @@ def test_cli_install_repo_next_steps_in_json(runner, tmp_path, monkeypatch):
 
 def test_cli_install_docker_has_no_next_steps(runner, tmp_path, monkeypatch):
     """Non-terraform helpers do not emit the terraform repository guidance."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
 
     from ...cli.commands.credential_helper.manage import install_cmd

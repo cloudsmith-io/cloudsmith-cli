@@ -42,6 +42,10 @@ from ..launchers import (
     write_launcher,
 )
 
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -53,9 +57,6 @@ logger = logging.getLogger(__name__)
 @contextmanager
 def _windows_helper_lock(name: str, timeout: float):
     """Use one mutex per Windows account and name across login sessions."""
-    import ctypes
-    from ctypes import wintypes
-
     # NameSamCompatible includes the domain and is independent of the
     # environment, even with a redirected or read-only user profile.
     account = ctypes.create_unicode_buffer(512)

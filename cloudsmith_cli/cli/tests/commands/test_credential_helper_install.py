@@ -3202,13 +3202,10 @@ def test_group_help_shows_helper_summary(runner, helper: str, summary: str) -> N
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Unix shell quoting")
-@pytest.mark.parametrize(
-    "setting,option",
-    [("CLOUDSMITH_PROFILE", "profile"), ("CLOUDSMITH_WORKSPACE", "workspace")],
-)
+@pytest.mark.parametrize("setting", ["CLOUDSMITH_PROFILE", "CLOUDSMITH_WORKSPACE"])
 @pytest.mark.parametrize("separator", ["\r", "\r\n"])
 def test_docker_preserves_carriage_returns_in_scope(
-    tmp_path, monkeypatch, setting, option, separator
+    tmp_path, monkeypatch, setting, separator
 ):
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / ".docker"))
     bin_dir = str(tmp_path / "bin")
@@ -3218,15 +3215,23 @@ def test_docker_preserves_carriage_returns_in_scope(
         installer.install(
             bin_dir=bin_dir, discover=False, launcher_env={setting: scope}
         )
+
+    def uninstall(value):
+        if setting == "CLOUDSMITH_PROFILE":
+            installer.uninstall(bin_dir=bin_dir, profile=value)
+        else:
+            installer.uninstall(bin_dir=bin_dir, workspace=value)
+
     with pytest.raises(HelperScopeConflict):
-        installer.uninstall(bin_dir=bin_dir, **{option: "team\none"})
-    installer.uninstall(bin_dir=bin_dir, **{option: scope})
+        uninstall("team\none")
+    uninstall(scope)
     assert not list(_bin_entries(Path(bin_dir)))
 
 
 @pytest.mark.windows
-@pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
 def test_windows_docker_inherits_bin_acl_and_rolls_back_original(tmp_path, monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows permissions")
     import win32security
 
     def acl(path):
