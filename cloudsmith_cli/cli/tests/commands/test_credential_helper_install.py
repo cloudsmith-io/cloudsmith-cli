@@ -1267,6 +1267,19 @@ def test_docker_uninstall_removes_a_launcher_with_an_empty_profile(
     assert not list(_bin_entries(bin_dir))
 
 
+@pytest.mark.parametrize("env", [{}, {"CLOUDSMITH_PROFILE": "other"}])
+def test_docker_never_suggests_uninstalling_a_different_helper(tmp_path, env):
+    """A copied launcher may describe a different installation."""
+    launcher = tmp_path / "docker-credential-cloudsmith-acme"
+    launcher.write_text(_launcher_content("cmd", windows=False, env=env))
+
+    with pytest.raises(HelperScopeConflict) as conflict:
+        _check_scope(launcher, (None, "acme"))
+
+    assert str(launcher) in str(conflict.value)
+    assert "uninstall docker" not in str(conflict.value)
+
+
 def test_docker_conflict_command_removes_the_conflicting_launcher(
     runner, tmp_path, monkeypatch
 ):

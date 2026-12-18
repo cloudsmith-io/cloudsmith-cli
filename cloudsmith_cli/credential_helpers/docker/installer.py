@@ -355,6 +355,16 @@ def _check_scope(launcher_path: Path, scope: tuple[str | None, ...]) -> None:
     # An empty value gives the same helper name as no value.
     installed = _scope(env.get("CLOUDSMITH_PROFILE"), env.get("CLOUDSMITH_WORKSPACE"))
     if installed != scope:
+        # A copied or truncated launcher can describe another helper. Its
+        # uninstall command would remove that helper and its mappings.
+        if (
+            _launcher_path(launcher_path.parent, _helper_name(installed))
+            != launcher_path
+        ):
+            raise HelperScopeConflict(
+                f"The profile and Workspace in {launcher_path} do not match its "
+                "filename. Check the launcher and its Docker mappings before retrying."
+            )
         flags = "".join(
             f" {flag} {_shell_quote(value)}"
             for flag, value in zip(_SCOPE_FLAGS, installed)
