@@ -778,8 +778,13 @@ def _warn_on_oidc_detector_controls(order, disabled):
         )
 
 
-def resolve_credentials(f):
-    """Resolve credentials via the provider chain. Depends on initialise_session."""
+def resolve_credentials(f=None, *, defer=False):
+    """Resolve credentials via the provider chain. Depends on initialise_session.
+
+    With ``defer=True``, the command resolves them from ``opts.credential_context``.
+    """
+    if f is None:
+        return functools.partial(resolve_credentials, defer=defer)
 
     @click.option(
         "--oidc-audience",
@@ -864,8 +869,7 @@ def resolve_credentials(f):
             skip_keyring_refresh=is_auth_command,
         )
 
-        chain = CredentialProviderChain()
-        credential = chain.resolve(context)
+        credential = None if defer else CredentialProviderChain().resolve(context)
 
         if context.keyring_refresh_failed and not is_auth_command:
             if credential:
@@ -893,6 +897,8 @@ def resolve_credentials(f):
             click.secho(message, fg="yellow", err=True)
 
         opts.credential = credential
+        if defer:
+            opts.credential_context = context
         usage_capture.record_credential(ctx, credential)
 
         kwargs["opts"] = opts
@@ -901,8 +907,14 @@ def resolve_credentials(f):
     return initialise_session(wrapper)
 
 
-def initialise_api(f):
+def initialise_api(f=None, *, defer_credentials=False, allow_http_debug=True):
     """Initialise the Cloudsmith API for use. Depends on resolve_credentials."""
+    if f is None:
+        return functools.partial(
+            initialise_api,
+            defer_credentials=defer_credentials,
+            allow_http_debug=allow_http_debug,
+        )
 
     @click.option(
         "-R",
@@ -960,7 +972,7 @@ def initialise_api(f):
             utils.print_rate_limit_info(opts, rate_info)
 
         opts.api_config = _initialise_api(
-            debug=opts.debug,
+            debug=opts.debug and allow_http_debug,
             host=opts.api_host,
             credential=opts.credential,
             proxy=opts.proxy,
@@ -979,7 +991,7 @@ def initialise_api(f):
         kwargs["opts"] = opts
         return ctx.invoke(f, *args, **kwargs)
 
-    return resolve_credentials(wrapper)
+    return resolve_credentials(wrapper, defer=defer_credentials)
 
 
 def initialise_mcp(f):

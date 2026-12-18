@@ -30,6 +30,7 @@ from cloudsmith_cli.credential_helpers.maven_tools import (
     ConfigFileConflict,
     ProjectNotFound,
 )
+from cloudsmith_cli.credential_helpers.nuget.installer import NuGetInstaller
 from cloudsmith_cli.credential_helpers.pnpm.installer import PNPMInstaller
 from cloudsmith_cli.credential_helpers.sbt.installer import SbtInstaller
 from cloudsmith_cli.credential_helpers.terraform.installer import (
@@ -63,6 +64,7 @@ _INSTALLERS: dict[str, type] = {
     "pnpm": PNPMInstaller,
     "cargo": CargoInstaller,
     "terraform": TerraformInstaller,
+    "nuget": NuGetInstaller,
     "maven": MavenInstaller,
     "gradle": GradleInstaller,
     "sbt": SbtInstaller,
@@ -304,6 +306,7 @@ def _terraform_workspace_next_steps(helper_args: tuple[str, ...]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "nuget", what="The NuGet credential provider")
 @early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("install", cls=TrackedCommand)
 @click.argument("helper")
@@ -386,8 +389,12 @@ def install_cmd(
     """Install a credential helper launcher and configure the package manager.
 
     HELPER is the name of the credential helper to install: one of ``cargo``,
-    ``docker``, ``gradle``, ``maven``, ``pnpm``, ``sbt``, ``terraform`` or
+    ``docker``, ``gradle``, ``maven``, ``nuget``, ``pnpm``, ``sbt``, ``terraform`` or
     ``yarn``.
+
+    NuGet 6.13+ (.NET SDK 9.0.200+, Visual Studio 17.13+) finds the provider
+    on PATH. Add the launcher directory to PATH in the shell or IDE that runs
+    NuGet. Use --workspace to discover custom feeds or --domain to name a host.
 
     Important for pnpm: The tokenHelper directive is only honored in the
     user-level ~/.npmrc file, not in a project-level .npmrc. This is a pnpm
@@ -519,6 +526,7 @@ def install_cmd(
 # ---------------------------------------------------------------------------
 
 
+@early_access.value("helper", "nuget", what="The NuGet credential provider")
 @early_access.value("helper", "yarn", what="The Yarn credential helper")
 @click.command("uninstall", cls=TrackedCommand)
 @click.argument("helper")
@@ -552,7 +560,7 @@ def uninstall_cmd(
     """Uninstall a credential helper launcher and remove its config entries.
 
     HELPER is the name of the credential helper to uninstall: one of ``cargo``,
-    ``docker``, ``gradle``, ``maven``, ``pnpm``, ``sbt``, ``terraform`` or
+    ``docker``, ``gradle``, ``maven``, ``nuget``, ``pnpm``, ``sbt``, ``terraform`` or
     ``yarn``.
 
     Examples:
