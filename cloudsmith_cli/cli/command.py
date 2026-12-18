@@ -14,7 +14,7 @@ except ImportError:  # click before 8.2
 from ..core.certificate_errors import describe_certificate_error
 from ..core.utils import JSON_OUTPUT_FORMATS, json_output_in_argv
 from .feature_gate import GatedGroupMixin
-from .usage_capture import TrackedCommand, TrackingMixin, record_alias
+from .usage_capture import TrackedCommand, TrackingMixin, record_alias, record_prefix
 
 
 def _is_json_output_requested(exception):
@@ -105,6 +105,9 @@ class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup):
                 and self.get_command(ctx, matched[0]) is not None
             ):
                 record_alias(ctx, "<prefix>")
+                # The matched name starts with what was typed, so this slice
+                # equals it but comes from a name defined in code.
+                record_prefix(ctx, matched[0][: len(cmd_name)])
                 args[0] = matched[0]
         return super().resolve_command(ctx, args)
 
