@@ -63,11 +63,17 @@ def tmp_repository(organization, api_host, api_key):
         host=api_host, credential=CredentialResult(api_key=api_key, source_name="test")
     )
     repo_data = create_repo(organization, {"name": random_str()})
+
+    def repository_is_readable():
+        try:
+            return list_repos(organization, repo=repo_data["slug"])
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            raise AssertionError("The repository is not readable yet.") from exc
+
     try:
-        eventually(
-            lambda: list_repos(organization, repo=repo_data["slug"]),
-            retry_on=ApiException,
-        )
+        eventually(repository_is_readable)
         yield repo_data
     finally:
         delete_repo(organization, repo_data["slug"])
