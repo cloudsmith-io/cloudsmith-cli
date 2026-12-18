@@ -10,7 +10,7 @@ from ....commands.policy.deny import (
     list_deny_policies,
     update_deny_policy,
 )
-from ...utils import random_bool, random_str
+from ...utils import eventually, random_bool, random_str
 
 
 def create_deny_policy_config_file(
@@ -48,7 +48,7 @@ def parse_table_from_output(output, policy_name):
         raise Exception("Table not found in output!")
 
     if not row:
-        raise Exception("No deny policies found - expected 1.")
+        raise AssertionError("No deny policies found - expected 1.")
 
     return dict(zip(headers, row))
 
@@ -107,11 +107,16 @@ def test_deny_policy_commands(runner, organization, tmp_path):
     )
 
     # Use the cli to get the policy
-    result = runner.invoke(
-        list_deny_policies, args=[organization, "--page-all"], catch_exceptions=False
-    )
-    assert "Getting deny policies ... OK" in result.output
-    assert_output_matches_policy_config(result.output, policy_config_file_path)
+    def assert_listed_policy_matches_config():
+        result = runner.invoke(
+            list_deny_policies,
+            args=[organization, "--page-all"],
+            catch_exceptions=False,
+        )
+        assert "Getting deny policies ... OK" in result.output
+        assert_output_matches_policy_config(result.output, policy_config_file_path)
+
+    eventually(assert_listed_policy_matches_config)
 
     # Change the values in the config file
     policy_config_file_path = create_deny_policy_config_file(
