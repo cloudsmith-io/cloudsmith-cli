@@ -1324,6 +1324,21 @@ def test_failed_reservation_only_allows_verified_survivors(monkeypatch, prior):
     )
 
 
+def test_ordinary_lookup_uses_valid_cache_on_read_only_mount():
+    write_cache(
+        get_cache_path("acme", API_HOST),
+        "acme",
+        [_server_domain("npm.example", "NATIVE_NPM")],
+    )
+    with (
+        patch("filelock.FileLock.acquire", side_effect=PermissionError("read-only")),
+        patch("cloudsmith_cli.core.api.workspaces.list_domains") as lookup,
+    ):
+        hosts = get_format_domains("acme", BackendKind.NPM, api_host=API_HOST)
+    lookup.assert_not_called()
+    assert hosts == ["npm.example"]
+
+
 @pytest.mark.parametrize("state", ["warm", "revoked", "expired", "missing", "refresh"])
 def test_docker_read_only_cache_validates_both_files(monkeypatch, state):
     import filelock

@@ -804,7 +804,9 @@ def _lookup_workspace_domains(
             if require_verified:
                 read = _read_docker_cache if enabled else _read_only_docker_cache
                 cached, fallback = read(cache_path)
-            elif enabled:
+            else:
+                # The ordinary cache is one atomically replaced file, so a
+                # read-only mount needs no update lock to read it safely.
                 cached = read_cache(cache_path)
         if cached is not None:
             logger.debug("Using cached domains for %s", workspace)
