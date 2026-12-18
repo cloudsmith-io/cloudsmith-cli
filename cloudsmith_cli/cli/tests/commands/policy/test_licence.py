@@ -3,7 +3,7 @@ import json
 import pytest
 
 from ....commands.policy.license import create, delete, ls, update
-from ...utils import random_bool, random_str
+from ...utils import eventually, random_bool, random_str
 
 
 def create_license_policy_config_file(
@@ -51,7 +51,7 @@ def parse_table_from_output(output, policy_name):
         raise Exception("Table not found in output!")
 
     if not row:
-        raise Exception("No license policies found - expected 1.")
+        raise AssertionError("No license policies found - expected 1.")
 
     return dict(zip(headers, row))
 
@@ -122,9 +122,12 @@ def test_license_policy_commands(runner, organization, tmp_path):
     )
 
     # Use the cli to get the policy
-    result = runner.invoke(ls, args=[organization], catch_exceptions=False)
-    assert "Getting license policies ... OK" in result.output
-    assert_output_matches_policy_config(result.output, policy_config_file_path)
+    def assert_listed_policy_matches_config():
+        result = runner.invoke(ls, args=[organization], catch_exceptions=False)
+        assert "Getting license policies ... OK" in result.output
+        assert_output_matches_policy_config(result.output, policy_config_file_path)
+
+    eventually(assert_listed_policy_matches_config)
 
     # Minimal show-all success
     result = runner.invoke(
