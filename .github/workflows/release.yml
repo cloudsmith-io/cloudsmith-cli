@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # A tag must see the previous release's published early-access.json before
+  # calculating its own. Queue distinct tags through publication so two runs
+  # cannot each claim to be the first release of the same feature.
+  group: cloudsmith-cli-tagged-releases
   cancel-in-progress: false
+  queue: max
 
 env:
   # Single source of truth for binary targets (also update the binaries.yml matrix).
@@ -80,6 +84,8 @@ jobs:
 
   python-distributions:
     needs: validate
+    outputs:
+      deadline: ${{ steps.early-access.outputs.deadline }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -109,6 +115,23 @@ jobs:
         uses: ./.github/actions/uv-sync
         with:
           args: --group release
+
+      - id: early-access
+        name: Check early access deadlines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CLOUDSMITH_FEATURE_VERSION: ${{ needs.validate.outputs.version }}
+        run: uv run --no-sync python .github/scripts/check_early_access.py
+
+      # The runner drops a job output that contains a secret value, such as
+      # the workspace name. Pass the inventory as an artifact.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: early-access
+          path: ${{ runner.temp }}/early-access.json
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Build and validate once
         env:
@@ -256,6 +279,11 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: early-access
+          path: early-access
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: provenance
           path: proof
 
@@ -279,7 +307,8 @@ jobs:
       - name: Stage verified assets on a draft release
         run: |
           set -euo pipefail
-          ASSETS=("proof/attestation.json")
+          test -s early-access/early-access.json
+          ASSETS=(early-access/early-access.json "proof/attestation.json")
           SUM_ARCHIVES=()
           for TARGET in ${BINARY_TARGETS}; do
             EXT=.tar.gz
@@ -325,7 +354,7 @@ jobs:
           gh release upload "${GITHUB_REF_NAME}" --clobber "${ASSETS[@]}"
 
   publish-cloudsmith:
-    needs: [validate, stage-github, python-distributions, sign-linux]
+    needs: [validate, stage-github, python-distributions, sign-linux, publish-pypi]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -579,13 +608,27 @@ jobs:
           name: python-distributions
           path: dist
 
+      # The release environment has approved the first public upload.
+      # Check once here so a deadline cannot strand a partly published
+      # release while the remaining publishers finish or retry.
+      - name: Ensure early access validation is still current
+        env:
+          DEADLINE: ${{ needs.python-distributions.outputs.deadline }}
+        run: |
+          set -euo pipefail
+          today=$(date -u +%F)
+          if [[ ! "$DEADLINE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || ! "$today" < "$DEADLINE" ]]; then
+            echo "Early access validation expired or missing (deadline: $DEADLINE). Review marked features before tagging a new release."
+            exit 1
+          fi
+
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
           skip-existing: true
 
   publish-containers:
-    needs: [validate, stage-github]
+    needs: [validate, stage-github, publish-pypi]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -773,6 +816,7 @@ jobs:
             esac
           done
           EXPECTED+=("SHA256SUMS")
+          EXPECTED+=("early-access.json")
           EXPECTED+=("cloudsmith-cli-release-key.asc")
           EXPECTED+=("cloudsmith_cli-${VERSION}.tar.gz")
           EXPECTED+=("cloudsmith_cli-${VERSION}-py3-none-any.whl")
