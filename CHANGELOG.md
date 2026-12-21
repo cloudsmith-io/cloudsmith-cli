@@ -45,8 +45,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
   - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
 - `cloudsmith entitlement-token list` and `entitlement-token update` always show tokens as `********`, even with `--show-tokens`. Until version 2.0.0, `entitlements list` and `entitlements update` still show them with `--show-tokens`. (#692)
-- `cloudsmith package tag remove --all` asks you to confirm before it removes every tag of a package. `-y`/`--yes` skips the question. `tags clear` still doesn't ask. (#689)
-- The shortened names `e` to `entitlement` no longer run `cloudsmith entitlements`, because they now also match `entitlement-token`. Use `entitlements`, its alias `ents`, or `entitlement-token`. Shortened names are not part of the CLI's contract, see [`VERSIONING.md`](VERSIONING.md). (#692)
+- `cloudsmith package tag remove --all` asks you to confirm before it removes every tag of a package that isn't immutable. `-y`/`--yes` skips the question. `tags clear` still doesn't ask. (#689)
+- The shortened names `enti` to `entitlement` no longer run `cloudsmith entitlements`, because they now also match `entitlement-token`. Use `entitlements`, its alias `ents`, or `entitlement-token`. Shortened names are not part of the CLI's contract, see [`VERSIONING.md`](VERSIONING.md). (#692)
 
 ### Deprecated
 
