@@ -1,0 +1,259 @@
+# Copyright 2026 Cloudsmith Ltd
+"""Tests for `cloudsmith entitlement-token` and the commands it replaces."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from ... import feature_gate
+from ...commands.main import main
+
+ARGS = ["--api-host", "https://api.example.com", "--api-key", "fake-api-key"]
+REPO = "acme/repo"
+TOKEN = "acme/repo/slug1"
+ENTITLEMENT = {
+    "name": "ci",
+    "user": None,
+    "token": "ExampleToken1234",
+    "created_at": "2026-01-01T00:00:00Z",
+    "updated_at": None,
+    "slug_perm": "slug1",
+}
+
+
+def _metric(value):
+    keys = ("average", "lowest", "highest", "total")
+    return SimpleNamespace(**{k: SimpleNamespace(value=value) for k in keys})
+
+
+METRICS = SimpleNamespace(
+    active=1, inactive=2, total=3, bandwidth=_metric(10), downloads=_metric(20)
+)
+
+
+@pytest.fixture()
+def api():
+    module = "cloudsmith_cli.core.api.entitlements"
+    mocks = {}
+    with (
+        patch(
+            f"{module}.list_entitlements", return_value=([ENTITLEMENT], None)
+        ) as mocks["list"],
+        patch(f"{module}.create_entitlement", return_value=ENTITLEMENT) as mocks[
+            "create"
+        ],
+        patch(f"{module}.update_entitlement", return_value=ENTITLEMENT) as mocks[
+            "update"
+        ],
+        patch(f"{module}.delete_entitlement") as mocks["delete"],
+        patch(f"{module}.refresh_entitlement", return_value=ENTITLEMENT) as mocks[
+            "rotate"
+        ],
+        patch(
+            "cloudsmith_cli.core.api.metrics.get_repository_entitlements_metrics",
+            return_value=METRICS,
+        ) as mocks["metric"],
+        patch(
+            "cloudsmith_cli.core.api.metrics.get_namespace_entitlements_metrics",
+            return_value=METRICS,
+        ) as mocks["namespace_metric"],
+    ):
+        yield mocks
+
+
+def invoke(runner, *args, env=None):
+    return runner.invoke(main, [*args, *ARGS], env=env, catch_exceptions=False)
+
+
+def called(api):
+    return sorted(name for name, mock in api.items() if mock.called)
+
+
+COMMANDS = [
+    (["list", REPO], "list"),
+    (["create", REPO, "--name", "ci"], "create"),
+    (["update", TOKEN, "--name", "new"], "update"),
+    (["delete", TOKEN, "--yes"], "delete"),
+    (["rotate", TOKEN, "--yes"], "rotate"),
+    (["metric", "list", REPO], "metric"),
+]
+
+
+@pytest.mark.parametrize("args, api_call", COMMANDS, ids=[call for _, call in COMMANDS])
+def test_entitlement_token_commands(runner, api, args, api_call):
+    result = invoke(runner, "entitlement-token", *args)
+
+    assert result.exit_code == 0, result.output
+    assert "deprecated" not in result.stderr
+    assert called(api) == [api_call]
+
+
+@pytest.mark.parametrize("fmt", ["json", "pretty_json"])
+@pytest.mark.parametrize(
+    "route", ["entitlement-token delete", "entitlements delete", "ents rm"]
+)
+def test_delete_returns_json(runner, api, route, fmt):
+    # The progress text goes to stderr, so a script reads only the JSON.
+    result = invoke(runner, *route.split(), TOKEN, "--yes", "-F", fmt)
+
+    assert result.exit_code == 0, result.output
+    api["delete"].assert_called_once_with(owner="acme", repo="repo", identifier="slug1")
+    assert json.loads(result.stdout) == {"data": {"status": "OK"}}
+
+
+def test_list_keeps_page_and_masks_tokens(runner, api):
+    result = invoke(
+        runner, "entitlement-token", "list", REPO, "--page", "2", "--show-tokens"
+    )
+
+    assert result.exit_code == 0, result.output
+    kwargs = api["list"].call_args.kwargs
+    assert kwargs["page"] == 2
+    assert kwargs["show_tokens"] is False
+    assert "********" in result.stdout
+    assert ENTITLEMENT["token"] not in result.output
+
+
+@pytest.mark.parametrize("args", [["list", REPO], ["update", TOKEN, "--name", "ci"]])
+@pytest.mark.parametrize("fmt", ["json", "pretty_json"])
+@pytest.mark.parametrize("flags", [[], ["--show-tokens"]])
+def test_existing_token_is_masked_in_json(runner, api, args, fmt, flags):
+    result = invoke(runner, "entitlement-token", *args, *flags, "-F", fmt)
+
+    assert result.exit_code == 0, result.output
+    assert api[args[0]].call_args.kwargs["show_tokens"] is False
+    assert json.loads(result.stdout)["data"] == [{**ENTITLEMENT, "token": "********"}]
+
+
+@pytest.mark.parametrize(
+    "args, api_call",
+    [
+        (["entitlements", "list", REPO], "list"),
+        (["ents", "ls", REPO], "list"),
+        (["list", "entitlements", REPO], "list"),
+        (["entitlements", "update", TOKEN, "--name", "ci"], "update"),
+    ],
+    ids=["entitlements list", "ents ls", "list entitlements", "entitlements update"],
+)
+def test_old_paths_still_show_tokens(runner, api, args, api_call):
+    # The old paths keep today's behavior until they're removed in 2.0.
+    result = invoke(runner, *args, "--show-tokens", "-F", "json")
+
+    assert result.exit_code == 0, result.output
+    assert api[api_call].call_args.kwargs["show_tokens"] is True
+    assert json.loads(result.stdout)["data"] == [ENTITLEMENT]
+
+
+def test_metric_list_for_a_namespace(runner, api):
+    result = invoke(runner, "entitlement-token", "metric", "list", "acme")
+
+    assert result.exit_code == 0, result.output
+    assert called(api) == ["namespace_metric"]
+
+
+# `old` is the name the warning uses: an old alias (`ls`) warns with the name
+# of the command it's an alias of.
+DEPRECATED = [
+    (["entitlements", "list", REPO], "entitlements list", "list", "list"),
+    (["ents", "ls", REPO], "entitlements list", "list", "list"),
+    (
+        ["entitlements", "create", REPO, "--name", "ci"],
+        "entitlements create",
+        "create",
+        "create",
+    ),
+    (["ents", "new", REPO, "--name", "ci"], "entitlements create", "create", "create"),
+    (
+        ["entitlements", "update", TOKEN, "--name", "x"],
+        "entitlements update",
+        "update",
+        "update",
+    ),
+    (["ents", "set", TOKEN, "--name", "x"], "entitlements update", "update", "update"),
+    (
+        ["entitlements", "delete", TOKEN, "-y"],
+        "entitlements delete",
+        "delete",
+        "delete",
+    ),
+    (["ents", "rm", TOKEN, "-y"], "entitlements delete", "delete", "delete"),
+    (
+        ["entitlements", "refresh", TOKEN, "-y"],
+        "entitlements refresh",
+        "rotate",
+        "rotate",
+    ),
+    (["list", "entitlements", REPO], "list entitlements", "list", "list"),
+    (["ls", "ents", REPO], "list entitlements", "list", "list"),
+    (
+        ["metrics", "entitlements", REPO],
+        "metrics entitlements",
+        "metric list",
+        "metric",
+    ),
+    (["metrics", "ents", REPO], "metrics entitlements", "metric list", "metric"),
+    (["metrics", "tokens", REPO], "metrics entitlements", "metric list", "metric"),
+]
+
+
+@pytest.mark.parametrize(
+    "args, old, verb, api_call",
+    DEPRECATED,
+    ids=[" ".join(args[:2]) for args, _, _, _ in DEPRECATED],
+)
+def test_old_paths_run_entitlement_token_and_warn(
+    runner, api, args, old, verb, api_call
+):
+    result = invoke(runner, *args)
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines()[0] == (
+        f"Warning: `cloudsmith {old}` is deprecated and will be removed in "
+        f"version 2.0.0. Use `cloudsmith entitlement-token {verb}` instead."
+    )
+    assert called(api) == [api_call]
+
+
+def test_old_paths_do_not_warn_with_json_output(runner, api):  # pylint: disable=unused-argument
+    result = invoke(runner, "entitlements", "list", REPO, "-F", "json")
+
+    assert result.exit_code == 0, result.output
+    assert "deprecated" not in result.stderr
+    assert json.loads(result.stdout)["data"] == [ENTITLEMENT]
+
+
+def command_names(runner, *args):
+    output = runner.invoke(main, [*args, "--help"]).stdout
+    return {
+        line.split()[0].split("|")[0]
+        for line in output.split("Commands:")[1].splitlines()
+        if line.startswith("  ") and not line.startswith("   ")
+    }
+
+
+def test_help_lists_only_the_commands_that_have_not_moved(runner):
+    assert command_names(runner, "entitlements") == {"restrict", "sync"}
+    assert "entitlements" not in command_names(runner, "list")
+    assert "entitlements" not in command_names(runner, "metrics")
+    assert command_names(runner, "entitlement-token") == {
+        "create",
+        "delete",
+        "list",
+        "metric",
+        "rotate",
+        "update",
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["entitlements", "list", REPO], ["metrics", "entitlements", REPO]],
+    ids=["entitlements", "metrics"],
+)
+def test_old_paths_are_gone_from_the_removal_release(runner, args):
+    result = runner.invoke(main, args, env={feature_gate.FEATURE_VERSION_ENVVAR: "2.0"})
+
+    assert result.exit_code == 2
+    assert f"No such command '{args[1]}'" in result.output
