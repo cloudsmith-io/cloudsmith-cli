@@ -47,7 +47,7 @@ def mcp_(ctx, opts):  # pylint: disable=unused-argument
     """
 
 
-@mcp_.command(name="start")
+@mcp_.command(name="start", machine_readable=True)
 # Long-running: report crashes, not usage.
 @telemetry.send(telemetry.ERRORS)
 @decorators.initialise_api

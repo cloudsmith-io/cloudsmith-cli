@@ -14,6 +14,7 @@ import click
 from click.core import ParameterSource
 
 from . import deprecation, option_names
+from .early_access import EarlyAccessCommand
 from .feature_gate import GatedGroupMixin, GatedMixin
 
 META_KEY = "cloudsmith_usage"
@@ -196,11 +197,11 @@ class TrackingMixin(GatedMixin, click.Command):
         return super().parse_args(ctx, args)
 
 
-class TrackedCommand(TrackingMixin, click.Command):
+class TrackedCommand(TrackingMixin, EarlyAccessCommand):
     """A command whose invocation is recorded for usage facts."""
 
 
-class TrackedGroup(TrackingMixin, GatedGroupMixin, click.Group):
+class TrackedGroup(TrackingMixin, GatedGroupMixin, click.Group, EarlyAccessCommand):
     """A group whose invocation is recorded; subcommands default to tracked."""
 
     command_class = TrackedCommand
