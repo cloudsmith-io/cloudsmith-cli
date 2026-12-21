@@ -139,7 +139,7 @@ def domains_():
     """
 
 
-@domains_.command(name="list", aliases=["ls"])
+@domains_.command(name="list", aliases=["ls"], machine_readable=True)
 @click.option(
     "--refresh",
     is_flag=True,

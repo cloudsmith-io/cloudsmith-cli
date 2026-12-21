@@ -27,6 +27,10 @@ cloudsmith
 │   │   ├── · --refresh
 │   │   └── · --repository, --repo, -r TEXT
 │   ├── list  (unchanged)
+│   ├── nuget  (unchanged)
+│   │   ├── · <NUGET_ARGS> ...
+│   │   ├── · --domain TEXT
+│   │   └── · --no-discover
 │   ├── pnpm  (unchanged)
 │   │   └── · <REPO>
 │   ├── terraform  (unchanged)
@@ -1259,7 +1263,7 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-51 groups, 199 commands, 101 aliases, 980 options and arguments
+51 groups, 200 commands, 101 aliases, 983 options and arguments
 deprecated paths that run another command: 29
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
