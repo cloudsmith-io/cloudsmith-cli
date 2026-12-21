@@ -149,30 +149,10 @@ cloudsmith
 │       ├── · --all-tools, -a
 │       └── · --allow-destructive-tools, -D
 ├── metadata
-│   ├── add  -> package metadata add
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --content TEXT
-│   │   ├── · --content-type TEXT
-│   │   ├── · --file FILE
-│   │   └── · --source-identity TEXT
-│   ├── list (ls)  -> package metadata list
-│   │   ├── · <METADATA_SLUG_PERM>
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --classification TEXT
-│   │   ├── · --page, -p INTEGER
-│   │   ├── · --page-all
-│   │   ├── · --page-size, -l INTEGER OR *
-│   │   └── · --source-kind TEXT
-│   ├── remove (rm)  -> package metadata remove
-│   │   ├── · <METADATA_SLUG_PERM>
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   └── · --yes, -y
-│   └── update  -> package metadata update
-│       ├── · <METADATA_SLUG_PERM>
-│       ├── · <OWNER_REPO_PACKAGE>
-│       ├── · --content TEXT
-│       ├── · --file FILE
-│       └── · --source-identity TEXT
+│   ├── add  [deprecated]  -> package metadata add
+│   ├── list  [deprecated]  -> package metadata list
+│   ├── remove  [deprecated]  -> package metadata remove
+│   └── update  [deprecated]  -> package metadata update
 ├── metrics
 │   ├── entitlements  [deprecated]  -> entitlement-token metric list
 │   └── packages (pkgs)  -> package metric list
@@ -212,6 +192,31 @@ cloudsmith
 │   │   ├── · --page-size, -l INTEGER OR *
 │   │   ├── · --query, -q TEXT
 │   │   └── · --sort date|-date|downloads|-downloads|format|-format|name|-name|scan|-scan|scan_date|-scan_date|size|-size|status|-status|version|-version
+│   ├── metadata
+│   │   ├── add  (unchanged)
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · --content TEXT
+│   │   │   ├── · --content-type TEXT
+│   │   │   ├── · --file FILE
+│   │   │   └── · --source-identity TEXT
+│   │   ├── list  (unchanged)
+│   │   │   ├── · <METADATA_SLUG_PERM>
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   ├── · --classification TEXT
+│   │   │   ├── · --page, -p INTEGER
+│   │   │   ├── · --page-all
+│   │   │   ├── · --page-size, -l INTEGER OR *
+│   │   │   └── · --source-kind TEXT
+│   │   ├── remove  (unchanged)
+│   │   │   ├── · <METADATA_SLUG_PERM>
+│   │   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   │   └── · --yes, -y
+│   │   └── update  (unchanged)
+│   │       ├── · <METADATA_SLUG_PERM>
+│   │       ├── · <OWNER_REPO_PACKAGE>
+│   │       ├── · --content TEXT
+│   │       ├── · --file FILE
+│   │       └── · --source-identity TEXT
 │   ├── tag
 │   │   ├── add  (unchanged)
 │   │   │   ├── · <OWNER_REPO_PACKAGE>
@@ -1253,8 +1258,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-47 groups, 201 commands, 110 aliases, 990 options and arguments
-deprecated paths that run another command: 15
+48 groups, 201 commands, 108 aliases, 990 options and arguments
+deprecated paths that run another command: 19
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

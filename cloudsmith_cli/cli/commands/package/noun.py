@@ -12,6 +12,7 @@ VERBS = {
     "tag": "tag",
     "list": "list_",
     "view": "view",
+    "metadata": "metadata",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.

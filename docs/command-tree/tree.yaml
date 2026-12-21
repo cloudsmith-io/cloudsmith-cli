@@ -344,20 +344,20 @@ commands:
         commands:
           add:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metadata add]
             notes: Requires --source-identity; takes --mutability and --entries <file>.
           list:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metadata list]
           update:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metadata update]
           remove:
             kind: verb
-            status: moves
+            status: exists
             replaces: [metadata remove]
       sbom:
         kind: noun
