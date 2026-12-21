@@ -525,6 +525,7 @@ commands:
       cargo: {kind: command, status: exists}
       docker: {kind: command, status: exists}
       generic: {kind: command, status: exists}
+      nuget: {kind: command, status: exists}
       pnpm: {kind: command, status: exists}
       terraform: {kind: command, status: exists}
 
