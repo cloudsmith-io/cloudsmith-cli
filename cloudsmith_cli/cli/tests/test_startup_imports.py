@@ -82,14 +82,17 @@ def test_a_package_verb_loads_only_its_own_module(verb):
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
-    package = "cloudsmith_cli.cli.commands.package"
+    commands = "cloudsmith_cli.cli.commands"
+    package = f"{commands}.package"
+    # Every command module loaded, so a verb that loads `push` (or any other
+    # command) fails too.
     loaded = {
-        name
-        for name in json.loads(result.stdout)
-        if name == package or name.startswith(package + ".")
+        name for name in json.loads(result.stdout) if name.startswith(commands + ".")
     }
 
     assert loaded == {
+        f"{commands}.main",
+        f"{commands}.registry",
         package,
         f"{package}.noun",
         f"{package}.{package_noun.VERBS[verb]}",

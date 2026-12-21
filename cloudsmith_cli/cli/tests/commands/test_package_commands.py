@@ -4,7 +4,6 @@ import time
 import pytest
 
 from ....core.api.files import CHUNK_SIZE
-from ...commands.delete import delete
 from ...commands.package import package
 from ...commands.push import push
 from ..utils import eventually, random_str
@@ -73,7 +72,9 @@ def test_push_and_delete_raw_package(
         raise TimeoutError("Test timed out waiting for package sync")
 
     # Delete the package.
-    runner.invoke(delete, args=["-y", org_repo_package], catch_exceptions=False)
+    runner.invoke(
+        package, args=["delete", "-y", org_repo_package], catch_exceptions=False
+    )
 
     # Wait for package deletion to take effect.
     for _ in range(10):
@@ -162,7 +163,9 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
     # Cleanup - delete both packages
     for pkg in data:
         org_repo_package = f"{org_repo}/{pkg['slug']}"
-        runner.invoke(delete, args=["-y", org_repo_package], catch_exceptions=False)
+        runner.invoke(
+            package, args=["delete", "-y", org_repo_package], catch_exceptions=False
+        )
 
         # Wait for deletion
         for _ in range(10):
