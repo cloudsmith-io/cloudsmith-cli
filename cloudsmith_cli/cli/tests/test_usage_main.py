@@ -487,3 +487,24 @@ def test_config_keys_name_what_config_ini_sets(
     (event,) = usage_events
     assert event["properties"]["config_keys"] == keys
     assert event["properties"].get("source_workspace") == source
+
+
+@pytest.mark.parametrize(
+    "args, prefixes, aliases",
+    [
+        (["lis", "repos", "acme/x", "-F", "json"], ["lis"], ["<prefix>"]),
+        (["list", "rep", "acme/x", "-F", "json"], ["rep"], ["<prefix>"]),
+        (["ls", "rep", "acme/x", "-F", "json"], ["rep"], ["ls", "<prefix>"]),
+        (["lis", "rep", "acme/x", "-F", "json"], ["lis", "rep"], ["<prefix>"] * 2),
+        (["ls", "package", "--help"], ["package"], ["ls", "<prefix>"]),
+        (["list", "repos", "acme/x", "-F", "json"], [], []),
+        (["ls", "repos", "acme/x", "-F", "json"], [], ["ls"]),
+    ],
+)
+def test_prefixes_typed_name_each_shortened_command(
+    usage_events, notice_seen, no_repos_api, args, prefixes, aliases
+):
+    assert main(args=args, standalone_mode=False) in (0, None)
+    props = usage_events[-1]["properties"]
+    assert props["prefixes_typed"] == prefixes
+    assert props["aliases_used"] == aliases

@@ -129,6 +129,18 @@ def test_facts_from_a_run():
     assert "secret-ws" not in repr(facts) and "pkg-name" not in repr(facts)
 
 
+def test_a_prefix_records_the_command_name_cut_to_its_length():
+    facts = _run(["list"])
+    assert facts.command == "listing"
+    assert facts.aliases_used == ["<prefix>"]
+    assert facts.prefixes_typed == ["list"]
+
+
+def test_full_names_and_aliases_record_no_prefix():
+    assert _run(["listing"]).prefixes_typed == []
+    assert _run(["ls"]).prefixes_typed == []
+
+
 def test_env_sources_report_names_only():
     facts = _run(["listing"], env={"CLOUDSMITH_WORKSPACE": "secret-ws"})
     assert facts.envvars == ["CLOUDSMITH_WORKSPACE"]

@@ -67,7 +67,9 @@ _TRUE = frozenset({"1", "true", "yes", "on", "y", "t"})
 
 
 def _store(ctx):
-    return ctx.meta.setdefault(META_KEY, {"contexts": [], "typed": [], "aliases": []})
+    return ctx.meta.setdefault(
+        META_KEY, {"contexts": [], "typed": [], "aliases": [], "prefixes": []}
+    )
 
 
 def _takes_value(param):
@@ -210,6 +212,15 @@ class TrackedGroup(TrackingMixin, GatedGroupMixin, click.Group, EarlyAccessComma
 def record_alias(ctx, name):
     """Record that a command was reached through an alias (or ``<prefix>``)."""
     _store(ctx)["aliases"].append(name)
+
+
+def record_prefix(ctx, name):
+    """Record the shortened command name a prefix was resolved from.
+
+    ``name`` is the matched command name cut to the typed length, never the
+    typed argument itself.
+    """
+    _store(ctx)["prefixes"].append(name)
 
 
 def record_api_status(ctx, status):
@@ -408,6 +419,7 @@ def collect_facts(meta, *, outcome, exit_code, duration_ms, nested):
         flags_typed=typed,
         envvars=envvars,
         aliases_used=list(store.get("aliases", [])),
+        prefixes_typed=list(store.get("prefixes", [])),
         output_format=getattr(opts, "output", None),
         # A typed --help only means help was shown if the run then succeeded:
         # `whoami --no-such-flag --help` is still a usage error.
