@@ -17,6 +17,8 @@ VERBS = {
     "delete": "delete",
     "move": "move",
     "resynchronize": "resynchronize",
+    "quarantine": "quarantine",
+    "unquarantine": "quarantine",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.

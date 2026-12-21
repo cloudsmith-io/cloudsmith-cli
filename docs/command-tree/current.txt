@@ -220,6 +220,8 @@ cloudsmith
 │   │   ├── · --sync-attempts INTEGER
 │   │   ├── · --wait-interval, -I FLOAT
 │   │   └── · --yes, -y
+│   ├── quarantine  (unchanged)
+│   │   └── · <OWNER_REPO_PACKAGE>
 │   ├── resynchronize (resync)  (unchanged)
 │   │   ├── · <OWNER_REPO_PACKAGE>
 │   │   ├── · --no-wait-for-sync, -W
@@ -242,6 +244,8 @@ cloudsmith
 │   │       ├── · <OWNER_REPO_PACKAGE>
 │   │       ├── · <TAGS>
 │   │       └── · --immutable
+│   ├── unquarantine  (unchanged)
+│   │   └── · <OWNER_REPO_PACKAGE>
 │   └── view  (unchanged)
 │       └── · <OWNER_REPO_PACKAGE>
 ├── policy
@@ -852,16 +856,8 @@ cloudsmith
 │       ├── · --tags TEXT
 │       └── · --wait-interval, -I FLOAT
 ├── quarantine (block)
-│   ├── add  -> package quarantine
-│   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --page, -p INTEGER
-│   │   ├── · --page-all
-│   │   └── · --page-size, -l INTEGER OR *
-│   └── remove (rm, restore)  -> package unquarantine
-│       ├── · <OWNER_REPO_PACKAGE>
-│       ├── · --page, -p INTEGER
-│       ├── · --page-all
-│       └── · --page-size, -l INTEGER OR *
+│   ├── add  [deprecated]  -> package quarantine
+│   └── remove  [deprecated]  -> package unquarantine
 ├── quota
 │   ├── history  -> workspace quota view
 │   │   ├── · <OWNER>
@@ -1262,8 +1258,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-48 groups, 201 commands, 105 aliases, 990 options and arguments
-deprecated paths that run another command: 23
+48 groups, 201 commands, 103 aliases, 984 options and arguments
+deprecated paths that run another command: 25
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

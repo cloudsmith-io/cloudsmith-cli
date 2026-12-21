@@ -299,13 +299,19 @@ commands:
         replaces: [resync]
       quarantine:
         kind: verb
-        status: moves
+        status: exists
         replaces: [quarantine add]
-        notes: Today's `block` alias of `quarantine` is deprecated.
+        notes: >-
+          Today's `block` alias of `quarantine` is deprecated. Leaves out
+          --page, --page-size and --page-all, which had no effect; `quarantine
+          add` keeps taking them until it's removed.
       unquarantine:
         kind: verb
-        status: moves
+        status: exists
         replaces: [quarantine remove]
+        notes: >-
+          Leaves out --page, --page-size and --page-all, which had no effect;
+          `quarantine remove` keeps taking them until it's removed.
       verify:
         kind: verb
         status: not-built
