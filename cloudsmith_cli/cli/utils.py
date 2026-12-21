@@ -8,6 +8,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 import click
+from click.core import ParameterSource
 from click_spinner import spinner
 
 from ..core import utils as core_utils
@@ -258,6 +259,34 @@ def maybe_spinner(opts):
 def get_output_format(opts):
     """Get the output format from opts."""
     return getattr(opts, "output", None)
+
+
+def _given_output_format(ctx, args):
+    """Return the explicit format, using args while Click is still parsing."""
+    if "output_format" not in ctx.params:
+        return core_utils.output_format_in_argv(args)
+    if ctx.get_parameter_source("output_format") in (ParameterSource.DEFAULT, None):
+        return None
+    return ctx.params["output_format"]
+
+
+def json_output_requested(ctx: click.Context | None, args=None) -> bool:
+    """Use the nearest explicit output format, inheriting from parent groups.
+
+    Only the command being parsed can read its format from the pending args.
+    Without a command declaring the option, fall back to the original argv.
+    """
+    has_option = False
+    pending_args = args
+    while ctx is not None:
+        if any(param.name == "output_format" for param in ctx.command.params):
+            has_option = True
+            output = _given_output_format(ctx, pending_args)
+            if output is not None:
+                return output in core_utils.JSON_OUTPUT_FORMATS
+        pending_args = ()
+        ctx = ctx.parent
+    return not has_option and core_utils.json_output_in_argv(args)
 
 
 def should_use_stderr(opts):
