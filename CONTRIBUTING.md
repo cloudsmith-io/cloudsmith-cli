@@ -49,6 +49,30 @@ The range is `since <= version < until` on major and minor only, and either boun
 
 A build between two tags reports a development version of the previous release (for example `1.32.1.dev3` after `v1.32.0`), so a feature gated `since="1.33"` stays hidden on `master` until you tag `v1.33.0`. To use or test it earlier, set `CLOUDSMITH_FEATURE_VERSION=1.33`. In tests, set the same variable and call `feature_gate.reset_cache()` if you patch the build version.
 
+## Early access
+
+Put `@early_access.mark()` above a command or group decorator. A group mark covers all descendants. Replace `@click.option` with `@early_access.option` for one flag or option. To mark only one choice, use `@early_access.value` with the Click parameter name and the selected string.
+
+```python
+from cloudsmith_cli.cli import early_access
+
+@early_access.mark()
+@main.command()
+def example(): ...
+
+@early_access.value("layout", "wide")
+@main.command()
+@early_access.option("--fast", is_flag=True, help="Skip slow checks.")
+@click.option("--layout", type=click.Choice(["standard", "wide"]))
+def report(fast, layout): ...
+```
+
+The decorators label help and warn once per feature. The warning uses the canonical command path or option spelling. Pass `what="Report export"` to override the displayed name. For commands that always write JSON or speak a protocol, set `machine_readable=True` on their command decorator.
+
+Record the feature under **Added** in `CHANGELOG.md`. Each tagged release attaches an automatically generated `early-access.json` mapping each declaration to its first release tag. The release workflow checks GitHub publication dates and blocks a release on or after the [six-month deadline](./VERSIONING.md#early-access) in UTC. A closed feature gate postpones tracking until the feature ships. Aliases and warning text do not affect the date. Renaming a command path, option or choice starts a new entry.
+
+Decide before tagging the release. To graduate a feature, delete its mark or value decorator, or change `early_access.option` back to `click.option` and remove any `what` override. Otherwise remove the feature. Update the changelog in either case.
+
 ## Releasing
 
 To make a new release for `cloudsmith-cli`:
@@ -60,7 +84,11 @@ $ git tag v<major>.<minor>.<patch>
 $ git push origin v<major>.<minor>.<patch>
 ```
 
-Pushing the tag starts the release workflow, which fails unless the built version equals the tag.
+Pushing the tag starts the release workflow, which fails unless the built version equals the tag. Tagged releases queue one at a time through publication so each run can read the previous early access inventory. A pending approval holds up later tags. A versioned GitHub draft from another tag also blocks a release, even if it has no early access features, because its files may already be public. Retrying the same tag is allowed.
+
+The workflow checks deadlines again after the `release` environment approves the PyPI job, immediately before the first public upload. If validation expires while waiting, decide on the overdue features and tag a corrected version. The GitHub draft remains unpublished. Cloudsmith and container publishing wait for PyPI to succeed.
+
+If a later publisher fails, use **Re-run failed jobs** on the same workflow run so the remaining jobs can finish the approved version, even after midnight UTC. If PyPI itself fails after a partial upload, check which files are public. Before the deadline, retry the failed job to upload missing files. Once the deadline passes, reconcile the partial publication and its first-shipped history before shipping a corrected version with a new tag. Do not delete a draft to bypass the check if any files are public. If no files were published, remove the abandoned draft before starting the corrected release. Never move a published tag.
 
 Between tags, a build reports a development version such as `1.32.1.dev3+g1a2b3c4`. Reinstall (`uv sync`) after new commits or tags to refresh it.
 

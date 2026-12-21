@@ -71,7 +71,7 @@ jobs:
         with:
           buildkitd-config: ${{ env.CLOUDSMITH_DEPS == 'true' && format('{0}/buildkitd.toml', runner.temp) || '' }}
 
-      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
 
       # Only master pushes write the layer cache; pull requests only read it.
       - name: Build image

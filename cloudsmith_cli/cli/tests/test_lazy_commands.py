@@ -10,7 +10,7 @@ verbs, and is checked the same way.
 import importlib
 import pkgutil
 
-from cloudsmith_cli.cli import commands, nouns
+from cloudsmith_cli.cli import commands, early_access, nouns
 from cloudsmith_cli.cli.commands.main import main
 from cloudsmith_cli.cli.commands.registry import LAZY_ALIASES, LAZY_COMMANDS
 
@@ -47,3 +47,13 @@ def test_every_command_and_alias_resolves():
     ctx = main.make_context("cloudsmith", [], resilient_parsing=True)
     for name in list(LAZY_COMMANDS) + [a for al in LAZY_ALIASES.values() for a in al]:
         assert main.get_command(ctx, name) is not None, name
+
+
+def test_every_command_supports_early_access():
+    """Catch commands that bypass the Cloudsmith Click classes."""
+    import_every_command_module()
+    commands_to_check = [main]
+    while commands_to_check:
+        command = commands_to_check.pop()
+        assert isinstance(command, early_access.EarlyAccessCommand), command
+        commands_to_check.extend(getattr(command, "commands", {}).values())
