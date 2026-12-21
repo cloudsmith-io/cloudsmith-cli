@@ -62,21 +62,7 @@ cloudsmith
 │       ├── · --page-size, -l INTEGER OR *
 │       ├── · --refresh
 │       └── · --repository, --repo TEXT
-├── download  -> package download
-│   ├── · <NAME>
-│   ├── · <OWNER_REPO>
-│   ├── · --all-files
-│   ├── · --arch TEXT
-│   ├── · --download-all
-│   ├── · --dry-run
-│   ├── · --filename TEXT
-│   ├── · --format TEXT
-│   ├── · --no-overwrite, --overwrite
-│   ├── · --os TEXT
-│   ├── · --outfile PATH
-│   ├── · --tag TEXT
-│   ├── · --version TEXT
-│   └── · --yes, -y
+├── download  [deprecated]  -> package download
 ├── entitlements (ents)
 │   ├── create (new)  -> entitlement-token create
 │   │   ├── · <OWNER_REPO>
@@ -206,6 +192,22 @@ cloudsmith
 │   ├── · --sync-attempts INTEGER
 │   ├── · --wait-interval, -I FLOAT
 │   └── · --yes, -y
+├── package (pkg)
+│   └── download  (unchanged)
+│       ├── · <NAME>
+│       ├── · <OWNER_REPO>
+│       ├── · --all-files
+│       ├── · --arch TEXT
+│       ├── · --download-all
+│       ├── · --dry-run
+│       ├── · --filename TEXT
+│       ├── · --format TEXT
+│       ├── · --no-overwrite, --overwrite
+│       ├── · --os TEXT
+│       ├── · --outfile PATH
+│       ├── · --tag TEXT
+│       ├── · --version TEXT
+│       └── · --yes, -y
 ├── policy
 │   ├── deny
 │   │   ├── create (new)  (unchanged)
@@ -1240,8 +1242,8 @@ cloudsmith
 │   └── · --show-assessment, -A
 └── whoami  -> auth status
 
-43 groups, 203 commands, 119 aliases, 994 options and arguments
-deprecated paths that run another command: 0
+44 groups, 203 commands, 120 aliases, 994 options and arguments
+deprecated paths that run another command: 1
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

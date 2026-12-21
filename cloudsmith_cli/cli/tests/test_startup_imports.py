@@ -9,6 +9,10 @@ import json
 import subprocess
 import sys
 
+import pytest
+
+from cloudsmith_cli.cli.commands.package import noun as package_noun
+
 HEAVY_PREFIXES = (
     "mcp",
     "httpx",
@@ -63,6 +67,33 @@ def test_cli_import_does_not_load_command_modules():
         if name.startswith(package) and name not in allowed
     ]
     assert loaded == []
+
+
+@pytest.mark.parametrize("verb", sorted(package_noun.VERBS))
+def test_a_package_verb_loads_only_its_own_module(verb):
+    code = (
+        "import contextlib, io, json, sys\n"
+        "from cloudsmith_cli.cli.commands.main import main\n"
+        "with contextlib.redirect_stdout(io.StringIO()):\n"
+        f"    main(['package', {verb!r}, '--help'], standalone_mode=False)\n"
+        "print(json.dumps(sorted(sys.modules)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    package = "cloudsmith_cli.cli.commands.package"
+    loaded = {
+        name
+        for name in json.loads(result.stdout)
+        if name == package or name.startswith(package + ".")
+    }
+
+    assert loaded == {
+        package,
+        f"{package}.noun",
+        f"{package}.{package_noun.VERBS[verb]}",
+    }
 
 
 def test_docker_helper_import_does_not_load_heavy_modules():
