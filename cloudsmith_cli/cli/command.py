@@ -13,6 +13,7 @@ except ImportError:  # click before 8.2
 
 from ..core.certificate_errors import describe_certificate_error
 from ..core.utils import JSON_OUTPUT_FORMATS, json_output_in_argv
+from .early_access import EarlyAccessCommand
 from .feature_gate import GatedGroupMixin
 from .usage_capture import TrackedCommand, TrackingMixin, record_alias
 
@@ -66,7 +67,7 @@ def _echo_certificate_hint(exception):
         click.echo(f"Hint: {click.style(hint, fg='yellow')}", err=True)
 
 
-class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup):
+class AliasGroup(TrackingMixin, GatedGroupMixin, DYMGroup, EarlyAccessCommand):
     """A command group with DYM, alias and lazy-subcommand support.
 
     ``lazy_commands`` maps a command name to the module that registers it.
