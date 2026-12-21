@@ -9,6 +9,7 @@ from ... import nouns, validators
 #: that verb runs. `test_lazy_commands.py` checks it against the modules.
 VERBS = {
     "download": "download",
+    "tag": "tag",
 }
 
 #: The aliases of each verb, so they resolve before its module is imported.
