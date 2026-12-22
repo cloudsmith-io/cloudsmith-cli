@@ -607,10 +607,9 @@ To update a script:
 | Before | After |
 |---|---|
 | `cloudsmith entitlements list your-org/your-repo` | `cloudsmith entitlement-token list your-org/your-repo` |
-| `cloudsmith ents -F json ls your-org/your-repo` | `cloudsmith entitlement-token list your-org/your-repo -F json` |
+| `cloudsmith ents -F json ls your-org/your-repo` | `cloudsmith entitlement-token -F json list your-org/your-repo` |
 | `cloudsmith entitlements refresh your-org/your-repo/TOKEN_ID` | `cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID` |
 
-- Put options such as `-F json` and `--api-key` after the command (`list`). `entitlement-token` doesn't accept them before it.
 - Spell out `entitlement-token`. A shortened name such as `entitle` now matches more than one command, so it no longer works. Shortened names aren't part of the CLI's contract (see [`VERSIONING.md`](VERSIONING.md)).
 - `entitlements sync` and `entitlements restrict` haven't moved yet. Keep using them.
 

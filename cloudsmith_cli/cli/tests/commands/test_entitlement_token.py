@@ -228,7 +228,7 @@ def command_names(runner, *args):
     output = runner.invoke(main, [*args, "--help"]).stdout
     return {
         line.split()[0].split("|")[0]
-        for line in output.split("Commands:")[1].splitlines()
+        for line in output.split("Commands:\n")[1].split("\n\n")[0].splitlines()
         if line.startswith("  ") and not line.startswith("   ")
     }
 
