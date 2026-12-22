@@ -31,6 +31,8 @@ The CLI currently supports the following commands (and sub-commands):
 - `copy`|`cp`:            Copy a package to another repository.
 - `delete`|`rm`:          Delete a package from a repository.
 - `dependencies`|`deps`:  List direct (non-transitive) dependencies for a package.
+- `distribution`|`distro`: See the distributions that packages can be uploaded for.
+  - `list`:                 List available distributions.
 - `docs`:                 Launch the help website in your browser.
 - `download`:  Download a package from a repository.
 - `entitlement-token`:    Manage the entitlement tokens for a repository (see [Entitlement Tokens](#entitlement-tokens)).
@@ -44,9 +46,8 @@ The CLI currently supports the following commands (and sub-commands):
   - `restrict`:             Restrict an entitlement token using the provided limits.
   - `sync`:                 Sync entitlements from another repository.
 - `help`:                 Display the delightful help message and exit.
-- `list`|`ls`:            List distros, packages and repos.
+- `list`|`ls`:            List packages and repos.
   - `dependencies`|`deps`   List direct (non-transitive) dependencies for a package.
-  - `distros`:              List available distributions.
   - `packages`:             List packages for a repository. (Aliases `repos list`)
   - `repos`:                List repositories for a namespace (owner).
 - `login`|`token`:        [DEPRECATED] Retrieve your API authentication token/key via login.
