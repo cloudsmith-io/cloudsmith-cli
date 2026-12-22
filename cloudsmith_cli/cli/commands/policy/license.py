@@ -4,7 +4,7 @@ import click
 
 from ....core.api import orgs as api
 from ....core.pagination import paginate_results
-from ... import command, decorators, utils, validators
+from ... import utils, validators
 from ...exceptions import handle_api_exceptions
 from ...utils import (
     fmt_bool,
@@ -56,26 +56,10 @@ def print_license_policies(policies):
     click.echo()
 
 
-@policy.group(cls=command.AliasGroup, name="license", aliases=[])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
-@click.pass_context
-def licence(*args, **kwargs):
-    """
-    Manage license policies for an organization.
-
-    See the help for subcommands for more information on each.
-    """
+licence = policy.noun("license", help="Manage license policies for an organization.")
 
 
-@licence.command(name="list", aliases=["ls"])
-@decorators.common_cli_config_options
-@decorators.common_cli_list_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@licence.verb("list", aliases=["ls"], paginated=True)
 @click.argument(
     "owner", metavar="OWNER", callback=validators.validate_owner, required=True
 )
@@ -130,11 +114,7 @@ def ls(ctx, opts, owner, page, page_size, page_all):
     )
 
 
-@licence.command(aliases=["new"])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@licence.verb("create", aliases=["new"])
 @click.argument("owner", default=None, required=True)
 @click.argument("policy_config_file", type=click.File("rb"), required=True)
 @click.pass_context
@@ -206,11 +186,7 @@ def create(ctx, opts, owner, policy_config_file):
     print_license_policies(policies)
 
 
-@licence.command()
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@licence.verb("update")
 @click.argument("owner", default=None, required=True)
 @click.argument("identifier", default=None, required=True)
 @click.argument("policy_config_file", type=click.File("rb"), required=True)
@@ -275,11 +251,7 @@ def update(ctx, opts, owner, identifier, policy_config_file):
     print_license_policies(policies)
 
 
-@licence.command(aliases=["rm"])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@licence.verb("delete", aliases=["rm"])
 @click.argument("owner", metavar="OWNER")
 @click.argument("identifier", default=None, required=True)
 @click.option(

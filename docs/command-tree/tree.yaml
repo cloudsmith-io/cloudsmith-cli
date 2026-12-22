@@ -473,7 +473,7 @@ commands:
           list: {kind: verb, status: exists}
           view:
             kind: verb
-            status: moves
+            status: exists
             replaces: [policy deny get]
           create: {kind: verb, status: exists}
           update: {kind: verb, status: exists}

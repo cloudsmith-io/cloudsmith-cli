@@ -9,6 +9,7 @@ from ....commands.policy.deny import (
     delete_deny_policy,
     list_deny_policies,
     update_deny_policy,
+    view_deny_policy,
 )
 from ...utils import eventually, random_bool, random_str
 
@@ -117,6 +118,17 @@ def test_deny_policy_commands(runner, organization, tmp_path):
         assert_output_matches_policy_config(result.output, policy_config_file_path)
 
     eventually(assert_listed_policy_matches_config)
+
+    def assert_viewed_policy_matches_config():
+        result = runner.invoke(
+            view_deny_policy,
+            args=[organization, slug_perm],
+            catch_exceptions=False,
+        )
+        assert "Getting deny policy ... OK" in result.output
+        assert_output_matches_policy_config(result.output, policy_config_file_path)
+
+    eventually(assert_viewed_policy_matches_config)
 
     # Change the values in the config file
     policy_config_file_path = create_deny_policy_config_file(
