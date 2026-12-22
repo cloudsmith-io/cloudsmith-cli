@@ -50,6 +50,9 @@ def api():
             "update"
         ],
         patch(f"{module}.delete_entitlement") as mocks["delete"],
+        patch(
+            f"{module}.sync_entitlements", return_value=([ENTITLEMENT], None)
+        ) as mocks["replace"],
         patch(f"{module}.refresh_entitlement", return_value=ENTITLEMENT) as mocks[
             "rotate"
         ],
@@ -79,6 +82,7 @@ COMMANDS = [
     (["update", TOKEN, "--name", "new"], "update"),
     (["delete", TOKEN, ALLOW], "delete"),
     (["rotate", TOKEN, "--yes"], "rotate"),
+    (["replace", REPO, "--from", "source", ALLOW], "replace"),
     (["metric", "list", REPO], "metric"),
 ]
 
@@ -155,6 +159,82 @@ def test_delete_without_a_terminal_returns_a_json_error(runner, api, monkeypatch
 
     assert result.exit_code == 2
     assert ALLOW in json.loads(result.stdout)["detail"]
+    assert not called(api)
+
+
+@pytest.mark.parametrize("source", ["source", "acme/source"])
+def test_replace_asks_for_the_target_and_masks_the_tokens(
+    runner, api, terminal, source
+):  # pylint: disable=unused-argument
+    result = answer(
+        runner,
+        "entitlement-token",
+        "replace",
+        REPO,
+        "--from",
+        source,
+        text="acme/source\nacme/repo\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "deletes ALL of the entitlements in acme/repo" in result.stdout
+    assert "You typed 'acme/source', which doesn't match." in result.stdout
+    assert ENTITLEMENT["token"] not in result.output
+    api["replace"].assert_called_once_with(
+        owner="acme", repo="repo", source="source", show_tokens=False
+    )
+
+
+@pytest.mark.parametrize("flags", [[], ["-y"]], ids=["none", "-y"])
+def test_replace_without_a_terminal_needs_the_allow_flag(runner, api, flags):
+    result = invoke(
+        runner, "entitlement-token", "replace", REPO, "--from", "source", *flags
+    )
+
+    assert result.exit_code == 2
+    assert f"pass {ALLOW}" in result.stderr
+    assert not called(api)
+
+
+@pytest.mark.parametrize(
+    "source, problem",
+    [
+        ("other/source", "same namespace"),
+        ("repo", "different repository"),
+        ("acme/repo", "different repository"),
+        ("acme/", "REPO or OWNER/REPO"),
+        ("/source", "REPO or OWNER/REPO"),
+        ("a/b/c", "REPO or OWNER/REPO"),
+        ("", "REPO or OWNER/REPO"),
+    ],
+)
+def test_replace_rejects_a_bad_source(runner, api, source, problem):
+    result = invoke(
+        runner, "entitlement-token", "replace", REPO, "--from", source, ALLOW
+    )
+
+    assert result.exit_code == 2
+    assert problem in result.stderr
+    assert not called(api)
+
+
+def test_old_sync_still_takes_yes_and_shows_tokens(runner, api):
+    result = invoke(
+        runner,
+        *["entitlements", "sync", REPO, "source", "-y", "--show-tokens", "-F", "json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"] == [ENTITLEMENT]
+    api["replace"].assert_called_once_with(
+        owner="acme", repo="repo", source="source", show_tokens=True
+    )
+
+
+def test_old_sync_still_asks_yes_or_no(runner, api):
+    result = answer(runner, "entitlements", "sync", REPO, "source", text="n\n")
+
+    assert "Are you absolutely certain" in result.stdout
     assert not called(api)
 
 
@@ -313,6 +393,12 @@ DEPRECATED = [
         "rotate",
         "rotate",
     ),
+    (
+        ["entitlements", "sync", REPO, "source", "-y"],
+        "entitlements sync",
+        "replace",
+        "replace",
+    ),
     (["list", "entitlements", REPO], "list entitlements", "list", "list"),
     (["ls", "ents", REPO], "list entitlements", "list", "list"),
     (
@@ -362,13 +448,14 @@ def command_names(runner, *args):
 
 
 def test_help_lists_only_the_commands_that_have_not_moved(runner):
-    assert command_names(runner, "entitlements") == {"restrict", "sync"}
+    assert command_names(runner, "entitlements") == {"restrict"}
     assert "entitlements" not in command_names(runner, "list")
     assert command_names(runner, "entitlement-token") == {
         "create",
         "delete",
         "list",
         "metric",
+        "replace",
         "rotate",
         "update",
     }

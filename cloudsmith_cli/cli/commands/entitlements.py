@@ -1,8 +1,8 @@
 """CLI/Commands - `cloudsmith entitlements`.
 
-`list`, `create`, `update`, `delete` and `refresh` moved to `cloudsmith
-entitlement-token` and stay here as deprecated aliases. `sync` and
-`restrict` still live here until they move too.
+`list`, `create`, `update`, `delete`, `refresh` and `sync` moved to
+`cloudsmith entitlement-token` and stay here as deprecated aliases.
+`restrict` still lives here until it moves too.
 """
 
 import click
@@ -22,6 +22,7 @@ from .entitlement_token import (
     list_tokens,
     print_entitlements,
     print_entitlements_with_restrictions,
+    replace,
     rotate,
     rotate_options,
     rotate_token,
@@ -50,12 +51,13 @@ def entitlements(ctx, opts):  # pylint: disable=unused-argument
     """
 
 
-LIST, CREATE, UPDATE, DELETE, ROTATE = (
+LIST, CREATE, UPDATE, DELETE, ROTATE, REPLACE = (
     "entitlement-token list",
     "entitlement-token create",
     "entitlement-token update",
     "entitlement-token delete",
     "entitlement-token rotate",
+    "entitlement-token replace",
 )
 
 
@@ -234,7 +236,6 @@ nouns.deprecated_alias(
 )
 
 
-@entitlements.command()
 @show_tokens_option
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
@@ -268,11 +269,9 @@ def sync(ctx, opts, owner_repo, show_tokens, source, yes):
       This *must* be in the same namespace as the destination repository.
 
         Example: 'source-repo'
-
-    Full CLI example:
-
-      $ cloudsmith ents sync your-org/your-repo source-repo
     """
+    # Unlike `entitlement-token replace`, -y still confirms this until 2.0, and
+    # --show-tokens shows the tokens.
     owner, repo = owner_repo
 
     sync_args = {
@@ -320,6 +319,11 @@ def sync(ctx, opts, owner_repo, show_tokens, source, yes):
     click.secho("OK", fg="green", err=use_stderr)
 
     print_entitlements(opts=opts, data=entitlements_, page_info=page_info)
+
+
+nouns.deprecated_alias(
+    entitlements, "sync", replace, use=REPLACE, since=SINCE, function=sync
+)
 
 
 @entitlements.command()
