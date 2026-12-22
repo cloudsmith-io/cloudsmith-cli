@@ -9,7 +9,7 @@ import click
 from ...core.api import entitlements as api
 from ...core.api import metrics as metrics_api
 from ...core.pagination import paginate_results
-from .. import nouns, utils, validators
+from .. import decorators, nouns, utils, validators
 from ..exceptions import handle_api_exceptions
 from ..utils import fmt_datetime, maybe_spinner
 
@@ -32,6 +32,9 @@ def validate_owner_repo_identifier(ctx, param, value):
 
 #: What `entitlement-token list` and `update` show for an existing token.
 TOKEN_MASK = "********"
+
+#: Confirms a command that deletes entitlement tokens.
+ALLOW_DELETION = "--allow-entitlement-token-deletion"
 
 
 def _is_old_path(ctx):
@@ -361,17 +364,16 @@ def create(ctx, opts, owner_repo, show_tokens, name, token):
     metavar="OWNER/REPO/IDENTIFIER",
     callback=validate_owner_repo_identifier,
 )
-@click.option(
-    "-y",
-    "--yes",
-    default=False,
-    is_flag=True,
-    help="Assume yes as default answer to questions (this is dangerous!)",
+@decorators.severe_confirmation_options(
+    ALLOW_DELETION, help="Delete the token without asking to confirm."
 )
 @click.pass_context
-def delete(ctx, opts, owner_repo_identifier, yes):
+def delete(ctx, opts, owner_repo_identifier, allowed, yes):
     """
     Delete an entitlement from a repository.
+
+    This can't be undone, so it asks you to type 'delete' to confirm. In a
+    script, pass --allow-entitlement-token-deletion.
 
     - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
       and the REPO name that has an entitlement identified by IDENTIFIER. All
@@ -383,27 +385,27 @@ def delete(ctx, opts, owner_repo_identifier, yes):
 
       $ cloudsmith entitlement-token delete your-org/your-repo/abcdef123456
     """
-    owner, repo, identifier = owner_repo_identifier
-
-    delete_args = {
-        "identifier": click.style(identifier, bold=True),
-        "repository": click.style(repo, bold=True),
-    }
-
-    prompt = (
-        "delete the {identifier} entitlement from the {repository} repository".format(
-            **delete_args
-        )
+    _, repo, identifier = owner_repo_identifier
+    utils.confirm_severe_operation(
+        f"This deletes the {identifier} entitlement from the {repo} repository. "
+        "Anyone who uses it loses access.",
+        expected="delete",
+        allow_flag=ALLOW_DELETION,
+        allowed=allowed,
+        assume_yes=yes,
+        err=utils.should_use_stderr(opts),
     )
+    delete_entitlement_token(ctx, opts, owner_repo_identifier)
 
+
+def delete_entitlement_token(ctx, opts, owner_repo_identifier):
+    """Delete an entitlement token, without asking to confirm."""
+    owner, repo, identifier = owner_repo_identifier
     use_stderr = utils.should_use_stderr(opts)
 
-    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
-        return
-
     click.secho(
-        "Deleting {identifier} entitlement from the {repository} "
-        "repository ... ".format(**delete_args),
+        f"Deleting {click.style(identifier, bold=True)} entitlement from the "
+        f"{click.style(repo, bold=True)} repository ... ",
         nl=False,
         err=use_stderr,
     )

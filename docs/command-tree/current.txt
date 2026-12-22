@@ -65,7 +65,7 @@ cloudsmith
 │   │   └── · --token TEXT
 │   ├── delete  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
-│   │   └── · --yes, -y
+│   │   └── · --allow-entitlement-token-deletion
 │   ├── list  (unchanged)
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --page, -p INTEGER

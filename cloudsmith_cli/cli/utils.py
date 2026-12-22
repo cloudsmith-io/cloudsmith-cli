@@ -241,6 +241,46 @@ def confirm_operation(prompt, prefix=None, assume_yes=False, err=False):
     return False
 
 
+def stdin_is_interactive():
+    """Return True if a person can answer a prompt."""
+    return click.get_text_stream("stdin").isatty()
+
+
+def confirm_severe_operation(
+    warning, *, expected, allow_flag, allowed=False, assume_yes=False, err=False
+):
+    """Make the user type `expected` before an action that can't be undone.
+
+    The severe tier of Design Principle 7. `allowed` is the value of the
+    command's `allow_flag` option, the only way to skip the question.
+    `assume_yes` is the value of `-y/--yes`, which doesn't skip it. Add both
+    options with `decorators.severe_confirmation_options`. Raises unless the
+    user confirms, so the caller can go ahead when this returns.
+    """
+    if allowed:
+        return
+
+    if assume_yes:
+        click.secho(
+            f"Warning: -y/--yes doesn't confirm this. Use {allow_flag} instead.",
+            fg="yellow",
+            err=True,
+        )
+
+    if not stdin_is_interactive():
+        raise click.UsageError(
+            f"{warning} Nothing was changed. To confirm this without "
+            f"a prompt, pass {allow_flag}."
+        )
+
+    click.secho(warning, fg="yellow", err=err)
+    prompt = maybe_unstyle_prompt(
+        f"Type {click.style(expected, bold=True)} to confirm", err=err
+    )
+    while (typed := click.prompt(prompt, err=err).strip()) != expected:
+        click.echo(f"You typed '{typed}', which doesn't match.", err=err)
+
+
 @contextmanager
 def maybe_spinner(opts):
     """Only activate the spinner if not in debug mode or using json output."""

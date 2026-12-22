@@ -102,6 +102,18 @@ nouns.deprecated_alias(
 )
 
 
+@click.argument("name")
+@click.option("--shout", is_flag=True)
+def glance(name, shout):
+    """Glance at NAME."""
+    click.echo(f"glanced at {name.upper() if shout else name}")
+
+
+GLANCE = nouns.deprecated_alias(
+    old, "glance", view, use="thing view", since="1.33.0", function=glance
+)
+
+
 @pytest.fixture(autouse=True)
 def clean(monkeypatch, telemetry_config_dir):  # pylint: disable=unused-argument
     CAPTURED.clear()
@@ -269,6 +281,25 @@ def test_old_option_is_checked_as_before():
 def test_old_option_is_in_the_old_paths_help_only():
     assert "--extent" in run("old", "look", "--help").stdout
     assert "--extent" not in run("thing", "view", "--help").stdout
+
+
+def test_old_function_runs_with_its_own_options_and_help_and_warns():
+    result = run("old", "glance", "acme", "--shout")
+
+    assert result.stdout == "glanced at ACME\n"
+    assert "Use `cloudsmith thing view` instead." in result.stderr
+    assert [p.name for p in GLANCE.params] == ["name", "shout"]
+    assert "Glance at NAME." in run("old", "glance", "--help").stdout
+
+
+@pytest.mark.parametrize(
+    "extra", [{"preset": {"name": "x"}}, {"options": [extent_option]}, {"help": "x"}]
+)
+def test_old_function_takes_no_other_overrides(extra):
+    with pytest.raises(ValueError, match="has its own function"):
+        nouns.DeprecatedCommand(
+            "x", view, use="thing view", since="1.33.0", function=glance, **extra
+        )
 
 
 def test_replacement_does_not_take_the_old_option():

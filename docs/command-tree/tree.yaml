@@ -439,6 +439,7 @@ commands:
         kind: verb
         status: exists
         replaces: [entitlements delete]
+        notes: "Severe tier: type `delete`, or pass --allow-entitlement-token-deletion."
       rotate:
         kind: verb
         status: exists

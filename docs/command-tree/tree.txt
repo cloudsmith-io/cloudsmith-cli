@@ -297,7 +297,7 @@ cloudsmith
 │   │   └── · --token TEXT
 │   ├── delete  <- entitlements delete
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
-│   │   └── · --yes, -y
+│   │   └── · --allow-entitlement-token-deletion
 │   ├── rotate  <- entitlements refresh
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
 │   │   ├── · --show-tokens

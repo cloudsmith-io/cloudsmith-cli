@@ -15,6 +15,7 @@ from .entitlement_token import (
     common_entitlements_options,
     create,
     delete,
+    delete_entitlement_token,
     list_entitlement_tokens,
     print_entitlements,
     print_entitlements_with_restrictions,
@@ -58,8 +59,54 @@ nouns.deprecated_alias(
 nouns.deprecated_alias(
     entitlements, "update", update, use=UPDATE, since=SINCE, aliases=["set"]
 )
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@click.argument(
+    "owner_repo_identifier",
+    metavar="OWNER/REPO/IDENTIFIER",
+    callback=validate_owner_repo_identifier,
+)
+@click.option(
+    "-y",
+    "--yes",
+    default=False,
+    is_flag=True,
+    help="Assume yes as default answer to questions (this is dangerous!)",
+)
+@click.pass_context
+def old_delete(ctx, opts, owner_repo_identifier, yes):
+    """
+    Delete an entitlement from a repository.
+
+    - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
+      and the REPO name that has an entitlement identified by IDENTIFIER. All
+      separated by a slash.
+
+        Example: 'your-org/your-repo/abcdef123456'
+    """
+    # Unlike `entitlement-token delete`, -y still confirms this until 2.0.
+    _, repo, identifier = owner_repo_identifier
+    prompt = (
+        f"delete the {click.style(identifier, bold=True)} entitlement from the "
+        f"{click.style(repo, bold=True)} repository"
+    )
+    use_stderr = utils.should_use_stderr(opts)
+    if utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        delete_entitlement_token(ctx, opts, owner_repo_identifier)
+
+
 nouns.deprecated_alias(
-    entitlements, "delete", delete, use=DELETE, since=SINCE, aliases=["rm"]
+    entitlements,
+    "delete",
+    delete,
+    use=DELETE,
+    since=SINCE,
+    aliases=["rm"],
+    function=old_delete,
 )
 nouns.deprecated_alias(entitlements, "refresh", rotate, use=ROTATE, since=SINCE)
 

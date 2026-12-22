@@ -13,6 +13,7 @@ from ...commands.main import main
 ARGS = ["--api-host", "https://api.example.com", "--api-key", "fake-api-key"]
 REPO = "acme/repo"
 TOKEN = "acme/repo/slug1"
+ALLOW = "--allow-entitlement-token-deletion"
 ENTITLEMENT = {
     "name": "ci",
     "user": None,
@@ -75,7 +76,7 @@ COMMANDS = [
     (["list", REPO], "list"),
     (["create", REPO, "--name", "ci"], "create"),
     (["update", TOKEN, "--name", "new"], "update"),
-    (["delete", TOKEN, "--yes"], "delete"),
+    (["delete", TOKEN, ALLOW], "delete"),
     (["rotate", TOKEN, "--yes"], "rotate"),
     (["metric", "list", REPO], "metric"),
 ]
@@ -92,15 +93,77 @@ def test_entitlement_token_commands(runner, api, args, api_call):
 
 @pytest.mark.parametrize("fmt", ["json", "pretty_json"])
 @pytest.mark.parametrize(
-    "route", ["entitlement-token delete", "entitlements delete", "ents rm"]
+    "route, confirm",
+    [
+        ("entitlement-token delete", ALLOW),
+        ("entitlements delete", "--yes"),
+        ("ents rm", "--yes"),
+    ],
 )
-def test_delete_returns_json(runner, api, route, fmt):
+def test_delete_returns_json(runner, api, route, confirm, fmt):
     # The progress text goes to stderr, so a script reads only the JSON.
-    result = invoke(runner, *route.split(), TOKEN, "--yes", "-F", fmt)
+    result = invoke(runner, *route.split(), TOKEN, confirm, "-F", fmt)
 
     assert result.exit_code == 0, result.output
     api["delete"].assert_called_once_with(owner="acme", repo="repo", identifier="slug1")
     assert json.loads(result.stdout) == {"data": {"status": "OK"}}
+
+
+@pytest.fixture()
+def terminal():
+    """Make the command believe that a person can answer its prompts."""
+    with patch("cloudsmith_cli.cli.utils.stdin_is_interactive", return_value=True):
+        yield
+
+
+def answer(runner, *args, text):
+    return runner.invoke(main, [*args, *ARGS], input=text)
+
+
+def test_delete_asks_to_type_delete_until_it_matches(runner, api, terminal):  # pylint: disable=unused-argument
+    result = answer(runner, "entitlement-token", "delete", TOKEN, text="y\ndelete\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Anyone who uses it loses access." in result.stdout
+    assert "You typed 'y', which doesn't match." in result.stdout
+    assert called(api) == ["delete"]
+
+
+def test_delete_changes_nothing_when_the_answer_never_matches(runner, api, terminal):  # pylint: disable=unused-argument
+    result = answer(runner, "entitlement-token", "delete", TOKEN, text="no\n")
+
+    assert result.exit_code == 1
+    assert not called(api)
+
+
+@pytest.mark.parametrize("flags", [[], ["-y"], ["--yes"]], ids=["none", "-y", "--yes"])
+def test_delete_without_a_terminal_needs_the_allow_flag(runner, api, flags):
+    result = invoke(runner, "entitlement-token", "delete", TOKEN, *flags)
+
+    assert result.exit_code == 2
+    assert f"pass {ALLOW}" in result.stderr
+    assert ("-y/--yes doesn't confirm this" in result.stderr) is bool(flags)
+    assert not called(api)
+
+
+def test_delete_without_a_terminal_returns_a_json_error(runner, api, monkeypatch):
+    args = ["entitlement-token", "delete", TOKEN, "-y", "-F", "json"]
+    # The CLI reads the format of a usage error from the command line.
+    monkeypatch.setattr("sys.argv", ["cloudsmith", *args])
+    result = invoke(runner, *args)
+
+    assert result.exit_code == 2
+    assert ALLOW in json.loads(result.stdout)["detail"]
+    assert not called(api)
+
+
+def test_old_delete_still_asks_yes_or_no(runner, api):
+    result = answer(runner, "entitlements", "delete", TOKEN, text="n\n")
+    assert "Are you absolutely certain" in result.stdout
+    assert not called(api)
+
+    answer(runner, "entitlements", "delete", TOKEN, text="y\n")
+    assert called(api) == ["delete"]
 
 
 def test_list_keeps_page_and_masks_tokens(runner, api):
