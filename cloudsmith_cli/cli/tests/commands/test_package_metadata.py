@@ -1,6 +1,8 @@
 """CLI tests for `cloudsmith package metadata` and the deprecated `metadata`."""
 
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import ANY, patch
 
@@ -317,8 +319,9 @@ class TestMetadataAdd(unittest.TestCase):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
 
-        with self.runner.isolated_filesystem():
-            with open("payload.json", "w", encoding="utf-8") as fh:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = os.path.join(tmp, "payload.json")
+            with open(payload, "w", encoding="utf-8") as fh:
                 fh.write('{"hello": "world"}')
 
             result = self.runner.invoke(
@@ -329,7 +332,7 @@ class TestMetadataAdd(unittest.TestCase):
                     "--content-type",
                     "application/json",
                     "--file",
-                    "payload.json",
+                    payload,
                 ],
             )
 
@@ -365,8 +368,9 @@ class TestMetadataAdd(unittest.TestCase):
     def test_add_rejects_both_sources(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
 
-        with self.runner.isolated_filesystem():
-            with open("payload.json", "w", encoding="utf-8") as fh:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = os.path.join(tmp, "payload.json")
+            with open(payload, "w", encoding="utf-8") as fh:
                 fh.write("{}")
 
             result = self.runner.invoke(
@@ -377,7 +381,7 @@ class TestMetadataAdd(unittest.TestCase):
                     "--content-type",
                     "application/json",
                     "--file",
-                    "payload.json",
+                    payload,
                     "--content",
                     "{}",
                 ],
@@ -576,8 +580,9 @@ class TestMetadataUpdate(unittest.TestCase):
     def test_update_rejects_both_content_sources(self, mock_resolve, mock_update):
         mock_resolve.return_value = "pkg-slug-perm"
 
-        with self.runner.isolated_filesystem():
-            with open("payload.json", "w", encoding="utf-8") as fh:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = os.path.join(tmp, "payload.json")
+            with open(payload, "w", encoding="utf-8") as fh:
                 fh.write("{}")
 
             result = self.runner.invoke(
@@ -587,7 +592,7 @@ class TestMetadataUpdate(unittest.TestCase):
                     "myorg/myrepo/mypkg",
                     "meta-slug",
                     "--file",
-                    "payload.json",
+                    payload,
                     "--content",
                     "{}",
                 ],

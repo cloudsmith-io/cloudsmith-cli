@@ -76,8 +76,8 @@ class TestConfirmOperation:
             "click.confirm", lambda text, **_: asked.append(text) or True
         )
         monkeypatch.setattr(
-            "click.get_text_stream",
-            lambda name: type("S", (), {"isatty": lambda self: True})(),
+            "sys.stdin",
+            type("S", (), {"isatty": lambda self: True})(),
         )
         confirm_operation("do the thing", **kwargs)
         return click.unstyle(asked[0])

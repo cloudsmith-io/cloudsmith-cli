@@ -201,7 +201,7 @@ def maybe_unstyle_prompt(prompt, err=False):
 
     Applying ``click.unstyle`` to plain text is a harmless no-op.
     """
-    stream = click.get_text_stream("stderr" if err else "stdout")
+    stream = sys.stderr if err else sys.stdout
     if not stream.isatty():
         prompt = click.unstyle(prompt)
     return prompt
@@ -230,7 +230,7 @@ def confirm_operation(prompt, prefix=None, assume_yes=False, err=False):
     # discipline to echo typed characters. In non-TTY contexts (CI logs,
     # piped stdin, captured output) the answer is invisible next to the
     # prompt, so echo the resolved value explicitly.
-    if not click.get_text_stream("stdin").isatty():
+    if not sys.stdin.isatty():
         click.echo("y" if answered else "N", err=err)
 
     if answered:

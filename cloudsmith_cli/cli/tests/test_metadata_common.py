@@ -1,5 +1,6 @@
 """Tests for shared metadata CLI helpers."""
 
+import codecs
 import io
 
 import click
@@ -76,13 +77,10 @@ def test_resolve_metadata_content_rejects_non_objects(raw):
 
 
 def test_resolve_metadata_content_reads_stdin_once():
-    stdin = io.StringIO('{"from": "stdin"}')
+    stdin = io.TextIOWrapper(io.BytesIO(b'{"from": "stdin"}'), encoding="utf-8")
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(
-            "cloudsmith_cli.cli.metadata_common.click.get_text_stream",
-            lambda name: stdin,
-        )
+        monkeypatch.setattr("sys.stdin", stdin)
         metadata = resolve_metadata_content(
             content_file="-",
             inline_content=None,
@@ -94,6 +92,38 @@ def test_resolve_metadata_content_reads_stdin_once():
     assert metadata.content == {"from": "stdin"}
     assert metadata.source_label == "stdin"
     assert stdin.read() == ""
+
+
+def test_resolve_metadata_content_decodes_stdin_as_utf8_regardless_of_locale():
+    payload = '{"name": "café"}'.encode()
+    stdin = io.TextIOWrapper(io.BytesIO(codecs.BOM_UTF8 + payload), encoding="ascii")
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr("sys.stdin", stdin)
+        metadata = resolve_metadata_content(
+            content_file="-",
+            inline_content=None,
+            required=True,
+            file_option_name="--file",
+            content_option_name="--content",
+        )
+
+    assert metadata.content == {"name": "café"}
+
+
+def test_resolve_metadata_content_rejects_undecodable_stdin():
+    stdin = io.TextIOWrapper(io.BytesIO(b'{"name": "\xff"}'), encoding="utf-8")
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr("sys.stdin", stdin)
+        with pytest.raises(MetadataContentError, match="not valid UTF-8"):
+            resolve_metadata_content(
+                content_file="-",
+                inline_content=None,
+                required=True,
+                file_option_name="--file",
+                content_option_name="--content",
+            )
 
 
 def test_require_metadata_content_type_when_content_supplied():

@@ -1,6 +1,7 @@
 """CLI/Commands - create, retrieve, update or delete repositories."""
 
 import json
+import sys
 from operator import itemgetter
 
 import click
@@ -483,7 +484,7 @@ def gpg_dry_run(ctx, opts, action, reasons, owner, repo, note=None, err=False):
 
 def stdin_is_a_terminal():
     """Check whether stdin is attached to a terminal."""
-    return click.get_text_stream("stdin").isatty()
+    return sys.stdin.isatty()
 
 
 def confirm_regenerate(err=False):

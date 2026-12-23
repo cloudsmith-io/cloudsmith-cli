@@ -725,7 +725,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32.5" },
     { name = "requests-toolbelt", specifier = ">=1.0.0" },
     { name = "rich", specifier = ">=13.0.0" },
-    { name = "semver", specifier = ">=2.7.9" },
+    { name = "semver", specifier = ">=3.0.0" },
     { name = "sentry-sdk", specifier = ">=3,<4" },
     { name = "starlette", specifier = ">=1.3.1" },
     { name = "tomlkit", specifier = ">=0.15.0" },

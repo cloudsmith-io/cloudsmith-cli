@@ -619,12 +619,16 @@ def download_api():
         yield stream
 
 
+@pytest.fixture()
+def download_args(tmp_path):
+    return ["testorg/testrepo", "test-package", "--outfile", str(tmp_path / "pkg.deb")]
+
+
 @pytest.mark.parametrize("noun", ["package", "pkg"])
-def test_package_download(download_api, noun):
-    with CliRunner().isolated_filesystem():
-        result = CliRunner().invoke(
-            main, [noun, "download", *DOWNLOAD_ARGS, *CLI_ARGS], catch_exceptions=False
-        )
+def test_package_download(download_api, download_args, noun):
+    result = CliRunner().invoke(
+        main, [noun, "download", *download_args, *CLI_ARGS], catch_exceptions=False
+    )
 
     assert result.exit_code == 0, result.output
     assert "downloaded successfully" in result.output
@@ -633,11 +637,10 @@ def test_package_download(download_api, noun):
 
 
 @pytest.mark.parametrize("command", ["download", "down"], ids=["name", "prefix"])
-def test_download_runs_package_download_and_warns(download_api, command):
-    with CliRunner().isolated_filesystem():
-        result = CliRunner().invoke(
-            main, [command, *DOWNLOAD_ARGS, *CLI_ARGS], catch_exceptions=False
-        )
+def test_download_runs_package_download_and_warns(download_api, download_args, command):
+    result = CliRunner().invoke(
+        main, [command, *download_args, *CLI_ARGS], catch_exceptions=False
+    )
 
     assert result.exit_code == 0, result.output
     assert result.stderr.splitlines()[0] == (
@@ -647,11 +650,10 @@ def test_download_runs_package_download_and_warns(download_api, command):
     download_api.assert_called_once()
 
 
-def test_download_does_not_warn_with_json_output(download_api):  # pylint: disable=unused-argument
-    with CliRunner().isolated_filesystem():
-        result = CliRunner().invoke(
-            main, ["download", *DOWNLOAD_ARGS, "-F", "json", *CLI_ARGS]
-        )
+def test_download_does_not_warn_with_json_output(download_api, download_args):  # pylint: disable=unused-argument
+    result = CliRunner().invoke(
+        main, ["download", *download_args, "-F", "json", *CLI_ARGS]
+    )
 
     assert result.exit_code == 0, result.output
     assert "deprecated" not in result.stderr
