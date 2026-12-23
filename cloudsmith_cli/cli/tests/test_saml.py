@@ -393,7 +393,9 @@ class TestSaml:
 
         assert (exc_info.value.status, exc_info.value.detail) == (
             0,
-            f"{CABundleNotFoundError.__name__}\nThe CA bundle {path} does not "
-            "exist. The REQUESTS_CA_BUNDLE environment variable sets it; fix or "
-            "unset it.",
+            (
+                f"{CABundleNotFoundError.__name__}\nThe CA bundle {path} does not "
+                "exist. The REQUESTS_CA_BUNDLE environment variable sets it; fix or "
+                "unset it."
+            ),
         )

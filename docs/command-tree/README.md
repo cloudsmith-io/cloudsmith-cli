@@ -236,7 +236,9 @@ A noun with many verbs can be a package, as `commands/package/` is: `noun.py` de
 3. Where the old command was registered, replace it with a deprecated alias of the new one, so the old module still shows every path it serves:
 
    ```python
-   nouns.deprecated_alias(list_, "widgets", list_widgets, use="widget list", since="1.33.0")
+   nouns.deprecated_alias(
+       list_, "widgets", list_widgets, use="widget list", since="1.33.0"
+   )
    ```
 
    The old path then runs the new command with the same options, and warns once on stderr (not with JSON output or `CLOUDSMITH_SUPPRESS_DEPRECATIONS`). It's left out of help and shell completion, prefixes of its name keep working, and usage telemetry records the old path as the command. Its `--help` starts with a line that says it's deprecated and what to use instead, followed by the new command's help. An old command that's the new one with an option set (`tags clear` is `package tag remove --all`) passes `preset`, and its own `help`, because the new command's help describes options the old path doesn't take. When the new command leaves out options that did nothing on the old one (the page options of `quarantine add`), pass their decorators as `options`: the old path still takes and checks them until it's removed, and drops their values. A `gate(until=...)` from `feature_gate` removes it in the release that `deprecation.REMOVAL_VERSION` names. Pass the old command's aliases (`pkgs` of `list packages`) as `aliases`, so they stay aliases of it: usage telemetry then records `ls pkgs` as `list packages`, as it did before the move. A deprecated top-level command keeps its entry in `registry.LAZY_COMMANDS`.

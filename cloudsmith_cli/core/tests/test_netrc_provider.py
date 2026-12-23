@@ -19,9 +19,11 @@ class TestNetrcProvider:
     @pytest.mark.parametrize(
         "content",
         [
-            "machine other.example.com login user password other-key\n"
-            "machine api.cloudsmith.io login user password netrc-api-key-3456\n"
-            "default login user password default-key\n",
+            (
+                "machine other.example.com login user password other-key\n"
+                "machine api.cloudsmith.io login user password netrc-api-key-3456\n"
+                "default login user password default-key\n"
+            ),
             "default login user password netrc-api-key-3456\n",
         ],
         ids=["api host entry", "default entry"],

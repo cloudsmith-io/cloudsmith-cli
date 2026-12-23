@@ -246,8 +246,10 @@ class TestUpgradeInstruction:
             (installation.CHANNEL_DOCKER, "docker pull cloudsmith/cloudsmith-cli:2"),
             (
                 installation.CHANNEL_AQUA,
-                "update the cloudsmith-io/cloudsmith-cli version in your aqua "
-                "configuration, then run `aqua install`",
+                (
+                    "update the cloudsmith-io/cloudsmith-cli version in your aqua "
+                    "configuration, then run `aqua install`"
+                ),
             ),
             (installation.CHANNEL_UNKNOWN, 'pip install --upgrade "cloudsmith-cli<3"'),
         ],

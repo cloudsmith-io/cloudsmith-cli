@@ -40,7 +40,7 @@ jobs:
           install_args: python uv
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -49,7 +49,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - name: Install dependencies
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --group dev
           python: --managed-python --python ${{ matrix.python-version }}
@@ -92,7 +92,7 @@ jobs:
           install_args: python uv
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -101,7 +101,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - name: Install dependencies
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --group dev
 
@@ -149,7 +149,7 @@ jobs:
           install_args: python uv
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -158,7 +158,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - name: Install dependencies
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --group dev
 

@@ -3,6 +3,7 @@
 import io
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import pytest
@@ -141,8 +142,8 @@ class FailOnceHandler(BaseHTTPRequestHandler):
 
     timeout = 1
     first_status = 503
-    bodies = []
-    paths = []
+    bodies: ClassVar[list[tuple[int, bytes]]] = []
+    paths: ClassVar[list[str]] = []
 
     def do_POST(self):
         expected = int(self.headers["Content-Length"])

@@ -41,7 +41,9 @@ from cloudsmith_cli.cli.feature_gate import gate, gate_option
 
 @gate(since="1.33")  # above the command decorator
 @main.command()
-@gate_option("--fast", since="1.34", until="2.0", is_flag=True)  # replaces @click.option
+@gate_option(
+    "--fast", since="1.34", until="2.0", is_flag=True
+)  # replaces @click.option
 def frobnicate(fast): ...
 ```
 
@@ -56,9 +58,11 @@ Put `@early_access.mark()` above a command or group decorator. A group mark cove
 ```python
 from cloudsmith_cli.cli import early_access
 
+
 @early_access.mark()
 @main.command()
 def example(): ...
+
 
 @early_access.value("layout", "wide")
 @main.command()

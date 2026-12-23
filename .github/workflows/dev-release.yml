@@ -20,7 +20,7 @@ env:
 jobs:
   binaries:
     name: Binaries
-    uses: ./.github/workflows/binaries.yml
+    uses: $/.github/workflows/binaries.yml
     with:
       online_smoketest: false
     permissions:
@@ -54,7 +54,7 @@ jobs:
 
       # The binaries were built with this same version.
       - id: scm
-        uses: ./.github/actions/scm-version
+        uses: $/.github/actions/scm-version
 
       - id: version
         name: Derive the dev build version
@@ -74,7 +74,7 @@ jobs:
           path: binaries
 
       - name: Set up the built cloudsmith binary on the runner
-        uses: ./.github/actions/setup-cloudsmith-binary
+        uses: $/.github/actions/setup-cloudsmith-binary
         with:
           version: ${{ steps.version.outputs.base }}
 

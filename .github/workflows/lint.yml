@@ -32,7 +32,7 @@ jobs:
           install_args: python uv
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -40,7 +40,7 @@ jobs:
           service-slug: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
-      - uses: ./.github/actions/uv-sync
+      - uses: $/.github/actions/uv-sync
         with:
           args: --group dev
 
