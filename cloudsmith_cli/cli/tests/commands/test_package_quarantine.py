@@ -34,7 +34,7 @@ def called(api):
 @pytest.mark.parametrize("noun", ["package", "pkg"])
 @pytest.mark.parametrize("verb", ["quarantine", "unquarantine"])
 def test_package_verbs(runner, api, noun, verb):
-    result = invoke(runner, noun, verb, PACKAGE)
+    result = invoke(runner, noun, verb, PACKAGE, "-y")
 
     assert result.exit_code == 0, result.output
     assert "deprecated" not in result.stderr
@@ -50,16 +50,32 @@ def test_package_verbs(runner, api, noun, verb):
     ],
 )
 def test_package_verbs_report_progress(runner, api, verb, message):  # pylint: disable=unused-argument
-    result = invoke(runner, "package", verb, PACKAGE)
+    result = invoke(runner, "package", verb, PACKAGE, "--yes")
 
     assert message in result.output
 
 
 @pytest.mark.parametrize("verb", ["quarantine", "unquarantine"])
 def test_package_verbs_json(runner, api, verb):  # pylint: disable=unused-argument
-    result = invoke(runner, "package", verb, PACKAGE, "-F", "json")
+    result = invoke(runner, "package", verb, PACKAGE, "-y", "-F", "json")
 
     assert json.loads(result.stdout)["data"] == {"slug": "pkg", "status": "OK"}
+
+
+@pytest.mark.parametrize("answer, sent", [("y\n", True), ("n\n", False)])
+@pytest.mark.parametrize(
+    "verb, question",
+    [
+        ("quarantine", "add repo/pkg to quarantine?"),
+        ("unquarantine", "remove repo/pkg from quarantine?"),
+    ],
+)
+def test_package_verbs_ask_to_confirm(runner, api, verb, question, answer, sent):
+    result = runner.invoke(main, ["package", verb, PACKAGE, *ARGS], input=answer)
+
+    assert result.exit_code == 0, result.output
+    assert question in result.output
+    assert api[verb].called is sent
 
 
 # Quarantine acts on one package, so the page options did nothing. The new
@@ -131,7 +147,7 @@ def test_old_paths_run_the_package_verb_and_warn(runner, api, args, old, verb):
     assert result.exit_code == 0, result.output
     assert result.stderr.splitlines()[0] == (
         f"Warning: `cloudsmith {old}` is deprecated and will be removed in "
-        f"version 2.0.0. Use `cloudsmith package {verb}` instead."
+        f"version 2.0.0. Use `cloudsmith package {verb} -y` instead."
     )
     assert called(api) == [verb]
 

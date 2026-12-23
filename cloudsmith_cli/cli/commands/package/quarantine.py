@@ -7,7 +7,7 @@ from ....core.api.packages import quarantine_package as api_quarantine_package
 from ....core.api.packages import (
     quarantine_restore_package as api_quarantine_restore_package,
 )
-from ... import utils, validators
+from ... import decorators, utils, validators
 from ...exceptions import handle_api_exceptions
 from ...utils import maybe_spinner
 from .noun import package
@@ -19,8 +19,9 @@ from .noun import package
     metavar="OWNER/REPO/PACKAGE",
     callback=validators.validate_owner_repo_package,
 )
+@decorators.confirmation_option
 @click.pass_context
-def quarantine_package(ctx, opts, owner_repo_package):
+def quarantine_package(ctx, opts, owner_repo_package, yes):
     """
     Add a package to quarantine.
 
@@ -39,6 +40,10 @@ def quarantine_package(ctx, opts, owner_repo_package):
     owner, repo, slug = owner_repo_package
 
     use_stderr = utils.should_use_stderr(opts)
+
+    prompt = f"add {click.style(repo, bold=True)}/{click.style(slug, bold=True)} to quarantine"
+    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        return
 
     click.echo(
         f"Adding {click.style(repo, bold=True)}/{click.style(slug, bold=True)} to quarantine... ",
@@ -64,8 +69,9 @@ def quarantine_package(ctx, opts, owner_repo_package):
     metavar="OWNER/REPO/PACKAGE",
     callback=validators.validate_owner_repo_package,
 )
+@decorators.confirmation_option
 @click.pass_context
-def unquarantine_package(ctx, opts, owner_repo_package):
+def unquarantine_package(ctx, opts, owner_repo_package, yes):
     """
     Remove a package from quarantine.
 
@@ -85,6 +91,10 @@ def unquarantine_package(ctx, opts, owner_repo_package):
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
     use_stderr = utils.should_use_stderr(opts)
+
+    prompt = f"remove {click.style(repo, bold=True)}/{click.style(slug, bold=True)} from quarantine"
+    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        return
 
     click.echo(
         f"Removing {click.style(repo, bold=True)}/{click.style(slug, bold=True)} from quarantine... ",

@@ -222,7 +222,8 @@ cloudsmith
 │   │   ├── · --wait-interval, -I FLOAT
 │   │   └── · --yes, -y
 │   ├── quarantine  (unchanged)
-│   │   └── · <OWNER_REPO_PACKAGE>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · --yes, -y
 │   ├── resynchronize (resync)  (unchanged)
 │   │   ├── · <OWNER_REPO_PACKAGE>
 │   │   ├── · --no-wait-for-sync, -W
@@ -244,9 +245,11 @@ cloudsmith
 │   │   └── update  (unchanged)
 │   │       ├── · <OWNER_REPO_PACKAGE>
 │   │       ├── · <TAGS>
-│   │       └── · --immutable
+│   │       ├── · --immutable
+│   │       └── · --yes, -y
 │   ├── unquarantine  (unchanged)
-│   │   └── · <OWNER_REPO_PACKAGE>
+│   │   ├── · <OWNER_REPO_PACKAGE>
+│   │   └── · --yes, -y
 │   ├── view  (unchanged)
 │   │   └── · <OWNER_REPO_PACKAGE>
 │   └── vulnerability (vuln)
@@ -864,8 +867,8 @@ cloudsmith
 │       ├── · --tags TEXT
 │       └── · --wait-interval, -I FLOAT
 ├── quarantine (block)
-│   ├── add  [deprecated]  -> package quarantine
-│   └── remove  [deprecated]  -> package unquarantine
+│   ├── add  [deprecated]  -> package quarantine -y
+│   └── remove  [deprecated]  -> package unquarantine -y
 ├── quota
 │   ├── history  -> workspace quota view
 │   │   ├── · <OWNER>
@@ -926,8 +929,8 @@ cloudsmith
 │   ├── add  [deprecated]  -> package tag add
 │   ├── clear  [deprecated]  -> package tag remove --all -y
 │   ├── list  [deprecated]  -> package tag list
-│   ├── remove  [deprecated]  -> package tag remove
-│   └── replace  [deprecated]  -> package tag update
+│   ├── remove  [deprecated]  -> package tag remove -y
+│   └── replace  [deprecated]  -> package tag update -y
 ├── telemetry
 │   ├── id  (unchanged)
 │   ├── reset  (unchanged)
@@ -1262,7 +1265,7 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-52 groups, 200 commands, 102 aliases, 978 options and arguments
+52 groups, 200 commands, 102 aliases, 981 options and arguments
 deprecated paths that run another command: 32
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.

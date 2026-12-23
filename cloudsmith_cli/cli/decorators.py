@@ -463,6 +463,17 @@ def _api_key_from_source(ctx, source):
     return None
 
 
+def confirmation_option(f):
+    """Add `-y/--yes`, for `utils.confirm_operation`."""
+    return click.option(
+        "-y",
+        "--yes",
+        default=False,
+        is_flag=True,
+        help="Assume yes as default answer to questions (this is dangerous!)",
+    )(f)
+
+
 def severe_confirmation_options(allow_flag, *, help):  # pylint: disable=redefined-builtin
     """Add the options of a command that can't be undone.
 

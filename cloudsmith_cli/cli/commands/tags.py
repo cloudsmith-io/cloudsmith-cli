@@ -10,6 +10,13 @@ from .package.tag import add_tags, list_tags, remove_tags, update_tags
 #: The release that deprecated `cloudsmith tags`.
 SINCE = "1.33.0"
 
+#: `tags remove`, `clear` and `replace` never asked to confirm, so scripts
+#: keep working.
+NEVER_ASKED = {"yes": True}
+ASKS = "It asks you to confirm, unless you pass -y/--yes.\n\n"
+OLD_REMOVE_HELP = remove_tags.help.replace(ASKS, "")
+OLD_REPLACE_HELP = update_tags.help.replace(ASKS, "")
+
 
 @gate(until=nouns.REMOVAL_GATE)
 @main.group(name="tags", cls=command.AliasGroup, aliases=["tag"], hidden=True)
@@ -30,7 +37,14 @@ nouns.deprecated_alias(
 )
 nouns.deprecated_alias(tags_, "add", add_tags, use="package tag add", since=SINCE)
 nouns.deprecated_alias(
-    tags_, "remove", remove_tags, use="package tag remove", since=SINCE, aliases=["rm"]
+    tags_,
+    "remove",
+    remove_tags,
+    use="package tag remove",
+    since=SINCE,
+    aliases=["rm"],
+    preset=NEVER_ASKED,
+    help=OLD_REMOVE_HELP,
 )
 nouns.deprecated_alias(
     tags_,
@@ -38,8 +52,7 @@ nouns.deprecated_alias(
     remove_tags,
     use="package tag remove",
     since=SINCE,
-    # `yes`: `tags clear` never asked to confirm, so scripts keep working.
-    preset={"remove_all": True, "tags": None, "yes": True},
+    preset={"remove_all": True, "tags": None, **NEVER_ASKED},
     help="""
     Clear all existing (non-immutable) tags from a package in a repository.
 
@@ -57,5 +70,11 @@ nouns.deprecated_alias(
     """,
 )
 nouns.deprecated_alias(
-    tags_, "replace", update_tags, use="package tag update", since=SINCE
+    tags_,
+    "replace",
+    update_tags,
+    use="package tag update",
+    since=SINCE,
+    preset=NEVER_ASKED,
+    help=OLD_REPLACE_HELP,
 )
