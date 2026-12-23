@@ -293,7 +293,7 @@ def test_old_function_runs_with_its_own_options_and_help_and_warns():
 
 
 @pytest.mark.parametrize(
-    "extra", [{"preset": {"name": "x"}}, {"options": [extent_option]}, {"help": "x"}]
+    "extra", [{"preset": {"name": "x"}}, {"options": [extent_option]}]
 )
 def test_old_function_takes_no_other_overrides(extra):
     with pytest.raises(ValueError, match="has its own function"):

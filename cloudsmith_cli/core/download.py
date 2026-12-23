@@ -232,7 +232,7 @@ def resolve_package(
     arch_filter: str | None = None,
     tag_filter: str | None = None,
     filename_filter: str | None = None,
-    yes: bool = False,
+    yes: bool | None = False,
 ) -> dict:
     """
     Find a single package matching the criteria, handling multiple matches.
@@ -247,7 +247,8 @@ def resolve_package(
         arch_filter: Optional architecture filter
         tag_filter: Optional tag filter
         filename_filter: Optional filename filter (supports glob patterns)
-        yes: If True, automatically select best match when multiple found
+        yes: If True, automatically select best match when multiple found.
+            None if the command has no --yes, so the error doesn't suggest it
 
     Returns:
         The package dict
@@ -279,10 +280,10 @@ def resolve_package(
     # Multiple packages found
     if not yes:
         _display_multiple_packages(packages)
+        best = "" if yes is None else "--yes to auto-select the best match, "
         exc = click.ClickException(
-            "Multiple packages found. Use --yes to auto-select the best match, "
-            "--download-all to download all matches, or add more specific filters "
-            "(e.g., --filename '*.nupkg')."
+            f"Multiple packages found. Use {best}--download-all to download all "
+            "matches, or add more specific filters (e.g., --filename '*.nupkg')."
         )
         exc.exit_code = 3
         raise exc

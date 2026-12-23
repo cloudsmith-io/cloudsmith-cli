@@ -172,8 +172,7 @@ cloudsmith
 │   │   ├── · --os TEXT
 │   │   ├── · --outfile PATH
 │   │   ├── · --tag TEXT
-│   │   ├── · --version TEXT
-│   │   └── · --yes, -y
+│   │   └── · --version TEXT
 │   ├── list  (unchanged)
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --include-connected
@@ -256,8 +255,7 @@ cloudsmith
 │       └── list  (unchanged)
 │           ├── · <OWNER_REPO_PACKAGE>
 │           ├── · --non-fixable, --fixable
-│           ├── · --severity TEXT
-│           └── · --show-assessment, -A
+│           └── · --severity TEXT
 ├── policy
 │   ├── deny
 │   │   ├── create (new)  (unchanged)
@@ -1265,7 +1263,7 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-52 groups, 200 commands, 102 aliases, 981 options and arguments
+52 groups, 200 commands, 102 aliases, 979 options and arguments
 deprecated paths that run another command: 32
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.

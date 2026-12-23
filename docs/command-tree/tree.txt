@@ -183,8 +183,7 @@ cloudsmith
 │   │   ├── · --os TEXT
 │   │   ├── · --outfile PATH
 │   │   ├── · --tag TEXT
-│   │   ├── · --version TEXT
-│   │   └── · --yes, -y
+│   │   └── · --version TEXT
 │   ├── copy  <- copy
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
@@ -224,8 +223,7 @@ cloudsmith
 │   │   └── list  <- vulnerabilities
 │   │       ├── · <OWNER_REPO_PACKAGE>
 │   │       ├── · --non-fixable, --fixable
-│   │       ├── · --severity TEXT
-│   │       └── · --show-assessment, -A
+│   │       └── · --severity TEXT
 │   ├── metric
 │   │   └── list  <- metrics packages
 │   │       ├── · <OWNER_REPO>
@@ -442,7 +440,7 @@ cloudsmith
     ├── reset
     └── status
 
-26 nouns, 107 commands, 4 aliases, 300 options and arguments
+26 nouns, 107 commands, 4 aliases, 298 options and arguments
 commands: 59 exist, 25 move, 2 new, 21 not built
 24 global options hidden (--global-options to show):
   --api-headers --api-host --api-key --api-user-agent --color --config-file --credentials-file --debug --error-retry-backoff --error-retry-codes --error-retry-max --oidc-audience --oidc-detector-order --oidc-discovery-disabled --oidc-service-slug --output-format --profile --proxy --rate-limit-warning --verbose --without-rate-limit --without-ssl-verify --without-ssl-verify-strict --workspace

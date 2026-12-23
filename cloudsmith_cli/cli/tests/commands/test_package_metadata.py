@@ -288,12 +288,12 @@ class TestMetadataAdd(unittest.TestCase):
 
     @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
     @patch("cloudsmith_cli.cli.commands.package.metadata.api_get_package_slug_perm")
-    def test_add_with_inline_content(self, mock_resolve, mock_create):
+    def test_old_add_defaults_the_source_identity(self, mock_resolve, mock_create):
         mock_resolve.return_value = "pkg-slug-perm"
         mock_create.return_value = {"slug_perm": "new-slug"}
 
         result = self.runner.invoke(
-            metadata_,
+            deprecated_metadata,
             [
                 "add",
                 "myorg/myrepo/mypkg",
@@ -328,6 +328,8 @@ class TestMetadataAdd(unittest.TestCase):
                 metadata_,
                 [
                     "add",
+                    "--source-identity",
+                    "ci",
                     "myorg/myrepo/mypkg",
                     "--content-type",
                     "application/json",
@@ -350,6 +352,8 @@ class TestMetadataAdd(unittest.TestCase):
             metadata_,
             [
                 "add",
+                "--source-identity",
+                "ci",
                 "myorg/myrepo/mypkg",
                 "--content-type",
                 "application/json",
@@ -377,6 +381,8 @@ class TestMetadataAdd(unittest.TestCase):
                 metadata_,
                 [
                     "add",
+                    "--source-identity",
+                    "ci",
                     "myorg/myrepo/mypkg",
                     "--content-type",
                     "application/json",
@@ -400,6 +406,8 @@ class TestMetadataAdd(unittest.TestCase):
             metadata_,
             [
                 "add",
+                "--source-identity",
+                "ci",
                 "myorg/myrepo/mypkg",
                 "--content-type",
                 "application/json",
@@ -419,6 +427,8 @@ class TestMetadataAdd(unittest.TestCase):
             metadata_,
             [
                 "add",
+                "--source-identity",
+                "ci",
                 "myorg/myrepo/mypkg",
                 "--content-type",
                 "application/json",
@@ -440,6 +450,8 @@ class TestMetadataAdd(unittest.TestCase):
             metadata_,
             [
                 "add",
+                "--source-identity",
+                "ci",
                 "myorg/myrepo/mypkg",
                 "--content-type",
                 "application/json",
@@ -463,6 +475,8 @@ class TestMetadataAdd(unittest.TestCase):
                 metadata_,
                 [
                     "add",
+                    "--source-identity",
+                    "ci",
                     "myorg/myrepo/mypkg",
                     "--content-type",
                     "application/json",
@@ -499,6 +513,20 @@ class TestMetadataAdd(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, msg=result.output)
         kwargs = mock_create.call_args.kwargs
         self.assertEqual(kwargs["source_identity"], "ci-pipeline:42")
+
+    @patch("cloudsmith_cli.cli.commands.package.metadata.api_create_metadata")
+    def test_add_requires_the_source_identity(self, mock_create):
+        result = self.runner.invoke(
+            metadata_,
+            [
+                *["add", "myorg/myrepo/mypkg", "--content", "{}"],
+                *["--content-type", "application/json"],
+            ],
+        )
+
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("--source-identity", result.output)
+        mock_create.assert_not_called()
 
 
 class TestMetadataUpdate(unittest.TestCase):

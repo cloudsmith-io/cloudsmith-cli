@@ -1,6 +1,7 @@
 # Copyright 2026 Cloudsmith Ltd
 """CLI/Commands - `cloudsmith package metadata`."""
 
+import functools
 import json
 
 import click
@@ -206,58 +207,59 @@ def list_metadata(
     _print_metadata_table(opts, entries, page_info=page_info, page_all=page_all)
 
 
+def add_metadata_options(f):
+    """Add the arguments and options that `metadata add` has on every path."""
+
+    @click.argument(
+        "owner_repo_package",
+        metavar="OWNER/REPO/PACKAGE",
+        callback=validators.validate_owner_repo_package,
+    )
+    @click.option(
+        "--content-type",
+        "content_type",
+        required=True,
+        help=(
+            "Content type for metadata content (for example, 'application/json'). "
+            "Content type is immutable after creation."
+        ),
+    )
+    @click.option(
+        "--file",
+        "content_file",
+        type=click.Path(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            resolve_path=True,
+            allow_dash=True,
+        ),
+        default=None,
+        help="Read metadata content from a JSON file. Use '-' for stdin.",
+    )
+    @click.option(
+        "--content",
+        "inline_content",
+        default=None,
+        help="Set metadata content from inline JSON. Cannot be used with --file.",
+    )
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper
+
+
 @package_metadata.verb("add")
-@click.argument(
-    "owner_repo_package",
-    metavar="OWNER/REPO/PACKAGE",
-    callback=validators.validate_owner_repo_package,
-)
-@click.option(
-    "--content-type",
-    "content_type",
-    required=True,
-    help=(
-        "Content type for metadata content (for example, 'application/json'). "
-        "Content type is immutable after creation."
-    ),
-)
-@click.option(
-    "--file",
-    "content_file",
-    type=click.Path(
-        exists=True,
-        dir_okay=False,
-        readable=True,
-        resolve_path=True,
-        allow_dash=True,
-    ),
-    default=None,
-    help="Read metadata content from a JSON file. Use '-' for stdin.",
-)
-@click.option(
-    "--content",
-    "inline_content",
-    default=None,
-    help="Set metadata content from inline JSON. Cannot be used with --file.",
-)
+@add_metadata_options
 @click.option(
     "--source-identity",
     "source_identity",
-    default=None,
-    help=(
-        "Identifier for the metadata source. Defaults to 'cloudsmith-cli@<version>'."
-    ),
+    required=True,
+    help="Name of the system that the metadata comes from.",
 )
 @click.pass_context
-def add_metadata(
-    ctx,
-    opts,
-    owner_repo_package,
-    content_type,
-    content_file,
-    inline_content,
-    source_identity,
-):
+def add_metadata(ctx, opts, **kwargs):
     """
     Attach metadata to a package.
 
@@ -269,15 +271,32 @@ def add_metadata(
     \b
     Examples:
         $ cloudsmith package metadata add your-org/your-repo/your-pkg \\
+            --source-identity my-pipeline \\
             --content-type application/json \\
             --content '{"foo": "bar"}'
         $ cat metadata.json | cloudsmith package metadata add your-org/your-repo/your-pkg \\
+            --source-identity my-pipeline \\
             --content-type application/json \\
             --file -
         $ cloudsmith package metadata add your-org/your-repo/your-pkg \\
+            --source-identity my-pipeline \\
             --content-type application/vnd.jfrog.buildinfo+json \\
             --file buildinfo.json
     """
+    attach_metadata(ctx, opts, **kwargs)
+
+
+def attach_metadata(
+    ctx,
+    opts,
+    *,
+    owner_repo_package,
+    content_type,
+    content_file,
+    inline_content,
+    source_identity,
+):
+    """Attach metadata to a package. A `source_identity` of None is the CLI."""
     owner, repo, package_ = owner_repo_package
     use_stderr = utils.should_use_stderr(opts)
 

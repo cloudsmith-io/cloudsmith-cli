@@ -2,6 +2,7 @@
 
 # Copyright 2025 Cloudsmith Ltd
 
+import functools
 import os
 
 import click
@@ -22,86 +23,74 @@ from ...utils import maybe_spinner
 from .noun import package
 
 
+def download_options(f):
+    """Add the arguments and options that name what to download, and where to."""
+
+    @click.argument(
+        "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
+    )
+    @click.argument("name", required=True)
+    @click.option(
+        "--version",
+        help="Package version to download (e.g., '1.0.0'). If not specified, searches all versions.",
+    )
+    @click.option(
+        "--format",
+        "format_filter",
+        help="Package format filter (e.g., 'deb', 'rpm', 'python', 'npm').",
+    )
+    @click.option(
+        "--os", "os_filter", help="Operating system filter (e.g., 'ubuntu', 'centos')."
+    )
+    @click.option(
+        "--arch", "arch_filter", help="Architecture filter (e.g., 'amd64', 'arm64')."
+    )
+    @click.option(
+        "--tag",
+        "tag_filter",
+        help="Filter by package tag (e.g., 'latest', 'stable'). Use --format, --arch, --os for metadata filters.",
+    )
+    @click.option(
+        "--filename",
+        "filename_filter",
+        help="Filter by package filename (e.g., 'mypackage.nupkg'). Supports glob patterns (e.g., '*.snupkg').",
+    )
+    @click.option(
+        "--download-all",
+        is_flag=True,
+        help="Download all matching packages instead of erroring on multiple matches.",
+    )
+    @click.option(
+        "--outfile",
+        type=click.Path(),
+        help="Output file path. If not specified, uses the package filename.",
+    )
+    @click.option(
+        "--overwrite/--no-overwrite",
+        default=False,
+        help="Overwrite existing files (default: fail if file exists).",
+    )
+    @click.option(
+        "--all-files",
+        is_flag=True,
+        help="Download all associated files (POM, sources, javadoc, etc.) into a folder.",
+    )
+    @click.option(
+        "--dry-run",
+        is_flag=True,
+        help="Show what would be downloaded without actually downloading.",
+    )
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper
+
+
 @package.verb("download")
-@click.argument(
-    "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
-)
-@click.argument("name", required=True)
-@click.option(
-    "--version",
-    help="Package version to download (e.g., '1.0.0'). If not specified, searches all versions.",
-)
-@click.option(
-    "--format",
-    "format_filter",
-    help="Package format filter (e.g., 'deb', 'rpm', 'python', 'npm').",
-)
-@click.option(
-    "--os", "os_filter", help="Operating system filter (e.g., 'ubuntu', 'centos')."
-)
-@click.option(
-    "--arch", "arch_filter", help="Architecture filter (e.g., 'amd64', 'arm64')."
-)
-@click.option(
-    "--tag",
-    "tag_filter",
-    help="Filter by package tag (e.g., 'latest', 'stable'). Use --format, --arch, --os for metadata filters.",
-)
-@click.option(
-    "--filename",
-    "filename_filter",
-    help="Filter by package filename (e.g., 'mypackage.nupkg'). Supports glob patterns (e.g., '*.snupkg').",
-)
-@click.option(
-    "--download-all",
-    is_flag=True,
-    help="Download all matching packages instead of erroring on multiple matches.",
-)
-@click.option(
-    "--outfile",
-    type=click.Path(),
-    help="Output file path. If not specified, uses the package filename.",
-)
-@click.option(
-    "--overwrite/--no-overwrite",
-    default=False,
-    help="Overwrite existing files (default: fail if file exists).",
-)
-@click.option(
-    "--all-files",
-    is_flag=True,
-    help="Download all associated files (POM, sources, javadoc, etc.) into a folder.",
-)
-@click.option(
-    "--dry-run",
-    is_flag=True,
-    help="Show what would be downloaded without actually downloading.",
-)
-@click.option(
-    "-y",
-    "--yes",
-    is_flag=True,
-    help="Automatically select the best match when multiple packages are found.",
-)
+@download_options
 @click.pass_context
-def download_package(
-    ctx,
-    opts,
-    owner_repo,
-    name,
-    version,
-    format_filter,
-    os_filter,
-    arch_filter,
-    tag_filter,
-    filename_filter,
-    download_all,
-    outfile,
-    overwrite,
-    all_files,
-    dry_run,
-    yes,
-):
+def download_package(ctx, opts, **kwargs):
     """
     Download a package from a Cloudsmith repository.
 
@@ -146,13 +135,39 @@ def download_package(
 
     For private repositories, set: export CLOUDSMITH_API_KEY=your_api_key
 
-    If multiple packages match your criteria, you'll see a selection table unless
-    you use --yes to automatically select the best match (highest version, then newest),
-    or --download-all to download all matches.
+    If multiple packages match your criteria, you'll see a table of them. Add options
+    that match only one, or use --download-all to download all matches.
 
     When using --all-files, all associated files (such as POM files, sources, javadoc,
     SBOM, etc.) will be downloaded into a folder named {package-name}-{version} unless
     you specify a custom directory with --outfile.
+    """
+    find_and_download(ctx, opts, **kwargs)
+
+
+def find_and_download(
+    ctx,
+    opts,
+    *,
+    owner_repo,
+    name,
+    version,
+    format_filter,
+    os_filter,
+    arch_filter,
+    tag_filter,
+    filename_filter,
+    download_all,
+    outfile,
+    overwrite,
+    all_files,
+    dry_run,
+    yes=None,
+):
+    """Download the packages that match.
+
+    `yes` is the value of `-y/--yes`, which picks the best of several matches,
+    or None for a command without that option.
     """
     owner, repo = owner_repo
     use_stderr = utils.should_use_stderr(opts)
@@ -215,7 +230,7 @@ def _find_packages(
     opts,
     filter_kwargs: dict,
     download_all: bool,
-    yes: bool,
+    yes: bool | None,
     use_stderr: bool,
 ) -> list:
     """Find matching packages using the API."""
