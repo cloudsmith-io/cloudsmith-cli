@@ -3,6 +3,7 @@
 import codecs
 import json
 import os
+import sys
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -116,7 +117,7 @@ def resolve_metadata_content(
     if content_file is not None:
         source_label = source_label_for(content_file)
         if content_file == "-":
-            raw = click.get_text_stream("stdin").read()
+            raw = _decode_content_file(sys.stdin.buffer.read(), source_label)
         else:
             with open(content_file, "rb") as fh:
                 raw = _decode_content_file(fh.read(), source_label)

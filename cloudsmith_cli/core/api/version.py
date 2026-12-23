@@ -12,4 +12,4 @@ def get_version_info():
     """Get the API version as VersionInfo object."""
     import semver
 
-    return semver.parse_version_info(get_version())
+    return semver.Version.parse(get_version())

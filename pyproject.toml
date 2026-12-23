@@ -68,7 +68,7 @@ dependencies = [
     "requests>=2.32.5",
     "requests_toolbelt>=1.0.0",
     "rich>=13.0.0",
-    "semver>=2.7.9",
+    "semver>=3.0.0",
     "starlette>=1.3.1",
     "urllib3>=2.5",
     "tomlkit>=0.15.0",
@@ -136,6 +136,13 @@ testpaths = ["cloudsmith_cli"]
 markers = [
     "integration: tests that call the live Cloudsmith service",
     "windows: tests for Windows behavior that CI also runs on a Windows runner",
+]
+filterwarnings = [
+    # Raised inside third-party code that our tests cannot change. httpretty
+    # 1.1.4 (its latest release) calls datetime.utcnow(), and keyrings.alt's
+    # EncryptedKeyring calls PBKDF2 with pycryptodome's deprecated defaults.
+    "ignore:datetime.datetime.utcnow\\(\\) is deprecated:DeprecationWarning:httpretty\\.core",
+    "ignore:PBKDF2 without 'count':DeprecationWarning:keyrings\\.alt\\.file",
 ]
 
 [tool.coverage.run]

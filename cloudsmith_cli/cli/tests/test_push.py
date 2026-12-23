@@ -835,11 +835,8 @@ class TestPush(unittest.TestCase):
         """``--metadata-content-file -`` reads JSON from stdin once."""
         import io
 
-        stdin = io.StringIO('{"git_sha": "abc123"}')
-        with patch(
-            "cloudsmith_cli.cli.metadata_common.click.get_text_stream",
-            return_value=stdin,
-        ):
+        stdin = io.TextIOWrapper(io.BytesIO(b'{"git_sha": "abc123"}'), encoding="utf-8")
+        with patch("sys.stdin", stdin):
             metadata, failure = resolve_push_metadata_options(
                 metadata_content_file="-",
                 metadata_content_type="application/json",
@@ -853,12 +850,8 @@ class TestPush(unittest.TestCase):
         """The push command resolves ``-`` metadata before per-file uploads."""
         import io
 
-        open_calls = []
-
-        def fake_get_text_stream(name):
-            assert name == "stdin"
-            open_calls.append(name)
-            return io.StringIO('{"git_sha": "abc123"}')
+        stdin = MagicMock()
+        stdin.buffer = MagicMock(wraps=io.BytesIO(b'{"git_sha": "abc123"}'))
 
         metadata_kwargs = {
             "metadata_content_file": "-",
@@ -867,10 +860,7 @@ class TestPush(unittest.TestCase):
             "metadata_source_identity": None,
         }
 
-        with patch(
-            "cloudsmith_cli.cli.metadata_common.click.get_text_stream",
-            side_effect=fake_get_text_stream,
-        ):
+        with patch("sys.stdin", stdin):
             metadata, metadata_failure_info = resolve_push_metadata_options(
                 **metadata_kwargs
             )
@@ -917,7 +907,7 @@ class TestPush(unittest.TestCase):
                     metadata_failure_info=metadata_failure_info,
                 )
 
-        assert open_calls == ["stdin"]
+        stdin.buffer.read.assert_called_once_with()
         assert mock_create_metadata.call_count == 2
         for call in mock_create_metadata.call_args_list:
             assert call.kwargs["content"] == {"git_sha": "abc123"}

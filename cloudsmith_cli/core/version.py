@@ -85,6 +85,6 @@ def parse_version(version):
     import semver
 
     try:
-        return semver.parse_version_info(version)
+        return semver.Version.parse(version)
     except ValueError:
-        return semver.parse_version_info(_pep440_to_semver(version))
+        return semver.Version.parse(_pep440_to_semver(version))
