@@ -210,6 +210,20 @@ def get_package_tags(owner, repo, identifier):
     return (data.tags, data.tags_immutable)
 
 
+def get_package(owner, repo, identifier):
+    """Get a package in a repository."""
+    client = get_packages_api()
+
+    with catch_raise_api_exception():
+        data, _, headers = client.packages_read_with_http_info(
+            owner=owner, repo=repo, identifier=identifier
+        )
+
+    ratelimits.maybe_rate_limit(client, headers)
+
+    return data.to_dict()  # pylint: disable=no-member
+
+
 def get_package_slug_perm(owner, repo, identifier):
     """Resolve a package's permanent slug from owner/repo/identifier.
 

@@ -117,7 +117,7 @@ def test_delete_returns_json(runner, api, route, confirm, fmt):
 @pytest.fixture()
 def terminal():
     """Make the command believe that a person can answer its prompts."""
-    with patch("cloudsmith_cli.cli.utils.stdin_is_interactive", return_value=True):
+    with patch("cloudsmith_cli.cli.utils.can_prompt", return_value=True):
         yield
 
 

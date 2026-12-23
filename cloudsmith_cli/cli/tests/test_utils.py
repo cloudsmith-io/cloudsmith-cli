@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import click
 import pytest
 
 from ...core.pagination import PageInfo
 from ..utils import (
+    can_prompt,
     confirm_operation,
     maybe_truncate_list,
     maybe_truncate_string,
@@ -98,3 +101,27 @@ class TestConfirmOperation:
             "click.confirm", lambda *a, **k: pytest.fail("should not have asked")
         )
         assert confirm_operation("do the thing", prefix="", assume_yes=True) is True
+
+
+@pytest.mark.parametrize(
+    "stdin, stderr, ci, expected",
+    [
+        (True, True, None, True),
+        (True, True, "", True),
+        (True, True, "true", False),
+        (False, True, None, False),
+        (True, False, None, False),
+    ],
+)
+def test_can_prompt_needs_a_terminal_outside_ci(
+    monkeypatch, stdin, stderr, ci, expected
+):
+    for name, tty in (("stdin", stdin), ("stderr", stderr)):
+        stream = SimpleNamespace(isatty=lambda tty=tty: tty)
+        monkeypatch.setattr(f"cloudsmith_cli.cli.utils.sys.{name}", stream)
+    if ci is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", ci)
+
+    assert can_prompt() is expected

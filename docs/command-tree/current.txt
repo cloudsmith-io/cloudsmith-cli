@@ -155,7 +155,7 @@ cloudsmith
 │   │   └── · --wait-interval, -I FLOAT
 │   ├── delete  (unchanged)
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   └── · --yes, -y
+│   │   └── · --allow-package-deletion
 │   ├── dependency
 │   │   └── list  (unchanged)
 │   │       └── · <OWNER_REPO_PACKAGE>

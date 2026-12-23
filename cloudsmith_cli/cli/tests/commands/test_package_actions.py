@@ -6,11 +6,21 @@ from unittest.mock import patch
 
 import pytest
 
+from ....core.api.exceptions import ApiException
 from ... import feature_gate
 from ...commands.main import main
+from ...commands.package.delete import package_reference
 
 ARGS = ["--api-host", "https://api.example.com", "--api-key", "fake-api-key"]
 PACKAGE = "acme/repo/pkg"
+ALLOW = "--allow-package-deletion"
+DATA = {
+    "format": "npm",
+    "name": "lodash",
+    "version": "4.18.1",
+    "filename": "lodash-4.18.1.tgz",
+    "slug_perm": "perm1",
+}
 
 
 @pytest.fixture()
@@ -54,7 +64,7 @@ def waited(api):
 COMMANDS = [
     (["copy", PACKAGE, "dest"], "copy"),
     (["move", PACKAGE, "dest", "--yes"], "move"),
-    (["delete", PACKAGE, "--yes"], "delete"),
+    (["delete", PACKAGE, ALLOW], "delete"),
     (["resynchronize", PACKAGE], "resync"),
     (["resync", PACKAGE], "resync"),
 ]
@@ -86,17 +96,74 @@ def test_no_wait_for_sync_skips_the_wait(runner, api):
     assert not waited(api)
 
 
-def test_delete_asks_before_deleting(runner, api):
-    result = runner.invoke(
-        main, ["package", "delete", PACKAGE, *ARGS], input="n\n", catch_exceptions=False
-    )
+@pytest.fixture()
+def lookup():
+    with patch(
+        "cloudsmith_cli.cli.commands.package.delete.api_get_package", return_value=DATA
+    ) as mock:
+        yield mock
+
+
+def test_delete_asks_to_type_the_package_reference(runner, api, lookup):
+    with patch("cloudsmith_cli.cli.utils.can_prompt", return_value=True):
+        result = runner.invoke(
+            main, ["package", "delete", PACKAGE, *ARGS], input="y\nlodash@4.18.1\n"
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "deletes the npm package lodash@4.18.1 from acme/repo" in result.output
+    assert "You typed 'y', which doesn't match." in result.output
+    lookup.assert_called_once_with(owner="acme", repo="repo", identifier="pkg")
+    api["delete"].assert_called_once_with(owner="acme", repo="repo", identifier="pkg")
+
+
+def test_delete_changes_nothing_when_the_package_is_missing(runner, api, lookup):
+    lookup.side_effect = ApiException(status=404, detail="Not found")
+    with patch("cloudsmith_cli.cli.utils.can_prompt", return_value=True):
+        result = runner.invoke(main, ["package", "delete", PACKAGE, *ARGS])
+
+    assert "status: 404" in result.output
+    api["delete"].assert_not_called()
+
+
+@pytest.mark.parametrize("flags", [[], ["-y"]], ids=["none", "-y"])
+def test_delete_without_a_terminal_needs_the_allow_flag(runner, api, lookup, flags):
+    result = invoke(runner, "package", "delete", PACKAGE, *flags)
+
+    assert result.exit_code == 2
+    assert f"pass {ALLOW}" in result.stderr
+    lookup.assert_not_called()
+    api["delete"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "changes, reference",
+    [
+        ({}, "lodash@4.18.1"),
+        ({"format": "python", "filename": "a-1-py3.whl"}, "a-1-py3.whl"),
+        (
+            {"format": "docker", "version": "0123456789abcdef" * 4},
+            "lodash@0123456789ab",
+        ),
+        ({"format": "docker", "version": "latest"}, "lodash@latest"),
+        ({"format": "raw", "version": None}, "lodash"),
+        ({"name": None, "version": None}, "lodash-4.18.1.tgz"),
+        ({"name": None, "version": None, "filename": None}, "perm1"),
+    ],
+)
+def test_package_reference(changes, reference):
+    assert package_reference({**DATA, **changes}) == reference
+
+
+def test_old_delete_still_asks_yes_or_no(runner, api):
+    result = runner.invoke(main, ["delete", PACKAGE, *ARGS], input="n\n")
 
     assert "delete the pkg from acme/repo" in result.output
     api["delete"].assert_not_called()
 
 
 def test_delete_json(runner, api):  # pylint: disable=unused-argument
-    result = invoke(runner, "package", "delete", PACKAGE, "--yes", "-F", "json")
+    result = invoke(runner, "package", "delete", PACKAGE, ALLOW, "-F", "json")
 
     assert json.loads(result.stdout)["data"] == {"slug": "pkg", "status": "OK"}
 

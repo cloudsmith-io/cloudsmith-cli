@@ -73,7 +73,9 @@ def test_push_and_delete_raw_package(
 
     # Delete the package.
     runner.invoke(
-        package, args=["delete", "-y", org_repo_package], catch_exceptions=False
+        package,
+        args=["delete", "--allow-package-deletion", org_repo_package],
+        catch_exceptions=False,
     )
 
     # Wait for package deletion to take effect.
@@ -164,7 +166,9 @@ def test_list_packages_with_sort(runner, organization, tmp_repository, tmp_path)
     for pkg in data:
         org_repo_package = f"{org_repo}/{pkg['slug']}"
         runner.invoke(
-            package, args=["delete", "-y", org_repo_package], catch_exceptions=False
+            package,
+            args=["delete", "--allow-package-deletion", org_repo_package],
+            catch_exceptions=False,
         )
 
         # Wait for deletion
