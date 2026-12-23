@@ -79,21 +79,51 @@ def test_package_actions(runner, api, args, api_call):
     assert called(api) == [api_call]
 
 
-def test_copy_reports_the_new_package_and_waits_for_sync(runner, api):
+def test_copy_reports_the_new_package(runner, api):
     result = invoke(runner, "package", "copy", PACKAGE, "dest")
 
     assert "Copied: acme/dest/new-slug (perm1)" in result.output
     api["copy"].assert_called_once_with(
         owner="acme", repo="repo", identifier="pkg", destination="dest"
     )
-    assert waited(api)
 
 
-def test_no_wait_for_sync_skips_the_wait(runner, api):
-    result = invoke(runner, "package", "copy", PACKAGE, "dest", "--no-wait-for-sync")
+NEW = [
+    ["package", "copy", PACKAGE, "dest"],
+    ["package", "move", PACKAGE, "dest", "-y"],
+    ["package", "resynchronize", PACKAGE],
+]
+OLD = [
+    ["copy", PACKAGE, "dest"],
+    ["move", PACKAGE, "dest", "-y"],
+    ["resync", PACKAGE],
+]
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [(args, False) for args in NEW]
+    + [([*args, "--wait"], True) for args in NEW]
+    + [(args, True) for args in OLD]
+    + [([*args, "--no-wait-for-sync"], False) for args in OLD]
+    + [([*args, "-W"], False) for args in OLD],
+    ids=lambda value: " ".join(value) if isinstance(value, list) else None,
+)
+def test_new_paths_wait_with_a_flag_and_old_paths_by_default(
+    runner, api, args, expected
+):
+    result = invoke(runner, *args)
 
     assert result.exit_code == 0, result.output
-    assert not waited(api)
+    assert waited(api) is expected
+
+
+@pytest.mark.parametrize("args", NEW, ids=lambda args: args[1])
+def test_new_paths_have_no_option_to_skip_the_wait(runner, api, args):
+    result = invoke(runner, *args, "--no-wait-for-sync")
+
+    assert result.exit_code == 2
+    assert called(api) == []
 
 
 @pytest.fixture()
@@ -180,7 +210,9 @@ def test_a_failed_sync_retries_through_the_resync_helper(runner):
         ),
         patch("cloudsmith_cli.cli.package_sync.api_resync_package") as resync,
     ):
-        result = invoke(runner, "package", "resynchronize", PACKAGE, "-F", "json")
+        result = invoke(
+            runner, "package", "resynchronize", PACKAGE, "--wait", "-F", "json"
+        )
 
     assert result.exit_code == 0, result.output
     # Once for the command, once for the retry after the failed sync.

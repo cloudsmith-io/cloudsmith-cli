@@ -149,9 +149,9 @@ cloudsmith
 │   ├── copy  (unchanged)
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   └── · --wait-interval, -I FLOAT
 │   ├── delete  (unchanged)
 │   │   ├── · <OWNER_REPO_PACKAGE>
@@ -215,9 +215,9 @@ cloudsmith
 │   ├── move  (unchanged)
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   ├── · --wait-interval, -I FLOAT
 │   │   └── · --yes, -y
 │   ├── quarantine  (unchanged)
@@ -225,9 +225,9 @@ cloudsmith
 │   │   └── · --yes, -y
 │   ├── resynchronize (resync)  (unchanged)
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   └── · --wait-interval, -I FLOAT
 │   ├── tag
 │   │   ├── add  (unchanged)

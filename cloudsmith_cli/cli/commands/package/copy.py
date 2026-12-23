@@ -11,7 +11,7 @@ from ...utils import maybe_spinner
 from .noun import package
 
 
-@package.verb("copy", options=[decorators.common_package_action_options])
+@package.verb("copy", options=[decorators.package_wait_options])
 @click.argument(
     "owner_repo_package",
     metavar="OWNER/REPO/PACKAGE",
@@ -19,16 +19,7 @@ from .noun import package
 )
 @click.argument("destination", metavar="DEST")
 @click.pass_context
-def copy_package(
-    ctx,
-    opts,
-    owner_repo_package,
-    destination,
-    skip_errors,
-    wait_interval,
-    no_wait_for_sync,
-    sync_attempts,
-):
+def copy_package(ctx, opts, **kwargs):
     """
     Copy a package to another repository.
 
@@ -50,6 +41,21 @@ def copy_package(
 
       $ cloudsmith package copy your-org/awesome-repo/better-pkg other-repo
     """
+    run_copy(ctx, opts, **kwargs)
+
+
+def run_copy(
+    ctx,
+    opts,
+    *,
+    owner_repo_package,
+    destination,
+    skip_errors,
+    wait_interval,
+    no_wait_for_sync,
+    sync_attempts,
+):
+    """Copy a package, and wait for the sync unless `no_wait_for_sync`."""
     owner, source, slug = owner_repo_package
 
     use_stderr = utils.should_use_stderr(opts)
