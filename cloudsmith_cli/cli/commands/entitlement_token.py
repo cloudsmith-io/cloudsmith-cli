@@ -468,12 +468,105 @@ def update_options(f):
     return wrapper
 
 
+def limit_options(validate_date):
+    """Add the `--limit-*` options that `entitlements restrict` also has.
+
+    `validate_date` is the callback of the date options.
+    """
+
+    def decorator(f):
+        @click.option(
+            "--limit-num-clients",
+            type=int,
+            required=False,
+            help="The maximum number of unique clients allowed for the token. Please note that since clients are "
+            "calculated asynchronously (after the download happens), the limit may not be imposed immediately but "
+            "at a later point.",
+        )
+        @click.option(
+            "--limit-num-downloads",
+            type=int,
+            required=False,
+            help="The maximum number of downloads allowed for the token. Please note that since downloads are calculated "
+            "asynchronously (after the download happens), the limit may not be imposed immediately but at a later point.",
+        )
+        @click.option(
+            "--limit-bandwidth",
+            type=int,
+            required=False,
+            help="The maximum download bandwidth allowed for the token. Values are expressed as integers to express a "
+            "number of bandwidth units. Please note that since downloads are calculated asynchronously (after"
+            "the download happens), the limit may not be imposed immediately but at a later point",
+        )
+        @click.option(
+            "--limit-bandwidth-unit",
+            type=str,
+            required=False,
+            help="The unit of bandwidth used to calculate the restrictions applied to the entitlement token (e.g. "
+            "Byte, Kilobyte, Megabyte, Gigabyte, Terabyte, Petabyte)",
+            callback=validators.validate_bandwidth_unit,
+        )
+        @click.option(
+            "--limit-package-query",
+            type=str,
+            required=False,
+            help="The package-based search query to apply to restrict downloads to. This uses the same syntax as the "
+            "standard search used for repositories (see Searching / Filtering for more details). This will still allow "
+            "access to non-package files, such as metadata. For package formats that support dynamic metadata indexes, "
+            "the contents of the metadata will also be filtered.",
+        )
+        @click.option(
+            "--limit-path-query",
+            type=str,
+            required=False,
+            help="The path-based search query to apply to restrict downloads to. This supports boolean logic operators "
+            "such as OR/AND/NOT and parentheses for grouping. The path evaluated does not include the domain name, the "
+            "namespace, the entitlement code used, the package format, etc. and it always starts with a forward slash.",
+        )
+        @click.option(
+            "--limit-date-range-from",
+            type=str,
+            required=False,
+            help="A UTC timestamp used to specify the valid 'from' date for this entitlement token.",
+            callback=validate_date,
+        )
+        @click.option(
+            "--limit-date-range-to",
+            type=str,
+            required=False,
+            help="A UTC timestamp used to specify the valid 'to' date for this entitlement token.",
+            callback=validate_date,
+        )
+        @functools.wraps(f)
+        def wrapper(*args, **kwargs):
+            return f(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
 @entitlement_token.verb("update")
 @update_options
+@limit_options(validators.validate_timestamp)
+@click.option(
+    "--limit-reset-period",
+    "scheduled_reset_period",
+    type=str,
+    required=False,
+    help="How often the counted clients, downloads and bandwidth reset to zero "
+    "(Never reset, Daily, Weekly, Fortnightly, Monthly, Bi-Monthly, Quarterly, "
+    "Every 6 months, Annual). The limits themselves don't change.",
+    callback=validators.validate_scheduled_reset_period,
+)
 @click.pass_context
 def update(ctx, opts, **kwargs):
     """
-    Update (set) a entitlement in a repository.
+    Update an entitlement in a repository, or limit its use.
+
+    A token that goes over one of its limits can't download packages. Only the
+    options that you give change. To remove a limit on the number of clients or
+    downloads, or on bandwidth, set it to 0.
 
     - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
       and the REPO name that has an entitlement identified by IDENTIFIER. All
@@ -481,15 +574,25 @@ def update(ctx, opts, **kwargs):
 
         Example: 'your-org/your-repo/abcdef123456'
 
-    Full CLI example:
+    Full CLI examples:
 
       $ cloudsmith entitlement-token update your-org/your-repo/abcdef123456 --name 'Newly'
+
+    \b
+      $ cloudsmith entitlement-token update your-org/your-repo/abcdef123456 \\
+        --limit-num-downloads 1000 \\
+        --limit-reset-period monthly \\
+        --limit-date-range-to 2027-12-31T23:59:59Z
     """
     update_token(ctx, opts, show_tokens=None, **kwargs)
 
 
-def update_token(ctx, opts, *, owner_repo_identifier, show_tokens, name, token):
+def update_token(
+    ctx, opts, *, owner_repo_identifier, show_tokens, name, token, **limits
+):
     """Update an entitlement token, masked unless `show_tokens` is a bool."""
+    # `is not None`, not falsiness: 0 removes a limit.
+    limits = {name_: value for name_, value in limits.items() if value is not None}
     owner, repo, identifier = owner_repo_identifier
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
@@ -514,13 +617,15 @@ def update_token(ctx, opts, *, owner_repo_identifier, show_tokens, name, token):
             name=name,
             token=token,
             show_tokens=bool(show_tokens),
+            limits=limits,
         )
     if show_tokens is None:
         entitlement = _mask_token(entitlement)
 
     click.secho("OK", fg="green", err=use_stderr)
 
-    print_entitlements(opts=opts, data=[entitlement], show_list_info=False)
+    show = print_entitlements_with_restrictions if limits else print_entitlements
+    show(opts=opts, data=[entitlement], show_list_info=False)
 
 
 def rotate_options(f):

@@ -42,9 +42,7 @@ The CLI currently supports the following commands (and sub-commands):
   - `metric`:               See the usage metrics for entitlement tokens.
   - `replace`:              Replace a repository's entitlement tokens with those of another repository.
   - `rotate`:               Refresh an entitlement token (replaces `entitlements refresh`).
-  - `update`:               Update an entitlement token.
-- `entitlements`|`ents`:  The entitlement command that hasn't moved to `entitlement-token` yet.
-  - `restrict`:             Restrict an entitlement token using the provided limits.
+  - `update`:               Update an entitlement token, or limit its use.
 - `help`:                 Display the delightful help message and exit.
 - `list`|`ls`:            List packages and repos.
   - `dependencies`|`deps`   List direct (non-transitive) dependencies for a package.
@@ -590,16 +588,21 @@ To downgrade failures to a warning (the package is still uploaded, and a copy-pa
 
 ## Entitlement Tokens
 
-Manage a repository's entitlement tokens with the `cloudsmith entitlement-token` command. It replaces most of `cloudsmith entitlements` (`ents`), whose old commands still work but print a deprecation warning, and will be removed in version 2.0.0.
+Manage a repository's entitlement tokens with the `cloudsmith entitlement-token` command. It replaces `cloudsmith entitlements` (`ents`), whose commands still work but print a deprecation warning, and will be removed in version 2.0.0.
 
 ```
 # List the tokens, as JSON for a script
 cloudsmith entitlement-token list your-org/your-repo -F json
 
-# Create, rename, rotate and delete a token
+# Create, rename and rotate a token
 cloudsmith entitlement-token create your-org/your-repo --name 'CI'
 cloudsmith entitlement-token update your-org/your-repo/TOKEN_ID --name 'CI builds'
 cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID
+
+# Limit a token to 1000 downloads a month
+cloudsmith entitlement-token update your-org/your-repo/TOKEN_ID --limit-num-downloads 1000 --limit-reset-period monthly
+
+# Delete a token
 cloudsmith entitlement-token delete your-org/your-repo/TOKEN_ID
 ```
 
@@ -612,9 +615,9 @@ To update a script:
 | `cloudsmith entitlements refresh your-org/your-repo/TOKEN_ID` | `cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID` |
 | `cloudsmith entitlements delete your-org/your-repo/TOKEN_ID --yes` | `cloudsmith entitlement-token delete your-org/your-repo/TOKEN_ID --allow-entitlement-token-deletion` |
 | `cloudsmith entitlements sync your-org/your-repo source-repo --yes` | `cloudsmith entitlement-token replace your-org/your-repo --from source-repo --allow-entitlement-token-deletion` |
+| `cloudsmith entitlements restrict your-org/your-repo/TOKEN_ID --refresh-token monthly` | `cloudsmith entitlement-token update your-org/your-repo/TOKEN_ID --limit-reset-period monthly` |
 
 - Spell out `entitlement-token`. A shortened name such as `entitle` now matches more than one command, so it no longer works. Shortened names aren't part of the CLI's contract (see [`VERSIONING.md`](VERSIONING.md)).
-- `entitlements restrict` hasn't moved yet. Keep using it.
 
 
 ## MCP server

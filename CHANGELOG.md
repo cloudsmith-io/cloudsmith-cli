@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   | `entitlement-token rotate` | `entitlements refresh` |
   | `entitlement-token metric list` | `metrics entitlements` |
 
-  `entitlements restrict` has not moved yet, so keep using it.
+- `cloudsmith entitlement-token update` takes the options of `cloudsmith entitlements restrict`, which it replaces. They have the same names, except that `--refresh-token` is now `--limit-reset-period`: it sets how often the counted usage resets, and doesn't change the token. Two values also work differently:
+  - A limit of `0` removes the limit. `entitlements restrict` ignores it.
+  - `--limit-date-range-from` and `--limit-date-range-to` keep the time that you give. `entitlements restrict` changes it to 00:00:00.
 - Added `cloudsmith distribution list` (alias `distro`), which replaces `cloudsmith list distros`.
 - Added `cloudsmith entitlement-token replace <owner>/<repo> --from <repo>`, which replaces `cloudsmith entitlements sync`. It deletes the target's tokens, so it asks you to type the target to confirm. In a script, pass `--allow-entitlement-token-deletion`: `-y`/`--yes` doesn't confirm it. It always shows tokens as `********`.
 - Added `cloudsmith policy deny view`, which replaces `cloudsmith policy deny get`.
@@ -64,6 +66,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith list distros` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith distribution list` instead. Until then, it works as before, but it prints a warning to stderr, once per run, and `cloudsmith list --help` no longer lists it.
 - `cloudsmith policy deny get` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith policy deny view` instead. Until then, it works as before, but it prints a warning to stderr, once per run, and `cloudsmith policy deny --help` no longer lists it.
 - `cloudsmith entitlements sync` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith entitlement-token replace` instead. Until then, it works as before, including `-y` and `--show-tokens`, but it prints a warning to stderr, once per run, and `cloudsmith entitlements --help` no longer lists it.
+- `cloudsmith entitlements restrict` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith entitlement-token update` instead. Until then, it works as before, but it prints a warning to stderr, once per run. All the `entitlements` commands are now deprecated, so `cloudsmith --help` no longer lists `entitlements`.
 
 ### Fixed
 
