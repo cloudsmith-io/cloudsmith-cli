@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -96,7 +96,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - id: scm
-        uses: ./.github/actions/scm-version
+        uses: $/.github/actions/scm-version
 
   inputs:
     runs-on: ubuntu-24.04
@@ -118,7 +118,7 @@ jobs:
         run: uv lock --check
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -127,7 +127,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - name: Install dependencies
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --group release
 
@@ -210,7 +210,7 @@ jobs:
 
       - name: Set up the Cloudsmith package index
         if: matrix.mode == 'native'
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -220,7 +220,7 @@ jobs:
 
       - name: Install dependencies
         if: matrix.mode == 'native'
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --no-dev --no-editable --group binary --extra all
           python: --python ${{ env.PYTHON_VERSION }}

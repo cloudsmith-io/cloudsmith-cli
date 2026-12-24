@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -46,7 +46,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - id: scm
-        uses: ./.github/actions/scm-version
+        uses: $/.github/actions/scm-version
 
       - id: version
         name: Validate tag and package version
@@ -64,7 +64,7 @@ jobs:
   binaries:
     name: Binaries
     needs: validate
-    uses: ./.github/workflows/binaries.yml
+    uses: $/.github/workflows/binaries.yml
     # Publishing authenticates via OIDC (no API key). The online smoketest is a
     # separate read-only check that does still need CLOUDSMITH_API_KEY: with
     # online_smoketest: true the reusable workflow fails fast if it is missing.
@@ -103,7 +103,7 @@ jobs:
           cache: false
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -112,7 +112,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - name: Install dependencies
-        uses: ./.github/actions/uv-sync
+        uses: $/.github/actions/uv-sync
         with:
           args: --group release
 
@@ -198,7 +198,7 @@ jobs:
       contents: read
       attestations: write
       id-token: write
-    uses: ./.github/workflows/provenance.yml
+    uses: $/.github/workflows/provenance.yml
 
   sign-linux:
     needs: [validate, binaries]
@@ -388,7 +388,7 @@ jobs:
           path: binaries
 
       - name: Set up the built cloudsmith binary on the runner
-        uses: ./.github/actions/setup-cloudsmith-binary
+        uses: $/.github/actions/setup-cloudsmith-binary
         with:
           version: ${{ needs.validate.outputs.version }}
 
@@ -545,7 +545,7 @@ jobs:
           path: manifests
 
       - name: Set up the built cloudsmith binary on the runner
-        uses: ./.github/actions/setup-cloudsmith-binary
+        uses: $/.github/actions/setup-cloudsmith-binary
         with:
           version: ${{ needs.validate.outputs.version }}
 
@@ -662,7 +662,7 @@ jobs:
           path: binaries
 
       - name: Set up the built cloudsmith binary on the runner
-        uses: ./.github/actions/setup-cloudsmith-binary
+        uses: $/.github/actions/setup-cloudsmith-binary
         with:
           version: ${{ needs.validate.outputs.version }}
           add-local-bin: "true"

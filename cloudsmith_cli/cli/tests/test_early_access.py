@@ -113,7 +113,11 @@ def test_leaf_color_controls_warnings(cli, root, leaf):
 
 
 def test_completion_is_silent(cli):
-    env = dict(_ROOT_COMPLETE="bash_complete", COMP_WORDS="root ex --", COMP_CWORD="2")
+    env = {
+        "_ROOT_COMPLETE": "bash_complete",
+        "COMP_WORDS": "root ex --",
+        "COMP_CWORD": "2",
+    }
     result = invoke(cli, "", env=env)
     assert "--preview" in result.stdout
     assert "Warning:" not in result.output

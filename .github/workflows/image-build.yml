@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up the Cloudsmith package index
-        uses: ./.github/actions/setup-cloudsmith-index
+        uses: $/.github/actions/setup-cloudsmith-index
         with:
           api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
           org: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
@@ -43,7 +43,7 @@ jobs:
           download-domain: ${{ secrets.CLOUDSMITH_DEPS_DOWNLOAD_DOMAIN }}
 
       - id: scm
-        uses: ./.github/actions/scm-version
+        uses: $/.github/actions/scm-version
 
       # The Dockerfile keeps its public FROM images. BuildKit gets them from the
       # Cloudsmith mirror of Docker Hub, which needs the CLI's credential helper.

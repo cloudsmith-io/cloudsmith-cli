@@ -68,3 +68,25 @@ updates:
         update-types:
           - "minor"
           - "patch"
+  - package-ecosystem: "pre-commit"
+    cooldown:
+      default-days: 7
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      precommit-all:
+        patterns: ["*"]
+        update-types:
+          - "minor"
+          - "patch"
+      precommit-major:
+        patterns: ["*"]
+        update-types:
+          - "major"
+      precommit-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types:
+          - "minor"
+          - "patch"
