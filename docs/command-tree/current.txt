@@ -61,7 +61,6 @@ cloudsmith
 │   ├── create  (unchanged)
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --name TEXT
-│   │   ├── · --show-tokens
 │   │   └── · --token TEXT
 │   ├── delete  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
@@ -70,8 +69,7 @@ cloudsmith
 │   │   ├── · <OWNER_REPO>
 │   │   ├── · --page, -p INTEGER
 │   │   ├── · --page-all
-│   │   ├── · --page-size, -l INTEGER OR *
-│   │   └── · --show-tokens
+│   │   └── · --page-size, -l INTEGER OR *
 │   ├── metric
 │   │   └── list  (unchanged)
 │   │       ├── · <OWNER_REPO>
@@ -80,12 +78,10 @@ cloudsmith
 │   │       └── · --tokens TEXT
 │   ├── rotate  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
-│   │   ├── · --show-tokens
 │   │   └── · --yes, -y
 │   └── update  (unchanged)
 │       ├── · <OWNER_REPO_IDENTIFIER>
 │       ├── · --name TEXT
-│       ├── · --show-tokens
 │       └── · --token TEXT
 ├── entitlements (ents)
 │   ├── create  [deprecated]  -> entitlement-token create
@@ -1266,7 +1262,7 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-52 groups, 200 commands, 102 aliases, 983 options and arguments
+52 groups, 200 commands, 102 aliases, 979 options and arguments
 deprecated paths that run another command: 31
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.

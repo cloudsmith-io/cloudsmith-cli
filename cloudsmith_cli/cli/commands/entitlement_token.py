@@ -37,11 +37,6 @@ TOKEN_MASK = "********"
 ALLOW_DELETION = "--allow-entitlement-token-deletion"
 
 
-def _is_old_path(ctx):
-    """Return True if a deprecated path (`entitlements list`) is running."""
-    return isinstance(ctx.command, nouns.DeprecatedCommand)
-
-
 def _mask_token(entitlement):
     """Hide an existing token's value, so it can't end up in a log (Principle 9).
 
@@ -52,36 +47,32 @@ def _mask_token(entitlement):
     return entitlement
 
 
-def common_entitlements_options(f):
-    """Add common options for entitlement commands."""
-
-    @click.option(
-        "--show-tokens",
-        default=False,
-        is_flag=True,
-        help=(
-            "Show token values where supported. The entitlement-token list "
-            "and entitlement-token update commands always mask them."
-        ),
+def _warn_shown_once():
+    """Say that the token above is only shown now (Principle 9)."""
+    click.secho(
+        "Copy and store this token now. It will not be shown again.",
+        fg="yellow",
+        err=True,
     )
-    @click.pass_context
+
+
+def list_options(f):
+    """Add the argument that `entitlements list` also has."""
+
+    @click.argument(
+        "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
+    )
     @functools.wraps(f)
-    def wrapper(ctx, *args, **kwargs):
-        # pylint: disable=missing-docstring
-        return ctx.invoke(f, *args, **kwargs)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
 
     return wrapper
 
 
 @entitlement_token.verb("list", paginated=True)
-@common_entitlements_options
-@click.argument(
-    "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
-)
+@list_options
 @click.pass_context
-def list_entitlement_tokens(
-    ctx, opts, owner_repo, page, page_size, show_tokens, page_all
-):
+def list_entitlement_tokens(ctx, opts, **kwargs):
     """
     List entitlements for a repository.
 
@@ -94,6 +85,11 @@ def list_entitlement_tokens(
 
       $ cloudsmith entitlement-token list your-org/your-repo
     """
+    list_tokens(ctx, opts, show_tokens=None, **kwargs)
+
+
+def list_tokens(ctx, opts, *, owner_repo, page, page_size, show_tokens, page_all):
+    """List a repository's entitlement tokens, masked unless `show_tokens` is a bool."""
     owner, repo = owner_repo
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
@@ -106,7 +102,6 @@ def list_entitlement_tokens(
         err=use_stderr,
     )
 
-    old_path = _is_old_path(ctx)
     context_msg = "Failed to get list of entitlements!"
     with (
         handle_api_exceptions(ctx, opts=opts, context_msg=context_msg),
@@ -120,9 +115,9 @@ def list_entitlement_tokens(
             owner=owner,
             repo=repo,
             # Don't even ask the API for the values the new command hides.
-            show_tokens=old_path and show_tokens,
+            show_tokens=bool(show_tokens),
         )
-    if not old_path:
+    if show_tokens is None:
         entitlements_ = [_mask_token(e) for e in entitlements_]
 
     click.secho("OK", fg="green", err=use_stderr)
@@ -295,33 +290,45 @@ def print_entitlements_with_restrictions(
     )
 
 
+def create_options(f):
+    """Add the arguments and options that `entitlements create` also has."""
+
+    @click.argument(
+        "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
+    )
+    @click.option(
+        "--name",
+        type=str,
+        required=True,
+        help=(
+            "A name that identifies the token. This must be unique, as it both identifies "
+            "the user/client of the token, and is also usable as a username for "
+            "authentication in some contexts. * Note: May not apply to older repositories."
+        ),
+    )
+    @click.option(
+        "--token",
+        type=str,
+        required=False,
+        help="The entitlement token value. Must be exactly 16 characters in "
+        "length and only contain alphanumerics. If not specified then "
+        "an entitlement token will be automatically generated.",
+    )
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper
+
+
 @entitlement_token.verb("create")
-@common_entitlements_options
-@click.argument(
-    "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
-)
-@click.option(
-    "--name",
-    type=str,
-    required=True,
-    help=(
-        "A name that identifies the token. This must be unique, as it both identifies "
-        "the user/client of the token, and is also usable as a username for "
-        "authentication in some contexts. * Note: May not apply to older repositories."
-    ),
-)
-@click.option(
-    "--token",
-    type=str,
-    required=False,
-    help="The entitlement token value. Must be exactly 16 characters in "
-    "length and only contain alphanumerics. If not specified then "
-    "an entitlement token will be automatically generated.",
-)
+@create_options
 @click.pass_context
-def create(ctx, opts, owner_repo, show_tokens, name, token):
+def create(ctx, opts, **kwargs):
     """
     Create a new entitlement in a repository.
+
+    This is the only time that the CLI shows the token, so store it now.
 
     - OWNER/REPO: Specify the OWNER namespace (i.e. user or org), and the REPO
       name where you want to create an entitlement. All separated by a slash.
@@ -332,6 +339,12 @@ def create(ctx, opts, owner_repo, show_tokens, name, token):
 
       $ cloudsmith entitlement-token create your-org/your-repo --name 'Foobar'
     """
+    create_token(ctx, opts, show_tokens=True, **kwargs)
+    _warn_shown_once()
+
+
+def create_token(ctx, opts, *, owner_repo, show_tokens, name, token):
+    """Create an entitlement token."""
     owner, repo = owner_repo
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
@@ -421,32 +434,42 @@ def delete_entitlement_token(ctx, opts, owner_repo_identifier):
     utils.maybe_print_status_json(opts, {"status": "OK"})
 
 
+def update_options(f):
+    """Add the arguments and options that `entitlements update` also has."""
+
+    @click.argument(
+        "owner_repo_identifier",
+        metavar="OWNER/REPO/IDENTIFIER",
+        callback=validate_owner_repo_identifier,
+    )
+    @click.option(
+        "--name",
+        type=str,
+        required=False,
+        help=(
+            "A name that identifies the token. This must be unique, as it both identifies "
+            "the user/client of the token, and is also usable as a username for "
+            "authentication in some contexts. * Note: May not apply to older repositories."
+        ),
+    )
+    @click.option(
+        "--token",
+        type=str,
+        required=False,
+        help="The entitlement token value. Must be exactly 16 characters in "
+        "length and only contain alphanumerics.",
+    )
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper
+
+
 @entitlement_token.verb("update")
-@common_entitlements_options
-@click.argument(
-    "owner_repo_identifier",
-    metavar="OWNER/REPO/IDENTIFIER",
-    callback=validate_owner_repo_identifier,
-)
-@click.option(
-    "--name",
-    type=str,
-    required=False,
-    help=(
-        "A name that identifies the token. This must be unique, as it both identifies "
-        "the user/client of the token, and is also usable as a username for "
-        "authentication in some contexts. * Note: May not apply to older repositories."
-    ),
-)
-@click.option(
-    "--token",
-    type=str,
-    required=False,
-    help="The entitlement token value. Must be exactly 16 characters in "
-    "length and only contain alphanumerics.",
-)
+@update_options
 @click.pass_context
-def update(ctx, opts, owner_repo_identifier, show_tokens, name, token):
+def update(ctx, opts, **kwargs):
     """
     Update (set) a entitlement in a repository.
 
@@ -460,6 +483,11 @@ def update(ctx, opts, owner_repo_identifier, show_tokens, name, token):
 
       $ cloudsmith entitlement-token update your-org/your-repo/abcdef123456 --name 'Newly'
     """
+    update_token(ctx, opts, show_tokens=None, **kwargs)
+
+
+def update_token(ctx, opts, *, owner_repo_identifier, show_tokens, name, token):
+    """Update an entitlement token, masked unless `show_tokens` is a bool."""
     owner, repo, identifier = owner_repo_identifier
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
@@ -472,7 +500,6 @@ def update(ctx, opts, owner_repo_identifier, show_tokens, name, token):
         err=use_stderr,
     )
 
-    old_path = _is_old_path(ctx)
     context_msg = "Failed to update the entitlement!"
     with (
         handle_api_exceptions(ctx, opts=opts, context_msg=context_msg),
@@ -484,9 +511,9 @@ def update(ctx, opts, owner_repo_identifier, show_tokens, name, token):
             identifier=identifier,
             name=name,
             token=token,
-            show_tokens=old_path and show_tokens,
+            show_tokens=bool(show_tokens),
         )
-    if not old_path:
+    if show_tokens is None:
         entitlement = _mask_token(entitlement)
 
     click.secho("OK", fg="green", err=use_stderr)
@@ -494,26 +521,37 @@ def update(ctx, opts, owner_repo_identifier, show_tokens, name, token):
     print_entitlements(opts=opts, data=[entitlement], show_list_info=False)
 
 
+def rotate_options(f):
+    """Add the arguments and options that `entitlements refresh` also has."""
+
+    @click.argument(
+        "owner_repo_identifier",
+        metavar="OWNER/REPO/IDENTIFIER",
+        callback=validate_owner_repo_identifier,
+    )
+    @click.option(
+        "-y",
+        "--yes",
+        default=False,
+        is_flag=True,
+        help="Assume yes as default answer to questions (this is dangerous!)",
+    )
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper
+
+
 @entitlement_token.verb("rotate")
-@common_entitlements_options
-@click.argument(
-    "owner_repo_identifier",
-    metavar="OWNER/REPO/IDENTIFIER",
-    callback=validate_owner_repo_identifier,
-)
-@click.option(
-    "-y",
-    "--yes",
-    default=False,
-    is_flag=True,
-    help="Assume yes as default answer to questions (this is dangerous!)",
-)
+@rotate_options
 @click.pass_context
-def rotate(ctx, opts, owner_repo_identifier, show_tokens, yes):
+def rotate(ctx, opts, **kwargs):
     """
     Refresh an entitlement in a repository.
 
-    Note that this changes the token associated with the entitlement.
+    Note that this changes the token associated with the entitlement. This is
+    the only time that the CLI shows the new token, so store it now.
 
     - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
       and the REPO name that has an entitlement identified by IDENTIFIER. All
@@ -525,6 +563,12 @@ def rotate(ctx, opts, owner_repo_identifier, show_tokens, yes):
 
       $ cloudsmith entitlement-token rotate your-org/your-repo/abcdef123456
     """
+    if rotate_token(ctx, opts, show_tokens=True, **kwargs):
+        _warn_shown_once()
+
+
+def rotate_token(ctx, opts, *, owner_repo_identifier, show_tokens, yes):
+    """Rotate an entitlement token. Return True if it was rotated."""
     owner, repo, identifier = owner_repo_identifier
 
     refresh_args = {
@@ -541,7 +585,7 @@ def rotate(ctx, opts, owner_repo_identifier, show_tokens, yes):
         )
     )
     if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
-        return
+        return False
 
     click.secho(
         "Refreshing {identifier} entitlement for the {repository} "
@@ -562,6 +606,7 @@ def rotate(ctx, opts, owner_repo_identifier, show_tokens, yes):
     click.secho("OK", fg="green", err=use_stderr)
 
     print_entitlements(opts=opts, data=[entitlement], show_list_info=False)
+    return True
 
 
 def _print_activity_table(opts, data):

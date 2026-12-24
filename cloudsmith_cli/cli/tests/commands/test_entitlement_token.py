@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from ....core.api.exceptions import ApiException
 from ... import feature_gate
 from ...commands.main import main
 
@@ -167,9 +168,7 @@ def test_old_delete_still_asks_yes_or_no(runner, api):
 
 
 def test_list_keeps_page_and_masks_tokens(runner, api):
-    result = invoke(
-        runner, "entitlement-token", "list", REPO, "--page", "2", "--show-tokens"
-    )
+    result = invoke(runner, "entitlement-token", "list", REPO, "--page", "2")
 
     assert result.exit_code == 0, result.output
     kwargs = api["list"].call_args.kwargs
@@ -181,13 +180,79 @@ def test_list_keeps_page_and_masks_tokens(runner, api):
 
 @pytest.mark.parametrize("args", [["list", REPO], ["update", TOKEN, "--name", "ci"]])
 @pytest.mark.parametrize("fmt", ["json", "pretty_json"])
-@pytest.mark.parametrize("flags", [[], ["--show-tokens"]])
-def test_existing_token_is_masked_in_json(runner, api, args, fmt, flags):
-    result = invoke(runner, "entitlement-token", *args, *flags, "-F", fmt)
+def test_existing_token_is_masked_in_json(runner, api, args, fmt):
+    result = invoke(runner, "entitlement-token", *args, "-F", fmt)
 
     assert result.exit_code == 0, result.output
     assert api[args[0]].call_args.kwargs["show_tokens"] is False
     assert json.loads(result.stdout)["data"] == [{**ENTITLEMENT, "token": "********"}]
+
+
+NEW_TOKEN = [["create", REPO, "--name", "ci"], ["rotate", TOKEN, "-y"]]
+SHOWN_ONCE = "Copy and store this token now. It will not be shown again."
+
+
+@pytest.mark.parametrize("args", NEW_TOKEN, ids=["create", "rotate"])
+@pytest.mark.parametrize("fmt", ["pretty", "json"])
+def test_new_token_is_shown_once_with_a_warning(runner, api, args, fmt):
+    result = invoke(runner, "entitlement-token", *args, "-F", fmt)
+
+    assert result.exit_code == 0, result.output
+    assert api[args[0]].call_args.kwargs["show_tokens"] is True
+    assert ENTITLEMENT["token"] in result.stdout
+    # On stderr, so a script that reads stdout gets only the data.
+    assert SHOWN_ONCE in result.stderr
+    if fmt == "json":
+        assert json.loads(result.stdout)["data"] == [ENTITLEMENT]
+
+
+@pytest.mark.parametrize("args", NEW_TOKEN, ids=["create", "rotate"])
+def test_no_warning_when_there_is_no_new_token(runner, api, args):
+    api[args[0]].side_effect = ApiException(status=403, detail="No")
+    result = invoke(runner, "entitlement-token", *args)
+
+    assert SHOWN_ONCE not in result.stderr
+
+
+def test_rotate_that_is_declined_shows_no_warning(runner, api):
+    result = runner.invoke(
+        main, ["entitlement-token", "rotate", TOKEN, *ARGS], input="n\n"
+    )
+
+    assert not called(api)
+    assert SHOWN_ONCE not in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["list", REPO], ["update", TOKEN, "--name", "x"], *NEW_TOKEN],
+    ids=["list", "update", "create", "rotate"],
+)
+def test_new_commands_have_no_show_tokens(runner, api, args):
+    result = invoke(runner, "entitlement-token", *args, "--show-tokens")
+
+    assert result.exit_code == 2
+    assert "No such option" in result.stderr
+    assert not called(api)
+
+
+@pytest.mark.parametrize(
+    "args, api_call",
+    [
+        (["create", REPO, "--name", "ci"], "create"),
+        (["refresh", TOKEN, "-y"], "rotate"),
+    ],
+    ids=["create", "refresh"],
+)
+@pytest.mark.parametrize("flags", [[], ["--show-tokens"]], ids=["hidden", "shown"])
+def test_old_paths_show_a_new_token_only_with_the_flag(
+    runner, api, args, api_call, flags
+):
+    result = invoke(runner, "entitlements", *args, *flags)
+
+    assert result.exit_code == 0, result.output
+    assert api[api_call].call_args.kwargs["show_tokens"] is bool(flags)
+    assert SHOWN_ONCE not in result.stderr
 
 
 @pytest.mark.parametrize(
