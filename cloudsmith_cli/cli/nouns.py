@@ -71,6 +71,11 @@ VERBS = frozenset(
     }
 )
 
+#: Ends the help of every noun, whose own shared options are hidden.
+SHARED_OPTIONS_NOTE = (
+    "Shared options, such as -k and -F, are listed in each command's help."
+)
+
 
 class NounGroup(command.AliasGroup):  # pylint: disable=too-many-ancestors
     """The group of verbs, and nested nouns, for one kind of resource."""
@@ -120,17 +125,29 @@ class NounGroup(command.AliasGroup):  # pylint: disable=too-many-ancestors
 
 
 def _add_noun(parent, name, *, help, aliases, verbs=None, verb_aliases=None):  # pylint: disable=redefined-builtin
-    def noun_():
+    @decorators.common_cli_config_options
+    @decorators.common_cli_output_options
+    @decorators.common_api_auth_options
+    # Only the verb looks up the credentials, so it happens once per run.
+    @decorators.initialise_api(defer_credentials=True)
+    @click.pass_context
+    def noun_(ctx, opts):  # pylint: disable=unused-argument
         pass
 
-    return parent.group(
+    group = parent.group(
         name=name,
         cls=NounGroup,
         aliases=list(aliases),
         help=help,
+        epilog=SHARED_OPTIONS_NOTE,
         lazy_commands=verbs,
         lazy_aliases=verb_aliases,
     )(noun_)
+    # Taken before the verb too (`package -k KEY list`), as the groups that
+    # nouns replace do, but left out of the noun's help to keep it short.
+    for param in group.params:
+        param.hidden = True
+    return group
 
 
 def noun(name, *, help, aliases=(), verbs=None, verb_aliases=None):  # pylint: disable=redefined-builtin

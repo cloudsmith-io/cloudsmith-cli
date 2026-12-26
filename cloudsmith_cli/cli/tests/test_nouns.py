@@ -1,8 +1,10 @@
 # Copyright 2026 Cloudsmith Ltd
 """Tests for declaring nouns and verbs."""
 
+import json
 import sys
 import types
+from unittest.mock import patch
 
 import click
 import pytest
@@ -167,3 +169,68 @@ def test_noun_imports_a_verbs_module_only_when_it_runs(monkeypatch, tmp_path):
 
 def test_verbs_are_lowercase_words():
     assert all(verb.isalpha() and verb.islower() for verb in nouns.VERBS)
+
+
+HOST = ["--api-host", "https://api.example.com"]
+
+
+def invoke_tag_list(*args, env=None):
+    """Run `package tag list` with the arguments given at each level."""
+    from cloudsmith_cli.cli.commands.main import main
+
+    with patch(
+        "cloudsmith_cli.cli.commands.package.tag.api_get_package_tags",
+        return_value=({"info": ["latest"]}, {}),
+    ):
+        return CliRunner().invoke(
+            main, list(args), env=env, catch_exceptions=False, standalone_mode=False
+        )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["package", "-k", "from-flag", "tag", "list", "a/b/c"],
+        ["package", "tag", "-k", "from-flag", "list", "a/b/c"],
+        ["package", "tag", "list", "a/b/c", "-k", "from-flag"],
+    ],
+    ids=["noun", "nested", "verb"],
+)
+def test_api_key_is_taken_at_every_level_and_resolved_once(args):
+    from cloudsmith_cli.core.credentials.chain import CredentialProviderChain
+
+    resolved = []
+    resolve = CredentialProviderChain.resolve
+
+    def record(self, context):
+        resolved.append(context.api_key_from_flag)
+        return resolve(self, context)
+
+    with patch.object(CredentialProviderChain, "resolve", record):
+        result = invoke_tag_list(*args, *HOST, env={"CLOUDSMITH_API_KEY": "from-env"})
+
+    assert result.exit_code == 0, result.output
+    assert resolved == ["from-flag"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["package", "-F", "json", "tag", "list", "a/b/c"],
+        ["package", "tag", "-F", "json", "list", "a/b/c"],
+    ],
+    ids=["noun", "nested"],
+)
+def test_output_format_of_a_noun_reaches_the_verb(args):
+    result = invoke_tag_list(*args, *HOST, "-k", "key")
+
+    assert result.exit_code == 0, result.output
+    assert "data" in json.loads(result.stdout)
+
+
+def test_noun_help_hides_the_shared_options_and_says_where_they_are():
+    result = invoke_tag_list("package", "tag", "--help")
+
+    assert "--api-key" not in result.stdout
+    assert nouns.SHARED_OPTIONS_NOTE in result.stdout
+    assert "--api-key" in invoke_tag_list("package", "tag", "list", "--help").stdout
