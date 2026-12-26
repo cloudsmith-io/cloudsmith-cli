@@ -16,7 +16,10 @@ from __future__ import annotations
 import os
 import shlex
 import sys
+from contextlib import ExitStack, contextmanager
+from itertools import pairwise
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def is_windows() -> bool:
@@ -88,7 +91,11 @@ def helper_command(helper: str) -> str:
 
 
 def _launcher_content(
-    target_cmd: str, *, windows: bool, env: dict[str, str] | None = None
+    target_cmd: str,
+    *,
+    windows: bool,
+    env: dict[str, str] | None = None,
+    unset: tuple[str, ...] = (),
 ) -> str:
     """Return the launcher script body for the platform.
 
@@ -100,7 +107,8 @@ def _launcher_content(
     """
     env = env or {}
     if windows:
-        settings = "".join(
+        settings = "".join(f'set "{name}="\r\n' for name in unset)
+        settings += "".join(
             f'set "{name}={batch_value(name, value)}"\r\n'
             for name, value in env.items()
         )
@@ -108,10 +116,53 @@ def _launcher_content(
             # Keep "!" literal and the settings local to the launcher.
             settings = f"setlocal DisableDelayedExpansion\r\n{settings}"
         return f"@echo off\r\n{settings}{target_cmd} %*\r\n"
-    settings = "".join(
+    settings = "".join(f"unset {name}\n" for name in unset)
+    settings += "".join(
         f"export {name}={shlex.quote(value)}\n" for name, value in env.items()
     )
     return f'#!/usr/bin/env sh\n{settings}exec {target_cmd} "$@"\n'
+
+
+def parse_launcher_env(content: str) -> dict[str, str]:
+    """Return the environment variables that a launcher body sets."""
+    if content.startswith("@echo off"):
+        settings = [
+            line[len('set "') : -1]
+            for line in content.splitlines()
+            if line.startswith('set "')
+        ]
+    else:
+        # A quoted value can hold a line break, so split the whole script.
+        words = shlex.split(content)
+        settings = [word for prev, word in pairwise(words) if prev == "export"]
+    env = {}
+    for setting in settings:
+        name, _, value = setting.partition("=")
+        env[name] = value
+    return env
+
+
+@contextmanager
+def stage_launcher(
+    bin_dir: Path, target_cmd: str, *, env: dict[str, str], unset: tuple[str, ...]
+):
+    """Write a complete sibling ready for atomic replacement in the bin directory.
+
+    On Windows the new file inherits the bin directory's access rules. Moving
+    a file out of a private temporary directory would retain its private ACL.
+    """
+    windows = is_windows()
+    content = _launcher_content(target_cmd, windows=windows, env=env, unset=unset)
+    with ExitStack() as cleanup:
+        with NamedTemporaryFile(
+            dir=bin_dir, mode="w", encoding="utf-8", newline="", delete=False
+        ) as stream:
+            staged = Path(stream.name)
+            cleanup.callback(staged.unlink, missing_ok=True)
+            stream.write(content)
+        if not windows:
+            staged.chmod(0o755)
+        yield staged
 
 
 def write_launcher(
@@ -121,6 +172,7 @@ def write_launcher(
     dry_run=False,
     windows_suffix=".cmd",
     env: dict[str, str] | None = None,
+    unset: tuple[str, ...] = (),
 ) -> Path:
     """Write a launcher script for *name* in *bin_dir* that execs *target_cmd*.
 
@@ -137,6 +189,8 @@ def write_launcher(
         The launcher file extension on Windows. NuGet discovers only ``.bat``.
     env:
         Environment variables that the launcher sets.
+    unset:
+        Inherited environment variables to clear before applying the settings.
 
     Returns
     -------
@@ -145,7 +199,7 @@ def write_launcher(
     """
     windows = is_windows()
     filename = launcher_filename(name, windows=windows, windows_suffix=windows_suffix)
-    content = _launcher_content(target_cmd, windows=windows, env=env)
+    content = _launcher_content(target_cmd, windows=windows, env=env, unset=unset)
     if dry_run:
         return bin_dir / filename
     bin_dir = Path(bin_dir)

@@ -16,6 +16,7 @@ from ...core.api.exceptions import ApiException
 from ...core.api.orgs import list_orgs
 from ...core.pagination import PageInfo
 from ...credential_helpers.domains import (
+    DomainRefreshError,
     DomainType,
     WorkspaceDomain,
     get_workspace_domains,
@@ -124,7 +125,7 @@ def _get_domains(opts, refresh: bool) -> list[WorkspaceDomain]:
             strict=True,
             configure_api=False,
         )
-    except ApiException as exc:
+    except (ApiException, DomainRefreshError) as exc:
         raise click.ClickException(
             f"Failed to fetch domains for {workspace!r}: {exc}"
         ) from exc

@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import click.testing
-import cloudsmith_api
 import jwt
 import pytest
 
@@ -565,8 +564,7 @@ def test_cli_looks_up_domains_with_the_proxy_and_tls_settings(runner, tmp_path):
     """A domain-cache miss reaches the API through the configured proxy."""
     seen = {}
 
-    def list_domains(workspace, credential=None):
-        config = cloudsmith_api.Configuration()
+    def list_domains(workspace, *, credential, config, require_strict):
         seen.update(proxy=config.proxy, verify_ssl=config.verify_ssl)
         record = {"domain_name": "nuget.acme.com", "domain_scope": "WORKSPACE"}
         return [{**record, "domain_type": "NATIVE_NUGET"}]

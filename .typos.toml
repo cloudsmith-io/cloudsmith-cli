@@ -3,6 +3,8 @@
 extend-ignore-re = ["phc_[A-Za-z0-9]+"]
 
 [default.extend-identifiers]
+# Windows security support provider DLL
+secur32 = "secur32"
 # Proper names - do not correct
 Mno-hime = "Mno-hime"
 

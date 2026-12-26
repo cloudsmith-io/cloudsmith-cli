@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import stat
 import time
 from unittest.mock import patch
 
@@ -27,6 +29,7 @@ from ....credential_helpers.docker.runtime import (
 )
 from ....credential_helpers.domains import (
     CACHE_FORMAT_VERSION,
+    DomainTLS,
     get_cache_path,
     get_format_domains,
     get_workspace_domains,
@@ -367,6 +370,23 @@ def test_get_workspace_domains_strict_raises_on_failure(
         assert result == []
 
 
+def test_domain_cache_versions_cannot_overwrite_each_other(tmp_path, monkeypatch):
+    """Writing an older format leaves a newer verified listing intact."""
+    from ....credential_helpers import domains
+
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(tmp_path))
+    current = get_cache_path("acme", API_HOST)
+    write_cache(current, "acme", [_server_domain("docker.acme.com", "NATIVE_DOCKER")])
+    with monkeypatch.context() as old:
+        old.setattr(domains, "CACHE_FORMAT_VERSION", CACHE_FORMAT_VERSION - 1)
+        previous = get_cache_path("acme", API_HOST)
+        assert current.parent != previous.parent
+        write_cache(previous, "acme", [])
+    cached = read_cache(current)
+    assert cached is not None
+    assert [domain.host for domain in cached] == ["docker.acme.com"]
+
+
 @httpretty.activate(allow_net_connect=False)
 def test_get_workspace_domains_caches_an_empty_listing(tmp_path, monkeypatch):
     """A Workspace with no domains answers 200 with an empty array.
@@ -429,6 +449,44 @@ def test_get_workspace_domains_bearer_credential_sends_authorization_header(
     headers = httpretty.last_request().headers
     assert headers.get("Authorization") == "Bearer jwt_token"
     assert headers.get("X-Api-Key") is None
+
+
+@pytest.mark.parametrize(
+    "host,verify,strict",
+    [
+        (API_HOST, False, True),
+        (API_HOST, True, False),
+        ("http://api.example.com", True, True),
+    ],
+)
+def test_domain_cache_requires_verified_transport(
+    tmp_path, monkeypatch, host, verify, strict
+):
+    """The preconfigured client used by domains list follows the same cache policy."""
+    monkeypatch.setattr(
+        "cloudsmith_cli.credential_helpers.domains.get_default_config_path",
+        lambda: str(tmp_path),
+    )
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: [_server_domain("docker.acme.com", "NATIVE_DOCKER")],
+    )
+    initialise_api(host=host, ssl_verify=verify, ssl_verify_strict=strict)
+    result = get_workspace_domains("acme", api_host=host, configure_api=False)
+    assert result[0].host == "docker.acme.com"
+    assert not get_cache_path("acme", host).exists()
+
+    # Even on a forced refresh, Docker must never issue an unverified request.
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unverified Docker domain request"),
+    )
+    assert (
+        get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=host, configure_api=False, refresh=True
+        )
+        == []
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -624,17 +682,21 @@ def test_is_cloudsmith_domain(
     )
 
     if cached_domains is not None:
-        write_cache(get_cache_path(org, API_HOST), org, cached_domains)
+        write_cache(
+            get_cache_path(
+                org, API_HOST, require_verified=backend_kind == BackendKind.DOCKER
+            ),
+            org,
+            cached_domains,
+        )
 
-    kwargs = {
-        "credential": CredentialResult(api_key="k_abc", source_name="test"),
-        "api_host": API_HOST,
-        "org": org,
-    }
-    if backend_kind is not None:
-        kwargs["backend_kind"] = backend_kind
-
-    result = is_cloudsmith_domain(host, **kwargs)
+    result = is_cloudsmith_domain(
+        host,
+        credential=CredentialResult(api_key="k_abc", source_name="test"),
+        api_host=API_HOST,
+        org=org,
+        backend_kind=backend_kind,
+    )
     assert result is expected
 
 
@@ -680,7 +742,7 @@ def test_get_credentials_refuses_npm_custom_domain(tmp_path, monkeypatch):
     monkeypatch.setenv("CLOUDSMITH_ORG", "acme")
 
     write_cache(
-        get_cache_path("acme", API_HOST),
+        get_cache_path("acme", API_HOST, require_verified=True),
         "acme",
         [_server_domain("npm.acme.com", "NATIVE_NPM")],
     )
@@ -691,3 +753,785 @@ def test_get_credentials_refuses_npm_custom_domain(tmp_path, monkeypatch):
     )
 
     assert result is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+def test_domain_cache_creates_private_directories(tmp_path, monkeypatch):
+    from ....credential_helpers import domains
+
+    config = tmp_path / "new" / "config"
+    monkeypatch.setattr(domains, "get_default_config_path", lambda: str(config))
+    old_mask = os.umask(0o002)
+    try:
+        path = get_cache_path("acme", API_HOST)
+        write_cache(path, "acme", [])
+    finally:
+        os.umask(old_mask)
+    assert read_cache(path) == []
+    for directory in path.parents:
+        if directory == tmp_path:
+            break
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+@pytest.mark.parametrize("level", ["config", "cache", "version", "host", "file"])
+def test_domain_cache_rejects_writable_paths(tmp_path, level):
+    path = get_cache_path("acme", API_HOST)
+    write_cache(path, "acme", [_server_domain("untrusted.example", "NATIVE_DOCKER")])
+    target = dict(zip(("host", "version", "cache", "config"), path.parents))
+    target["file"] = path
+    unsafe = target[level]
+    unsafe.chmod(unsafe.stat().st_mode | stat.S_IWGRP)
+    before = path.read_bytes()
+    assert read_cache(path) is None
+    assert not read_all_cached_domains(API_HOST)
+    write_cache(path, "acme", [])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix cache permissions")
+@pytest.mark.parametrize("directory", [True, False])
+def test_domain_cache_does_not_follow_symlinks(tmp_path, directory):
+    path = get_cache_path("acme", API_HOST)
+    write_cache(path, "acme", [_server_domain("untrusted.example", "NATIVE_DOCKER")])
+    target = path.parent if directory else path
+    moved = target.rename(tmp_path / "moved")
+    target.symlink_to(moved, target_is_directory=directory)
+    assert read_cache(path) is None
+    assert not read_all_cached_domains(API_HOST)
+    write_cache(path, "acme", [])
+    assert target.is_symlink()
+    assert "untrusted.example" in path.read_text()
+
+
+def test_docker_only_trusts_strict_domain_lookups(monkeypatch):
+    calls = []
+
+    def lookup(workspace, *, credential, config, require_strict=False):
+        calls.append(require_strict)
+        answer = [
+            _server_domain("strict.example", "NATIVE_DOCKER"),
+            _server_domain("npm.example", "NATIVE_NPM"),
+        ]
+        if not require_strict:
+            answer.append(_server_domain("ordinary.example", "NATIVE_DOCKER"))
+        return answer
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    assert get_format_domains("acme", BackendKind.NPM, api_host=API_HOST) == [
+        "npm.example"
+    ]
+    assert (
+        get_format_domains(
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            tls={"ssl_verify": False, "ssl_verify_strict": False},
+        )
+        == []
+    )
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "strict.example"
+    ]
+    assert get_format_domains(
+        "acme", BackendKind.NPM, api_host=API_HOST, refresh=True
+    ) == ["npm.example"]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "strict.example"
+    ]
+    assert calls == [False, True, False]
+    assert len(read_all_cached_domains(API_HOST)) == 3
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_newer_workspace_listing_can_revoke_but_cannot_grant_docker_access(
+    monkeypatch, removed
+):
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("old.example", "NATIVE_DOCKER")])
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    calls = []
+
+    def lookup(workspace, *, credential, config, require_strict):
+        calls.append(require_strict)
+        if require_strict:
+            return [_server_domain("verified.example", "NATIVE_DOCKER")]
+        if removed:
+            return []
+        return [_server_domain("old.example", "NATIVE_NPM")]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    get_workspace_domains("acme", api_host=API_HOST, refresh=True)
+    assert not get_format_domains(
+        "acme",
+        BackendKind.DOCKER,
+        api_host=API_HOST,
+        tls={"ssl_verify": False, "ssl_verify_strict": False},
+    )
+    assert calls == [False]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "verified.example"
+    ]
+    assert calls == [False, True]
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "verified.example"
+    ]
+    assert calls == [False, True]
+
+
+@pytest.mark.parametrize("mode", ["offline", "unavailable", "verified"])
+def test_docker_keeps_unchanged_verified_hosts_when_one_is_removed(monkeypatch, mode):
+    def listing(*hosts):
+        return [_server_domain(host, "NATIVE_DOCKER") for host in hosts]
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", listing("keep.example", "removed.example"))
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    write_cache(
+        get_cache_path("acme", API_HOST), "acme", listing("keep.example", "new.example")
+    )
+
+    def lookup(workspace, *, credential, config, require_strict):
+        assert require_strict and mode != "offline"
+        if mode == "unavailable":
+            raise ApiException(status=0)
+        return listing("keep.example", "new.example")
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    hosts = get_format_domains(
+        "acme",
+        BackendKind.DOCKER,
+        api_host=API_HOST,
+        strict=True,
+        tls={"ssl_verify": mode != "offline", "ssl_verify_strict": True},
+    )
+    assert hosts == (
+        ["keep.example", "new.example"] if mode == "verified" else ["keep.example"]
+    )
+
+
+def test_ordinary_refresh_cannot_restore_revoked_docker_access(monkeypatch):
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    revoked = _server_domain("revoked.example", "NATIVE_DOCKER")
+    write_cache(docker, "acme", [keep, revoked])
+    earlier = time.time() - 60
+    os.utime(docker, (earlier, earlier))
+    original_mtime = docker.stat().st_mtime_ns
+    original_time = json.loads(docker.read_text())["cached_at"]
+    # No Docker invocation between these two ordinary refreshes.
+    write_cache(ordinary, "acme", [keep])
+    write_cache(ordinary, "acme", [keep, revoked])
+    assert docker.stat().st_mtime_ns == original_mtime
+    assert json.loads(docker.read_text())["cached_at"] == original_time
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["keep.example"]
+
+    def refresh(workspace, *, credential, config, require_strict):
+        assert require_strict
+        return [keep, revoked]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", refresh)
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "keep.example",
+        "revoked.example",
+    ]
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["keep.example", "revoked.example"]
+
+
+@pytest.mark.parametrize("second_is_docker", [False, True])
+def test_superseded_domain_lookup_cannot_return_or_write_older_hosts(
+    monkeypatch, second_is_docker
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release, waiting, newer = (Event() for _ in range(4))
+
+    def lookup(workspace, *, credential, config, require_strict):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+            return [_server_domain("old.example", "NATIVE_DOCKER")]
+        newer.set()
+        return []
+
+    def refresh():
+        waiting.set()
+        return get_workspace_domains(
+            "acme", api_host=API_HOST, refresh=True, require_verified=second_is_docker
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(
+            get_format_domains,
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            refresh=True,
+        )
+        assert started.wait(5)
+        second = pool.submit(refresh)
+        try:
+            assert waiting.wait(5)
+            assert newer.wait(2)
+            assert second.result(timeout=2) == []
+        finally:
+            release.set()
+        assert first.result() == []
+    assert not read_cache(get_cache_path("acme", API_HOST, require_verified=True))
+
+
+def test_strict_docker_refresh_also_updates_ordinary_domains(monkeypatch):
+    old = _server_domain("old.example", "NATIVE_NPM")
+    write_cache(get_cache_path("acme", API_HOST), "acme", [old])
+    calls = []
+
+    def lookup(workspace, *, credential, config, require_strict):
+        calls.append(require_strict)
+        return [_server_domain("new.example", "NATIVE_NPM")]
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    assert (
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True)
+        == []
+    )
+    assert get_format_domains("acme", BackendKind.NPM, api_host=API_HOST) == [
+        "new.example"
+    ]
+    assert [d.host for d in get_workspace_domains("acme", api_host=API_HOST)] == [
+        "new.example"
+    ]
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("strict_lookup", [False, True])
+@pytest.mark.parametrize("can_remove", [False, True])
+def test_refresh_invalidates_unwritable_cache(
+    monkeypatch, caplog, strict_lookup, can_remove
+):
+    from pathlib import Path
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("old.example", "NATIVE_DOCKER")])
+    write = domains.atomic_write_json
+    unlink = Path.unlink
+
+    def fail_docker_write(path, data, **kwargs):
+        if path == docker:
+            raise OSError("disk full")
+        write(path, data, **kwargs)
+
+    def remove(path, **kwargs):
+        if path == docker and not can_remove:
+            raise PermissionError("read only")
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(domains, "atomic_write_json", fail_docker_write)
+    monkeypatch.setattr(Path, "unlink", remove)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains", lambda *a, **k: []
+    )
+    assert (
+        get_workspace_domains(
+            "acme", api_host=API_HOST, refresh=True, require_verified=strict_lookup
+        )
+        == []
+    )
+    assert docker.exists() is not can_remove
+    assert ("may still authorize removed registries" in caplog.text) is not can_remove
+    assert read_cache(get_cache_path("acme", API_HOST)) == []
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
+    assert not get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    # An ordinary listing cannot undo the recorded revocation.
+    old = [_server_domain("old.example", "NATIVE_DOCKER")]
+    write_cache(get_cache_path("acme", API_HOST), "acme", old)
+    assert not get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    monkeypatch.setattr(domains, "atomic_write_json", write)
+    write_cache(docker, "acme", old)
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["old.example"]
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize(
+    "first,second", [("a.b", "a_b"), ("Acme", "acme"), ("a/b", "a:b")]
+)
+def test_domain_cache_and_lock_use_exact_workspace_name(first, second):
+    ordinary = get_cache_path(first, API_HOST)
+    docker = get_cache_path(first, API_HOST, require_verified=True)
+    other = get_cache_path(second, API_HOST)
+    other_docker = get_cache_path(second, API_HOST, require_verified=True)
+    write_cache(docker, first, [_server_domain("private.example", "NATIVE_DOCKER")])
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
+    assert not get_format_domains(
+        second, BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    )
+    assert read_cache(other) is None
+    write_cache(other, second, [])
+    assert get_format_domains(
+        first, BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+    ) == ["private.example"]
+    assert ordinary.name != other.name and docker.name != other_docker.name
+    assert {path.stem for path in ordinary.parent.glob("*.lock")} == {
+        ordinary.stem,
+        other.stem,
+    }
+    assert docker.name == f"{ordinary.stem}.docker.json"
+
+
+@pytest.mark.parametrize("configure", [True, False])
+@httpretty.activate(allow_net_connect=False)
+def test_domain_request_uses_the_config_that_selected_its_cache(monkeypatch, configure):
+    from ....core.api import workspaces
+
+    other = "https://other.example.com"
+    initialise_api(host=API_HOST)
+    original = workspaces.list_domains
+
+    def changed_defaults(*args, **kwargs):
+        # Another command configures the SDK before the domain request starts.
+        initialise_api(host=other, ssl_verify=False)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workspaces, "list_domains", changed_defaults)
+    for host in (API_HOST, other):
+        httpretty.register_uri(
+            httpretty.GET, f"{host}/v2/workspaces/acme/domains/", body='{"results": []}'
+        )
+    get_workspace_domains(
+        "acme",
+        api_host=API_HOST,
+        credential=CredentialResult(api_key="dummy", source_name="test"),
+        require_verified=True,
+        configure_api=configure,
+        strict=True,
+    )
+    assert httpretty.last_request().headers["Host"] == "api.cloudsmith.io"
+    assert read_cache(get_cache_path("acme", API_HOST, require_verified=True)) == []
+    assert read_cache(get_cache_path("acme", other, require_verified=True)) is None
+
+
+def test_cached_docker_lookup_does_not_wait_for_refresh(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release = Event(), Event()
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("cached.example", "NATIVE_DOCKER")])
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", slow)
+    with ThreadPoolExecutor(2) as pool:
+        refresh = pool.submit(
+            get_format_domains,
+            "acme",
+            BackendKind.DOCKER,
+            api_host=API_HOST,
+            refresh=True,
+        )
+        try:
+            assert started.wait(2)
+            pull = pool.submit(
+                get_format_domains, "acme", BackendKind.DOCKER, api_host=API_HOST
+            )
+            assert pull.result(timeout=2) == ["cached.example"]
+        finally:
+            release.set()
+        assert refresh.result() == []
+    assert read_cache(docker) == []
+
+
+def test_concurrent_docker_requests_share_a_cold_lookup(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release, duplicate, waiting = (Event() for _ in range(4))
+
+    def lookup(*args, **kwargs):
+        if started.is_set():
+            duplicate.set()
+        started.set()
+        assert release.wait(5)
+        return [_server_domain("cached.example", "NATIVE_DOCKER")]
+
+    def pull():
+        if started.is_set():
+            waiting.set()
+        return get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST)
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(pull)
+        assert started.wait(2)
+        second = pool.submit(pull)
+        try:
+            assert waiting.wait(2)
+            assert not duplicate.wait(0.25)
+        finally:
+            release.set()
+        assert first.result() == second.result() == ["cached.example"]
+    assert not duplicate.is_set()
+
+
+@pytest.mark.parametrize("require_verified", [True, False])
+@pytest.mark.parametrize("bad_page", [1, 2])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{}",
+        "[]",
+        '{"results": null}',
+        '{"results": {}}',
+        '{"results": [null]}',
+        '{"results": [{"domain_type":"NATIVE_DOCKER","domain_scope":"GLOBAL"}]}',
+        '{"results": [{"domain_name":"registry.example","domain_type":"   ","domain_scope":"GLOBAL"}]}',
+        '{"results": [{"domain_name":"registry.example","domain_type":"NATIVE_DOCKER","domain_scope":1}]}',
+        "invalid",
+    ],
+)
+@httpretty.activate(allow_net_connect=False)
+def test_incomplete_listing_preserves_both_caches(require_verified, bad_page, body):
+    """A malformed response on any page cannot revoke an existing registry."""
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    write_cache(docker, "acme", [_server_domain("existing.example", "NATIVE_DOCKER")])
+    before = {p: p.read_bytes() for p in (docker, get_cache_path("acme", API_HOST))}
+    url = f"{API_HOST}/v2/workspaces/acme/domains/"
+
+    def respond(request, uri, headers):
+        if bad_page == 2 and "page=2" not in uri:
+            headers["Link"] = f'<{url}?page=2>; rel="next"'
+            return (
+                200,
+                headers,
+                json.dumps(
+                    {"results": [_server_domain("new.example", "NATIVE_DOCKER")]}
+                ),
+            )
+        return 200, headers, body
+
+    httpretty.register_uri(httpretty.GET, url, body=respond)
+    with pytest.raises(ApiException, match="domain listing"):
+        get_workspace_domains(
+            "acme",
+            api_host=API_HOST,
+            refresh=True,
+            strict=True,
+            require_verified=require_verified,
+        )
+    assert len(httpretty.latest_requests()) == bad_page
+    assert {p: p.read_bytes() for p in before} == before
+
+
+@pytest.mark.parametrize(
+    "loss", ["deleted", "corrupt", "missing_revocations", "unreadable_docker"]
+)
+def test_ordinary_refresh_cannot_repair_lost_docker_revocations(monkeypatch, loss):
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    records = [
+        _server_domain(host, "NATIVE_DOCKER")
+        for host in ("keep.example", "revoked.example")
+    ]
+    write_cache(docker, "acme", records)
+    # Simulate the case where a revocation was only persisted in the companion.
+    replace = domains._replace_or_invalidate
+
+    def write_ordinary(path, data, **kwargs):
+        return path != docker and replace(path, data, **kwargs)
+
+    relaxed = DomainTLS(ssl_verify=False, ssl_verify_strict=False)
+
+    def cached():
+        return get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=API_HOST, tls=relaxed
+        )
+
+    with monkeypatch.context() as patch_cache:
+        patch_cache.setattr(domains, "_replace_or_invalidate", write_ordinary)
+        write_cache(ordinary, "acme", records[:1])
+        assert cached() == ["keep.example"]
+        if loss == "deleted":
+            ordinary.unlink()
+        elif loss == "corrupt":
+            ordinary.write_bytes(b"{")
+        elif loss == "missing_revocations":
+            data = json.loads(ordinary.read_text())
+            del data["revoked_hosts"]
+            ordinary.write_text(json.dumps(data))
+        else:
+            read = domains._read_cache_data
+            patch_cache.setattr(
+                domains,
+                "_read_cache_data",
+                lambda path: None if path == docker else read(path),
+            )
+        write_cache(ordinary, "acme", records)
+    assert cached() == []
+    write_cache(ordinary, "acme", records)
+    assert cached() == []
+    write_cache(docker, "acme", records)
+    assert cached() == ["keep.example", "revoked.example"]
+
+
+@pytest.mark.parametrize("prior", ["cold", "warm", "revoked"])
+def test_failed_reservation_only_allows_verified_survivors(monkeypatch, prior):
+    from ....credential_helpers import domains
+
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    if prior != "cold":
+        write_cache(
+            get_cache_path("acme", API_HOST, require_verified=True),
+            "acme",
+            [keep, _server_domain("removed.example", "NATIVE_DOCKER")],
+        )
+    if prior == "revoked":
+        write_cache(get_cache_path("acme", API_HOST), "acme", [keep])
+
+    monkeypatch.setattr(domains, "_begin_lookup", lambda path: None)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unreserved request"),
+    )
+    expected = {
+        "cold": [],
+        "warm": ["keep.example", "removed.example"],
+        "revoked": ["keep.example"],
+    }
+    assert (
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST)
+        == expected[prior]
+    )
+
+
+def test_ordinary_lookup_uses_valid_cache_on_read_only_mount():
+    write_cache(
+        get_cache_path("acme", API_HOST),
+        "acme",
+        [_server_domain("npm.example", "NATIVE_NPM")],
+    )
+    with (
+        patch("filelock.FileLock.acquire", side_effect=PermissionError("read-only")),
+        patch("cloudsmith_cli.core.api.workspaces.list_domains") as lookup,
+    ):
+        hosts = get_format_domains("acme", BackendKind.NPM, api_host=API_HOST)
+    lookup.assert_not_called()
+    assert hosts == ["npm.example"]
+
+
+@pytest.mark.parametrize(
+    "state", ["warm", "revoked", "expired", "restored", "missing", "refresh"]
+)
+def test_docker_read_only_cache_validates_both_files(monkeypatch, state):
+    import filelock
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    write_cache(
+        docker, "acme", [keep, _server_domain("removed.example", "NATIVE_DOCKER")]
+    )
+    if state == "revoked":
+        write_cache(ordinary, "acme", [keep])
+    elif state == "expired":
+        os.utime(docker, (0, 0))
+    elif state == "restored":
+        # Restoring a backup gives an old verified snapshot a fresh mtime.
+        data = json.loads(docker.read_text())
+        data["cached_at"] = time.time() - domains.CACHE_TTL_SECONDS
+        docker.write_text(json.dumps(data))
+    elif state == "missing":
+        ordinary.unlink()
+
+    def read_only(*args, **kwargs):
+        raise PermissionError("read-only cache")
+
+    monkeypatch.setattr(filelock.FileLock, "acquire", read_only)
+    monkeypatch.setattr(
+        "cloudsmith_cli.core.api.workspaces.list_domains",
+        lambda *args, **kwargs: pytest.fail("unreserved request"),
+    )
+    if state == "refresh":
+        with pytest.raises(domains.DomainRefreshError):
+            get_format_domains(
+                "acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True, strict=True
+            )
+        return
+    expected = {
+        "warm": ["keep.example", "removed.example"],
+        "revoked": ["keep.example"],
+    }
+    assert get_format_domains(
+        "acme", BackendKind.DOCKER, api_host=API_HOST
+    ) == expected.get(state, [])
+
+
+def test_docker_read_only_cache_rechecks_concurrent_revocation(monkeypatch):
+    import filelock
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    ordinary = get_cache_path("acme", API_HOST)
+    keep = _server_domain("keep.example", "NATIVE_DOCKER")
+    write_cache(
+        docker, "acme", [keep, _server_domain("removed.example", "NATIVE_DOCKER")]
+    )
+    read = domains._read_cache_data
+    revoked = False
+
+    def read_only(*args, **kwargs):
+        raise PermissionError("read-only mount")
+
+    def read_then_revoke(path):
+        nonlocal revoked
+        data = read(path)
+        if path == ordinary and not revoked:
+            revoked = True
+            # A writer on a different mount records a revocation while the
+            # read-only client is still processing the old companion.
+            assert data is not None
+            data_new = dict(data, revoked_hosts=["removed.example"])
+            domains.atomic_write_json(path, data_new)
+        return data
+
+    monkeypatch.setattr(filelock.FileLock, "acquire", read_only)
+    monkeypatch.setattr(domains, "_read_cache_data", read_then_revoke)
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "keep.example"
+    ]
+    assert revoked
+
+
+@pytest.mark.parametrize("newer", ["api_error", "no_write", "invalidated", "pending"])
+def test_only_published_or_invalidated_results_supersede_a_docker_refresh(
+    monkeypatch, newer
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from ....credential_helpers import domains
+
+    docker = get_cache_path("acme", API_HOST, require_verified=True)
+    old = _server_domain("removed.example", "NATIVE_DOCKER")
+    new = _server_domain("new.example", "NATIVE_DOCKER")
+    write_cache(docker, "acme", [old])
+    started, second, release, finish = (Event() for _ in range(4))
+
+    def lookup(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+            return []
+        second.set()
+        if newer == "pending":
+            assert finish.wait(5)
+        if newer == "api_error":
+            raise ApiException(status=503)
+        return [new]
+
+    def refresh():
+        return get_format_domains(
+            "acme", BackendKind.DOCKER, api_host=API_HOST, refresh=True, strict=True
+        )
+
+    monkeypatch.setattr("cloudsmith_cli.core.api.workspaces.list_domains", lookup)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(refresh)
+        try:
+            assert started.wait(2)
+            with monkeypatch.context() as later:
+                if newer == "no_write":
+                    later.setattr(domains, "_write_cache", lambda *args: False)
+                elif newer == "invalidated":
+                    write = domains.atomic_write_json
+
+                    def fail_cache(path, data, **kwargs):
+                        if path.suffix == ".json":
+                            raise OSError("disk full")
+                        write(path, data, **kwargs)
+
+                    later.setattr(domains, "atomic_write_json", fail_cache)
+                other = pool.submit(refresh)
+                assert second.wait(2)
+                if newer != "pending":
+                    error = (
+                        ApiException
+                        if newer == "api_error"
+                        else domains.DomainRefreshError
+                    )
+                    with pytest.raises(error):
+                        other.result(timeout=2)
+            release.set()
+            if newer == "invalidated":
+                with pytest.raises(domains.DomainRefreshError, match="superseded"):
+                    first.result(timeout=2)
+                assert read_cache(docker) is None
+            else:
+                assert first.result(timeout=2) == []
+                assert read_cache(docker) == []
+            if newer == "pending":
+                finish.set()
+                assert other.result(timeout=2) == ["new.example"]
+                cached = read_cache(docker)
+                assert cached is not None
+                assert [entry.host for entry in cached] == ["new.example"]
+        finally:
+            release.set()
+            finish.set()
+
+
+@pytest.mark.parametrize("cycle", ["self", "previous", "fragment"])
+@httpretty.activate(allow_net_connect=False)
+def test_domain_pagination_cycle_releases_cold_lock_without_publishing(cycle):
+    url = f"{API_HOST}/v2/workspaces/acme/domains/"
+    page = f"{url}?page=2"
+    partial = _server_domain("partial.example", "NATIVE_DOCKER")
+    calls = []
+
+    def respond(request, uri, headers):
+        calls.append(uri)
+        if len(calls) > 2:
+            return (
+                200,
+                headers,
+                json.dumps(
+                    {"results": [_server_domain("retry.example", "NATIVE_DOCKER")]}
+                ),
+            )
+        link = page
+        if len(calls) == 2:
+            link = {"self": page, "previous": url, "fragment": page + "#part"}[cycle]
+        headers["Link"] = f'<{link}>; rel="next"'
+        return 200, headers, json.dumps({"results": [partial]})
+
+    httpretty.register_uri(httpretty.GET, url, body=respond)
+    with pytest.raises(ApiException, match="repeated domain pagination"):
+        get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST, strict=True)
+    assert len(calls) == 2
+    assert not get_cache_path("acme", API_HOST, require_verified=True).exists()
+    assert not get_cache_path("acme", API_HOST).exists()
+    assert get_format_domains("acme", BackendKind.DOCKER, api_host=API_HOST) == [
+        "retry.example"
+    ]
+    assert len(calls) == 3

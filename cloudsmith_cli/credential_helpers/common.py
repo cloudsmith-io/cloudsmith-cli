@@ -8,7 +8,7 @@ Provides domain checking used by all credential helpers.
 import logging
 from pathlib import Path
 
-from .domains import get_format_domains, get_workspace_domains
+from .domains import DomainTLS, get_format_domains, get_workspace_domains
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,14 @@ def is_standard_cloudsmith_domain(url):
 
 
 def is_cloudsmith_domain(
-    url, credential=None, api_host=None, backend_kind=None, org=None, configure_api=True
+    url,
+    credential=None,
+    api_host=None,
+    backend_kind=None,
+    org=None,
+    configure_api=True,
+    *,
+    tls: DomainTLS | None = None,
 ):
     """
     Check if a URL points to a Cloudsmith service.
@@ -104,6 +111,7 @@ def is_cloudsmith_domain(
         url: URL or hostname to check
         credential: Resolved CredentialResult for authenticating custom domain lookups
         api_host: Cloudsmith API host URL
+        tls: Resolved verification settings for custom domain lookups
         backend_kind: If given, custom domains only match when their backend_kind
             equals it (standard *.cloudsmith.io domains always match regardless).
             When None (default), any enabled+validated custom domain matches.
@@ -140,6 +148,7 @@ def is_cloudsmith_domain(
                 credential=credential,
                 api_host=api_host,
                 configure_api=configure_api,
+                tls=tls,
             )
         }
     else:
@@ -150,6 +159,7 @@ def is_cloudsmith_domain(
                 credential=credential,
                 api_host=api_host,
                 configure_api=configure_api,
+                tls=tls,
             )
         }
     return hostname in hosts

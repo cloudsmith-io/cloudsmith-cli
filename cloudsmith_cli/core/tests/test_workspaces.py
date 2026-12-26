@@ -2,10 +2,12 @@
 """Tests for the v2 Workspace API client."""
 
 import json
+import ssl
 
 import httpretty
 import httpretty.core
 import pytest
+import requests
 
 from .. import keyring
 from ..api import workspaces
@@ -107,3 +109,76 @@ def test_list_domains_does_not_send_credentials_to_another_origin():
         workspaces.list_domains("acme", credential=CREDENTIAL)
 
     assert len(httpretty.latest_requests()) == 1
+
+
+@pytest.mark.parametrize("redirect_page", [1, 2])
+@httpretty.activate(allow_net_connect=False)
+def test_list_domains_rejects_redirects_on_every_page(redirect_page):
+    """No page may redirect domain discovery to an unverified endpoint."""
+
+    def _respond(request, uri, headers):
+        if redirect_page == 2 and "page=2" not in uri:
+            headers["Link"] = f'<{DOMAINS_URL}?page=2>; rel="next"'
+            return 200, headers, json.dumps({"results": [_domain("dl.example.com")]})
+        headers["Location"] = "http://api.example.com/unverified/"
+        return 302, headers, ""
+
+    httpretty.register_uri(httpretty.GET, DOMAINS_URL, body=_respond)
+    with pytest.raises(ApiException):
+        workspaces.list_domains("acme", credential=CREDENTIAL)
+
+    assert len(httpretty.latest_requests()) == redirect_page
+
+
+@pytest.mark.parametrize(
+    "strict,require_strict", [(True, True), (True, False), (False, False)]
+)
+@httpretty.activate(allow_net_connect=False)
+def test_domain_tls_does_not_depend_on_python_defaults(
+    monkeypatch, strict, require_strict
+):
+    """Only strict lookups can populate the cache used for Docker credentials."""
+    initialise_api(host=API_HOST, ssl_verify_strict=strict)
+    client = workspaces.v2.get_client(CREDENTIAL)
+    monkeypatch.setattr(
+        workspaces.v2, "get_client", lambda credential, **kwargs: client
+    )
+    httpretty.register_uri(httpretty.GET, DOMAINS_URL, body='{"results": []}')
+
+    workspaces.list_domains(
+        "acme", credential=CREDENTIAL, require_strict=require_strict
+    )
+
+    adapter = client.rest_client.session.get_adapter(DOMAINS_URL)
+    request = requests.Request("GET", DOMAINS_URL).prepare()
+    _, kwargs = adapter.build_connection_pool_key_attributes(request, verify=True)
+    if strict and not require_strict:
+        # Ordinary CLI calls retain the TLS defaults of the installed Python.
+        assert "ssl_context" not in kwargs
+        return
+    context = kwargs["ssl_context"]
+    assert bool(context.verify_flags & ssl.VERIFY_X509_STRICT) is strict
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+
+
+def test_domain_request_rejects_unexpected_unverified_session(monkeypatch):
+    client = workspaces.v2.get_client(CREDENTIAL)
+    client.rest_client.session.verify = False
+    monkeypatch.setattr(workspaces.v2, "get_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        workspaces.v2,
+        "request",
+        lambda *args, **kwargs: pytest.fail("unverified request"),
+    )
+    with pytest.raises(ApiException):
+        workspaces.list_domains("acme", credential=CREDENTIAL, require_strict=True)
+
+
+@httpretty.activate(allow_net_connect=False)
+def test_domain_listing_allows_unknown_type_and_scope():
+    future = _domain("new.example", "FUTURE_TYPE", "FUTURE_SCOPE")
+    httpretty.register_uri(
+        httpretty.GET, DOMAINS_URL, body=json.dumps({"results": [future]})
+    )
+    assert workspaces.list_domains("acme", credential=CREDENTIAL) == [future]
