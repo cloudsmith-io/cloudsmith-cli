@@ -463,6 +463,23 @@ def _api_key_from_source(ctx, source):
     return None
 
 
+def severe_confirmation_options(allow_flag, *, help):  # pylint: disable=redefined-builtin
+    """Add the options of a command that can't be undone.
+
+    The command takes `allowed` and `yes`, and passes them to
+    `utils.confirm_severe_operation`. `-y/--yes` is hidden, because it only
+    warns that it doesn't confirm this command.
+    """
+
+    def decorator(f):
+        f = click.option("-y", "--yes", is_flag=True, default=False, hidden=True)(f)
+        return click.option(
+            allow_flag, "allowed", is_flag=True, default=False, help=help
+        )(f)
+
+    return decorator
+
+
 def common_api_auth_options(f):
     """Add common API authentication options to commands."""
 

@@ -212,9 +212,9 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 | `metadata add`, `list`, `update`, `remove` | `package metadata add`, `list`, `update`, `remove` | |
 | `tags list`, `add`, `remove`, `replace` | `package tag list`, `add`, `remove`, `update` | |
 | `tags clear` | `package tag remove --all` | |
-| `entitlements list`, `list entitlements` | `entitlement-token list` | `--show-tokens` no longer shows tokens in full here (Principle 9) |
+| `entitlements list`, `list entitlements` | `entitlement-token list` | No `--show-tokens`: it always masks tokens (Principle 9) |
 | `entitlements create`, `update`, `delete` | `entitlement-token create`, `update`, `delete` | |
-| `entitlements refresh` | `entitlement-token rotate` | |
+| `entitlements refresh` | `entitlement-token rotate` | No `--show-tokens`: `create` and `rotate` always show the new token, once (Principle 9) |
 | `entitlements restrict` | `entitlement-token update` | Planned: `update` doesn't take the restriction options yet, so keep using `entitlements restrict` until it does. Both send the same API request with different fields |
 | `entitlements sync` | `entitlement-token replace <target> --from <repository>` | Severe tier: type the target or pass `--allow-entitlement-token-deletion`. Doesn't print the tokens |
 | `metrics entitlements` | `entitlement-token metric list` | |
@@ -241,8 +241,9 @@ A noun with many verbs can be a package, as `commands/package/` is: `noun.py` de
    )
    ```
 
-   The old path then runs the new command with the same options, and warns once on stderr (not with JSON output or `CLOUDSMITH_SUPPRESS_DEPRECATIONS`). It's left out of help and shell completion, prefixes of its name keep working, and usage telemetry records the old path as the command. Its `--help` starts with a line that says it's deprecated and what to use instead, followed by the new command's help. An old command that's the new one with an option set (`tags clear` is `package tag remove --all`) passes `preset`, and its own `help`, because the new command's help describes options the old path doesn't take. When the new command leaves out options that did nothing on the old one (the page options of `quarantine add`), pass their decorators as `options`: the old path still takes and checks them until it's removed, and drops their values. A `gate(until=...)` from `feature_gate` removes it in the release that `deprecation.REMOVAL_VERSION` names. Pass the old command's aliases (`pkgs` of `list packages`) as `aliases`, so they stay aliases of it: usage telemetry then records `ls pkgs` as `list packages`, as it did before the move. A deprecated top-level command keeps its entry in `registry.LAZY_COMMANDS`.
-4. Update `tree.yaml` (set the node's `status` to `exists`) and regenerate `tree.txt` and `current.txt`.
+   The old path then runs the new command with the same options, and warns once on stderr (not with JSON output or `CLOUDSMITH_SUPPRESS_DEPRECATIONS`). It's left out of help and shell completion, prefixes of its name keep working, and usage telemetry records the old path as the command. Its `--help` starts with a line that says it's deprecated and what to use instead, followed by the new command's help. An old command that's the new one with an option set (`tags clear` is `package tag remove --all`) passes `preset`, and its own `help`, because the new command's help describes options the old path doesn't take. When the new command leaves out options that did nothing on the old one (the page options of `quarantine add`), pass their decorators as `options`: the old path still takes and checks them until it's removed, and drops their values. When its arguments or prompts differ from the new command's (`entitlements delete` still takes `-y`), pass its own function as `function`. A `gate(until=...)` from `feature_gate` removes it in the release that `deprecation.REMOVAL_VERSION` names. Pass the old command's aliases (`pkgs` of `list packages`) as `aliases`, so they stay aliases of it: usage telemetry then records `ls pkgs` as `list packages`, as it did before the move. A deprecated top-level command keeps its entry in `registry.LAZY_COMMANDS`.
+4. If the command can't be undone, add `decorators.severe_confirmation_options` and call `utils.confirm_severe_operation` (`entitlement-token delete` is the example). The user types a word or the target to confirm, and a script passes an `--allow-<resource>-<action>` flag. `-y` doesn't confirm it.
+5. Update `tree.yaml` (set the node's `status` to `exists`) and regenerate `tree.txt` and `current.txt`.
 
 `test_deprecated_commands.py` checks that each deprecated alias runs the command at its `use` path.
 

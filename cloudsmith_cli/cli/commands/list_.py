@@ -5,6 +5,7 @@ import click
 from .. import command, decorators, nouns, validators
 from .distribution import list_distributions
 from .entitlement_token import list_entitlement_tokens
+from .entitlements import old_list as old_list_entitlements
 from .main import main
 from .package.dependency import list_dependencies
 from .package.list_ import list_packages
@@ -77,6 +78,7 @@ nouns.deprecated_alias(
     use="entitlement-token list",
     since="1.33.0",
     aliases=["ents"],
+    function=old_list_entitlements,
 )
 nouns.deprecated_alias(
     list_,

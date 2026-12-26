@@ -190,16 +190,37 @@ class DeprecatedCommand(TrackedCommand):
     took and the new one leaves out because they did nothing. This path takes
     and checks them as before, then drops their values, so removing them
     doesn't break scripts before `REMOVAL_GATE`.
+    `function` is the old command's own function, with its option decorators,
+    for a path whose arguments or prompts differ from the replacement's. The
+    path then runs that function, and shows its help, instead.
     """
 
     def __init__(
-        self, name, replacement, *, use, since, preset=None, options=(), help=None
+        self,
+        name,
+        replacement,
+        *,
+        use,
+        since,
+        preset=None,
+        options=(),
+        help=None,
+        function=None,
     ):  # pylint: disable=redefined-builtin
+        if function and (preset or options or help):
+            raise ValueError(
+                f"`{name}` has its own function, so it can't take `preset`, "
+                "`options` or `help`"
+            )
         self.preset = dict(preset or {})
         unknown = set(self.preset) - {p.name for p in replacement.params}
         if unknown:
             raise ValueError(f"`{use}` has no parameters {sorted(unknown)}")
         callback, dropped = _dropping(replacement.callback, options)
+        params = [p for p in replacement.params if p.name not in self.preset] + dropped
+        if function:
+            callback, help = function, function.__doc__
+            params = list(reversed(function.__click_params__))
         clash = {p.name for p in dropped} & {p.name for p in replacement.params}
         if clash:
             raise ValueError(f"`{use}` already has parameters {sorted(clash)}")
@@ -221,8 +242,7 @@ class DeprecatedCommand(TrackedCommand):
             name,
             context_settings=replacement.context_settings,
             callback=callback,
-            params=[p for p in replacement.params if p.name not in self.preset]
-            + dropped,
+            params=params,
             help=f"{notice}\n\n{body}" if body else notice,
             epilog=None if help else replacement.epilog,
             short_help=replacement.short_help,
@@ -304,12 +324,13 @@ def deprecated_alias(
     preset=None,
     options=(),
     help=None,  # pylint: disable=redefined-builtin
+    function=None,
 ):
     """Keep `name` in `group` as a deprecated path that runs `replacement`.
 
     Call it where the old command was registered, in place of the command
     that moved. The alias goes away in the `REMOVAL_GATE` release. See
-    `DeprecatedCommand` for `preset`, `options` and `help`.
+    `DeprecatedCommand` for `preset`, `options`, `help` and `function`.
 
     `aliases` are the old command's aliases (`ls` for `list`). They stay
     aliases of `name`, as they were, so usage telemetry records `ents ls` as
@@ -324,6 +345,7 @@ def deprecated_alias(
             preset=preset,
             options=options,
             help=help,
+            function=function,
         )
     )
     group.add_command(alias)

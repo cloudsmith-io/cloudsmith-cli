@@ -12,14 +12,22 @@ from .. import command, decorators, nouns, utils, validators
 from ..exceptions import handle_api_exceptions
 from ..utils import maybe_spinner
 from .entitlement_token import (
-    common_entitlements_options,
     create,
+    create_options,
+    create_token,
     delete,
+    delete_entitlement_token,
     list_entitlement_tokens,
+    list_options,
+    list_tokens,
     print_entitlements,
     print_entitlements_with_restrictions,
     rotate,
+    rotate_options,
+    rotate_token,
     update,
+    update_options,
+    update_token,
     validate_owner_repo_identifier,
 )
 from .main import main
@@ -49,23 +57,185 @@ LIST, CREATE, UPDATE, DELETE, ROTATE = (
     "entitlement-token delete",
     "entitlement-token rotate",
 )
+
+
+def show_tokens_option(f):
+    """Add `--show-tokens`, which the `entitlement-token` commands don't have.
+
+    They always mask an existing token, and always show a new one.
+    """
+    return click.option(
+        "--show-tokens",
+        default=False,
+        is_flag=True,
+        help="Show entitlement token string contents in output.",
+    )(f)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_cli_list_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@show_tokens_option
+@list_options
+@click.pass_context
+def old_list(ctx, opts, **kwargs):
+    """
+    List entitlements for a repository.
+
+    - OWNER/REPO: Specify the OWNER namespace (i.e. user or org), and the REPO
+      name of the repository. All separated by a slash.
+
+        Example: 'your-org/your-repo'
+    """
+    list_tokens(ctx, opts, **kwargs)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@show_tokens_option
+@create_options
+@click.pass_context
+def old_create(ctx, opts, **kwargs):
+    """
+    Create a new entitlement in a repository.
+
+    - OWNER/REPO: Specify the OWNER namespace (i.e. user or org), and the REPO
+      name of the repository. All separated by a slash.
+
+        Example: 'your-org/your-repo'
+    """
+    create_token(ctx, opts, **kwargs)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@show_tokens_option
+@update_options
+@click.pass_context
+def old_update(ctx, opts, **kwargs):
+    """
+    Update (set) a entitlement in a repository.
+
+    - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
+      and the REPO name that has an entitlement identified by IDENTIFIER. All
+      separated by a slash.
+
+        Example: 'your-org/your-repo/abcdef123456'
+    """
+    update_token(ctx, opts, **kwargs)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@show_tokens_option
+@rotate_options
+@click.pass_context
+def old_refresh(ctx, opts, **kwargs):
+    """
+    Refresh an entitlement in a repository.
+
+    Note that this changes the token associated with the entitlement.
+
+    - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
+      and the REPO name that has an entitlement identified by IDENTIFIER. All
+      separated by a slash.
+
+        Example: 'your-org/your-repo/abcdef123456'
+    """
+    rotate_token(ctx, opts, **kwargs)
+
+
 nouns.deprecated_alias(
-    entitlements, "list", list_entitlement_tokens, use=LIST, since=SINCE, aliases=["ls"]
+    entitlements,
+    "list",
+    list_entitlement_tokens,
+    use=LIST,
+    since=SINCE,
+    aliases=["ls"],
+    function=old_list,
 )
 nouns.deprecated_alias(
-    entitlements, "create", create, use=CREATE, since=SINCE, aliases=["new"]
+    entitlements,
+    "create",
+    create,
+    use=CREATE,
+    since=SINCE,
+    aliases=["new"],
+    function=old_create,
 )
 nouns.deprecated_alias(
-    entitlements, "update", update, use=UPDATE, since=SINCE, aliases=["set"]
+    entitlements,
+    "update",
+    update,
+    use=UPDATE,
+    since=SINCE,
+    aliases=["set"],
+    function=old_update,
 )
 nouns.deprecated_alias(
-    entitlements, "delete", delete, use=DELETE, since=SINCE, aliases=["rm"]
+    entitlements, "refresh", rotate, use=ROTATE, since=SINCE, function=old_refresh
 )
-nouns.deprecated_alias(entitlements, "refresh", rotate, use=ROTATE, since=SINCE)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@click.argument(
+    "owner_repo_identifier",
+    metavar="OWNER/REPO/IDENTIFIER",
+    callback=validate_owner_repo_identifier,
+)
+@click.option(
+    "-y",
+    "--yes",
+    default=False,
+    is_flag=True,
+    help="Assume yes as default answer to questions (this is dangerous!)",
+)
+@click.pass_context
+def old_delete(ctx, opts, owner_repo_identifier, yes):
+    """
+    Delete an entitlement from a repository.
+
+    - OWNER/REPO/IDENTIFIER: Specify the OWNER namespace (i.e. user or org),
+      and the REPO name that has an entitlement identified by IDENTIFIER. All
+      separated by a slash.
+
+        Example: 'your-org/your-repo/abcdef123456'
+    """
+    # Unlike `entitlement-token delete`, -y still confirms this until 2.0.
+    _, repo, identifier = owner_repo_identifier
+    prompt = (
+        f"delete the {click.style(identifier, bold=True)} entitlement from the "
+        f"{click.style(repo, bold=True)} repository"
+    )
+    use_stderr = utils.should_use_stderr(opts)
+    if utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        delete_entitlement_token(ctx, opts, owner_repo_identifier)
+
+
+nouns.deprecated_alias(
+    entitlements,
+    "delete",
+    delete,
+    use=DELETE,
+    since=SINCE,
+    aliases=["rm"],
+    function=old_delete,
+)
 
 
 @entitlements.command()
-@common_entitlements_options
+@show_tokens_option
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
 @decorators.common_api_auth_options

@@ -422,11 +422,12 @@ commands:
         kind: verb
         status: exists
         replaces: [entitlements list, list entitlements]
-        notes: --show-tokens no longer shows tokens in full here (Principle 9).
+        notes: Always masks tokens, so it has no --show-tokens (Principle 9).
       create:
         kind: verb
         status: exists
         replaces: [entitlements create]
+        notes: Always shows the new token, once (Principle 9).
       update:
         kind: verb
         status: exists
@@ -439,10 +440,12 @@ commands:
         kind: verb
         status: exists
         replaces: [entitlements delete]
+        notes: "Severe tier: type `delete`, or pass --allow-entitlement-token-deletion."
       rotate:
         kind: verb
         status: exists
         replaces: [entitlements refresh]
+        notes: Always shows the new token, once (Principle 9).
       replace:
         kind: verb
         status: moves
