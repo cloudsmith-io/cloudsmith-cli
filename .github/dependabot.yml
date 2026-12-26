@@ -74,6 +74,17 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # crate-ci/typos is a monorepo. Its mainline releases are tagged
+      # vX.Y.Z (currently v1.x), but it also tags its internal crates
+      # (varcon-core-v5.0.8, typos-dict-v0.14.6, ...). Dependabot has treated
+      # those as typos releases before (dependabot-core#14550): it moved the
+      # hook to varcon-core-v5.0.6. Every prefixed tag at or above the
+      # current mainline version is >= 2.0.0, so ignoring that range keeps
+      # the hook on mainline vX.Y.Z tags. When a real typos v2 ships,
+      # update it by hand and raise this bound.
+      - dependency-name: "https://github.com/crate-ci/typos"
+        versions: [">= 2.0.0"]
     groups:
       precommit-all:
         patterns: ["*"]
