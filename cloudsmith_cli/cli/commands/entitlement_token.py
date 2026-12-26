@@ -399,10 +399,12 @@ def delete(ctx, opts, owner_repo_identifier, allowed, yes):
       $ cloudsmith entitlement-token delete your-org/your-repo/abcdef123456
     """
     _, repo, identifier = owner_repo_identifier
-    utils.confirm_severe_operation(
+    warning = (
         f"This deletes the {identifier} entitlement from the {repo} repository. "
-        "Anyone who uses it loses access.",
-        expected="delete",
+        "Anyone who uses it loses access."
+    )
+    utils.confirm_severe_operation(
+        lambda: (warning, "delete"),
         allow_flag=ALLOW_DELETION,
         allowed=allowed,
         assume_yes=yes,
@@ -660,11 +662,13 @@ def replace(ctx, opts, owner_repo, source, allowed, yes):
     source = _source_repository(owner, repo, source)
     use_stderr = utils.should_use_stderr(opts)
 
-    utils.confirm_severe_operation(
+    warning = (
         f"This deletes ALL of the entitlements in {owner}/{repo} and replaces them "
         f"with those of {owner}/{source}. Anyone who uses one that {source} doesn't "
-        "have loses access.",
-        expected=f"{owner}/{repo}",
+        "have loses access."
+    )
+    utils.confirm_severe_operation(
+        lambda: (warning, f"{owner}/{repo}"),
         allow_flag=ALLOW_DELETION,
         allowed=allowed,
         assume_yes=yes,

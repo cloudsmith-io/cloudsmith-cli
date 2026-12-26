@@ -202,7 +202,7 @@ cloudsmith
 │   │   └── · --yes, -y
 │   ├── delete  <- delete
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   └── · --yes, -y
+│   │   └── · --allow-package-deletion
 │   ├── resynchronize (resync)  <- resync
 │   │   ├── · <OWNER_REPO_PACKAGE>
 │   │   ├── · --no-wait-for-sync, -W

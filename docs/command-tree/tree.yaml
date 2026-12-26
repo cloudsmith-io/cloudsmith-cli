@@ -291,7 +291,7 @@ commands:
         kind: verb
         status: exists
         replaces: [delete]
-        notes: Severe tier, bypassed with --allow-package-deletion.
+        notes: "Severe tier: type the package reference (`lodash@4.18.1`), or pass --allow-package-deletion."
       resynchronize:
         kind: verb
         aliases: [resync]

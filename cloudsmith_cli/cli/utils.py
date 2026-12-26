@@ -1,6 +1,7 @@
 """CLI - Utilities."""
 
 import json
+import os
 import platform
 import sys
 from contextlib import contextmanager
@@ -241,17 +242,22 @@ def confirm_operation(prompt, prefix=None, assume_yes=False, err=False):
     return False
 
 
-def stdin_is_interactive():
-    """Return True if a person can answer a prompt."""
-    return click.get_text_stream("stdin").isatty()
+def can_prompt():
+    """Return True if a person can see a prompt and answer it.
+
+    A prompt needs a terminal on stdin and stderr, and never appears in CI.
+    """
+    return not os.environ.get("CI") and sys.stdin.isatty() and sys.stderr.isatty()
 
 
 def confirm_severe_operation(
-    warning, *, expected, allow_flag, allowed=False, assume_yes=False, err=False
+    describe, *, allow_flag, allowed=False, assume_yes=False, err=False
 ):
-    """Make the user type `expected` before an action that can't be undone.
+    """Make the user type something before an action that can't be undone.
 
-    The severe tier of Design Principle 7. `allowed` is the value of the
+    The severe tier of Design Principle 7. `describe` returns a warning that
+    says what the action does, and the text to type. It's only called to show
+    the prompt, so it can look something up. `allowed` is the value of the
     command's `allow_flag` option, the only way to skip the question.
     `assume_yes` is the value of `-y/--yes`, which doesn't skip it. Add both
     options with `decorators.severe_confirmation_options`. Raises unless the
@@ -267,12 +273,13 @@ def confirm_severe_operation(
             err=True,
         )
 
-    if not stdin_is_interactive():
+    if not can_prompt():
         raise click.UsageError(
-            f"{warning} Nothing was changed. To confirm this without "
-            f"a prompt, pass {allow_flag}."
+            "This can't be undone, and there's no terminal to confirm it on. "
+            f"Nothing was changed. To confirm it without a prompt, pass {allow_flag}."
         )
 
+    warning, expected = describe()
     click.secho(warning, fg="yellow", err=err)
     prompt = maybe_unstyle_prompt(
         f"Type {click.style(expected, bold=True)} to confirm", err=err
