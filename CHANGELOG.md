@@ -12,6 +12,28 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Added `cloudsmith credential-helper install yarn` and `uninstall yarn` in early access. The command adds the Cloudsmith Yarn plugin, [`yarn-plugin-cloudsmith-auth`](https://github.com/cloudsmith-labs/yarn-plugin-cloudsmith-auth), to `~/.yarnrc.yml`, so Yarn 3.1 or later gets credentials from the CLI in every project. Use `--local` to import the plugin into the project in the current directory with `yarn plugin import`. The plugin still works when you install it by hand.
 - You can now start the Cloudsmith MCP server with `uvx cloudsmith-cli@<version> mcp start`, so it can be listed in MCP registries that use `uvx`.
 - Added a NuGet credential provider in early access. Run `cloudsmith credential-helper install nuget --workspace <workspace>` once. Then `dotnet restore`, MSBuild and Visual Studio authenticate to Cloudsmith feeds with your CLI credentials. Put the launcher directory (by default `~/.cloudsmith/bin`) on PATH for NuGet 6.13 or later (.NET SDK 9.0.200+, Visual Studio 17.13+) to find it. The provider also covers the NuGet custom domains of the Workspace. To name feed hosts yourself, use `--domain`. To skip the domain lookup, use `--no-discover`. No token is stored in `nuget.config`.
+- Added the `cloudsmith package` command (alias `pkg`) and the `cloudsmith entitlement-token` command. They are the first commands in the new `cloudsmith <noun> <verb>` form, and replace the commands in the table below. The old commands still work until version 2.0.0, see **Deprecated**. (#671, #681, #688–#697)
+
+  | New command | Replaces |
+  | -- | -- |
+  | `package list` | `list packages` |
+  | `package view` | `status` |
+  | `package download` | `download` |
+  | `package copy`, `move`, `delete` | `copy`, `move`, `delete` |
+  | `package resynchronize` (`resync`) | `resync` |
+  | `package quarantine`, `unquarantine` | `quarantine add`, `quarantine remove` |
+  | `package tag list`, `add`, `remove`, `update` | `tags list`, `add`, `remove`, `replace` |
+  | `package tag remove --all` | `tags clear` |
+  | `package metadata list`, `add`, `update`, `remove` | `metadata list`, `add`, `update`, `remove` |
+  | `package dependency list` | `dependencies`, `list dependencies` |
+  | `package vulnerability list` (`package vuln list`) | `vulnerabilities` |
+  | `package metric list` | `metrics packages` |
+  | `entitlement-token list` | `entitlements list`, `list entitlements` |
+  | `entitlement-token create`, `update`, `delete` | `entitlements create`, `update`, `delete` |
+  | `entitlement-token rotate` | `entitlements refresh` |
+  | `entitlement-token metric list` | `metrics entitlements` |
+
+  `entitlements restrict` and `entitlements sync` have not moved yet, so keep using them.
 
 ### Changed
 
@@ -22,6 +44,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   - The old order of credential sources was: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, a SAML session in the system keyring, OIDC auto-discovery.
   - The new order is: the `--api-key` option, `CLOUDSMITH_API_KEY`, `credentials.ini`, the netrc file, a SAML session in the system keyring, OIDC auto-discovery.
   - Earlier versions did not read the netrc file. The HTTP library added the netrc entry of each host to the requests for that host. The CLI now stops this, so it no longer uses the entries for other hosts.
+- `cloudsmith entitlement-token list` and `entitlement-token update` always show tokens as `********`, even with `--show-tokens`. Until version 2.0.0, `entitlements list` and `entitlements update` still show them with `--show-tokens`. (#692)
+- `cloudsmith package tag remove --all` asks you to confirm before it removes every tag of a package that isn't immutable. `-y`/`--yes` skips the question. `tags clear` still doesn't ask. (#689)
+- The shortened names `enti` to `entitlement` no longer run `cloudsmith entitlements`, because they now also match `entitlement-token`. Use `entitlements`, its alias `ents`, or `entitlement-token`. Shortened names are not part of the CLI's contract, see [`VERSIONING.md`](VERSIONING.md). (#692)
+
+### Deprecated
+
+- The commands that the new `package` and `entitlement-token` commands replace (see **Added**) are deprecated, and version 2.0.0 will remove them, with their aliases such as `ls`, `rm`, `cp`, `mv`, `promote`, `deps` and `ents`. Until then, they work as before, but they print a warning to stderr, once per run, that names the new command. `--help` and shell completion no longer list them, and `cloudsmith --help` no longer lists the `download`, `copy`, `move`, `delete`, `resync`, `status`, `tags`, `metadata`, `quarantine`, `dependencies`, `vulnerabilities` and `metrics` commands. (#681, #688–#697)
 
 ### Fixed
 
@@ -38,6 +67,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 - `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
+- `cloudsmith entitlements delete -F json` now prints `{"data": {"status": "OK"}}`, as other commands do. Before, it printed `OK` to stdout instead of JSON. (#692)
 
 ## [1.32.2] - 2026-12-04
 
