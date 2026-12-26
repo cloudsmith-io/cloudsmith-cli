@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith entitlement-token delete` asks you to type `delete` to confirm, because it can't be undone. In a script, pass `--allow-entitlement-token-deletion`: `-y`/`--yes` doesn't confirm it, and without a terminal the command fails and changes nothing. Until version 2.0.0, `entitlements delete` still takes `-y`.
 - `cloudsmith package delete` asks you to type the package's name and version, such as `lodash@4.18.1`, because it can't be undone. For a Python package, type the filename. For a Docker image, type the name and the first 12 characters of the digest. In a script, pass `--allow-package-deletion`: `-y`/`--yes` doesn't confirm it, and without a terminal, or in CI, the command fails and changes nothing. Until version 2.0.0, `cloudsmith delete` still takes `-y`.
 - `cloudsmith package tag remove`, `package tag update`, `package quarantine` and `package unquarantine` ask you to confirm. `-y`/`--yes` skips the question, so pass it in a script. The old commands, such as `tags remove` and `quarantine add`, still don't ask.
+- Three `package` commands differ from the commands they replace, which don't change until version 2.0.0:
+  - `cloudsmith package metadata add` requires `--source-identity`, the name of the system that the metadata comes from.
+  - `cloudsmith package download` has no `-y`/`--yes` to pick the best of several matches. Add options that match one package, such as `--version`, or use `--download-all`.
+  - `cloudsmith package vulnerability list` always lists each vulnerability, so it has no `--show-assessment`.
 - The shortened names `enti` to `entitlement` no longer run `cloudsmith entitlements`, because they now also match `entitlement-token`. Use `entitlements`, its alias `ents`, or `entitlement-token`. Shortened names are not part of the CLI's contract, see [`VERSIONING.md`](VERSIONING.md). (#692)
 
 ### Deprecated

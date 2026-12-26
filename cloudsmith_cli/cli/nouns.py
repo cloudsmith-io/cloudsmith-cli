@@ -192,7 +192,8 @@ class DeprecatedCommand(TrackedCommand):
     doesn't break scripts before `REMOVAL_GATE`.
     `function` is the old command's own function, with its option decorators,
     for a path whose arguments or prompts differ from the replacement's. The
-    path then runs that function, and shows its help, instead.
+    path then runs that function instead, and shows its help unless `help`
+    is given.
     """
 
     def __init__(
@@ -207,10 +208,9 @@ class DeprecatedCommand(TrackedCommand):
         help=None,
         function=None,
     ):  # pylint: disable=redefined-builtin
-        if function and (preset or options or help):
+        if function and (preset or options):
             raise ValueError(
-                f"`{name}` has its own function, so it can't take `preset`, "
-                "`options` or `help`"
+                f"`{name}` has its own function, so it can't take `preset` or `options`"
             )
         self.preset = dict(preset or {})
         unknown = set(self.preset) - {p.name for p in replacement.params}
@@ -219,7 +219,7 @@ class DeprecatedCommand(TrackedCommand):
         callback, dropped = _dropping(replacement.callback, options)
         params = [p for p in replacement.params if p.name not in self.preset] + dropped
         if function:
-            callback, help = function, function.__doc__
+            callback, help = function, help or function.__doc__
             params = list(reversed(function.__click_params__))
         clash = {p.name for p in dropped} & {p.name for p in replacement.params}
         if clash:

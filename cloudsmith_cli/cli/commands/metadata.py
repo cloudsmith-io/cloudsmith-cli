@@ -7,6 +7,8 @@ from ..feature_gate import gate
 from .main import main
 from .package.metadata import (
     add_metadata,
+    add_metadata_options,
+    attach_metadata,
     list_metadata,
     remove_metadata,
     update_metadata,
@@ -39,7 +41,36 @@ LIST, ADD, UPDATE, REMOVE = (
 nouns.deprecated_alias(
     metadata_, "list", list_metadata, use=LIST, since=SINCE, aliases=["ls"]
 )
-nouns.deprecated_alias(metadata_, "add", add_metadata, use=ADD, since=SINCE)
+
+
+@decorators.common_cli_config_options
+@decorators.common_cli_output_options
+@decorators.common_api_auth_options
+@decorators.initialise_api
+@add_metadata_options
+@click.option(
+    "--source-identity",
+    "source_identity",
+    default=None,
+    help=(
+        "Identifier for the metadata source. Defaults to 'cloudsmith-cli@<version>'."
+    ),
+)
+@click.pass_context
+def old_add(ctx, opts, **kwargs):
+    # Unlike `package metadata add`, --source-identity is optional until 2.0.
+    attach_metadata(ctx, opts, **kwargs)
+
+
+nouns.deprecated_alias(
+    metadata_,
+    "add",
+    add_metadata,
+    use=ADD,
+    since=SINCE,
+    function=old_add,
+    help=add_metadata.help,
+)
 nouns.deprecated_alias(metadata_, "update", update_metadata, use=UPDATE, since=SINCE)
 nouns.deprecated_alias(
     metadata_, "remove", remove_metadata, use=REMOVE, since=SINCE, aliases=["rm"]

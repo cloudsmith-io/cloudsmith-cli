@@ -650,6 +650,49 @@ def test_download_runs_package_download_and_warns(download_api, download_args, c
     download_api.assert_called_once()
 
 
+@pytest.fixture()
+def two_matches():
+    package = {"name": "p", "format": "deb", "filename": "p.deb", "slug": "p"}
+    with (
+        patch(
+            "cloudsmith_cli.core.download._search_packages",
+            return_value=[{**package, "version": v} for v in ("1.0.0", "2.0.0")],
+        ),
+        patch(
+            "cloudsmith_cli.cli.commands.package.download.resolve_auth",
+            return_value=(Mock(), {}, "none"),
+        ),
+        patch(
+            "cloudsmith_cli.cli.commands.package.download.get_download_url",
+            return_value="https://example.com/p.deb",
+        ),
+    ):
+        yield
+
+
+def test_package_download_has_no_yes_to_pick_a_match(two_matches):  # pylint: disable=unused-argument
+    args = ["package", "download", "o/r", "p", *CLI_ARGS]
+    several = CliRunner().invoke(main, args)
+    with_yes = CliRunner().invoke(main, [*args, "--yes"])
+
+    assert several.exit_code == 3
+    assert "--download-all" in several.output
+    assert "--yes" not in several.output
+    assert with_yes.exit_code == 2
+    assert "No such option" in with_yes.output
+
+
+def test_old_download_still_takes_yes(two_matches):  # pylint: disable=unused-argument
+    args = ["download", "o/r", "p", "--dry-run", *CLI_ARGS]
+    several = CliRunner().invoke(main, args)
+    with_yes = CliRunner().invoke(main, [*args, "--yes"])
+
+    assert several.exit_code == 3
+    assert "Use --yes to auto-select" in several.output
+    assert with_yes.exit_code == 0, with_yes.output
+    assert "Auto-selected: p v2.0.0" in with_yes.output
+
+
 def test_download_does_not_warn_with_json_output(download_api, download_args):  # pylint: disable=unused-argument
     result = CliRunner().invoke(
         main, ["download", *download_args, "-F", "json", *CLI_ARGS]
