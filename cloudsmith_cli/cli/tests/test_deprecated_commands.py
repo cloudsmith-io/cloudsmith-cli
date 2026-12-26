@@ -402,11 +402,12 @@ def test_every_deprecated_path_runs_the_command_at_its_use_path():
 def test_every_old_command_is_registered_once_with_its_aliases():
     # A second path in the same group that runs the same command the same way
     # is an old alias (`ls` for `list`). Registered as its own command, usage
-    # telemetry would record it as another command (`entitlements ls`).
+    # telemetry would record it as another command (`entitlements ls`). A path
+    # with its own function is a different command (`entitlements restrict`).
     seen = {}
     for path, cmd in deprecated_commands():
         group, name = " ".join(path.split()[:-1]), path.split()[-1]
-        key = (group, cmd.use, tuple(sorted(cmd.preset.items())))
+        key = (group, cmd.use, tuple(sorted(cmd.preset.items())), cmd.function)
         assert key not in seen, (
             f"`{path}` and `{group} {seen.get(key)}` both run `{cmd.use}`: "
             f"pass `aliases=[{name!r}]` instead"

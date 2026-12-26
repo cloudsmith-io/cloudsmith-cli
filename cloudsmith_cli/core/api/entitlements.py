@@ -64,11 +64,14 @@ def delete_entitlement(owner, repo, identifier):
     ratelimits.maybe_rate_limit(client, headers)
 
 
-def update_entitlement(owner, repo, identifier, name, token, show_tokens):
-    """Update an entitlement in a repository."""
+def update_entitlement(owner, repo, identifier, name, token, show_tokens, limits=None):
+    """Update an entitlement in a repository.
+
+    `limits` maps the API's names of the limits to change to their values.
+    """
     client = get_entitlements_api()
 
-    data = {}
+    data = dict(limits or {})
     if name is not None:
         data["name"] = name
 

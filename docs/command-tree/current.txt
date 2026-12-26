@@ -85,6 +85,15 @@ cloudsmith
 │   │   └── · --yes, -y
 │   └── update  (unchanged)
 │       ├── · <OWNER_REPO_IDENTIFIER>
+│       ├── · --limit-bandwidth INTEGER
+│       ├── · --limit-bandwidth-unit TEXT
+│       ├── · --limit-date-range-from TEXT
+│       ├── · --limit-date-range-to TEXT
+│       ├── · --limit-num-clients INTEGER
+│       ├── · --limit-num-downloads INTEGER
+│       ├── · --limit-package-query TEXT
+│       ├── · --limit-path-query TEXT
+│       ├── · --limit-reset-period TEXT
 │       ├── · --name TEXT
 │       └── · --token TEXT
 ├── entitlements (ents)
@@ -92,17 +101,7 @@ cloudsmith
 │   ├── delete  [deprecated]  -> entitlement-token delete
 │   ├── list  [deprecated]  -> entitlement-token list
 │   ├── refresh  [deprecated]  -> entitlement-token rotate
-│   ├── restrict  -> entitlement-token update
-│   │   ├── · <OWNER_REPO_IDENTIFIER>
-│   │   ├── · --limit-bandwidth INTEGER
-│   │   ├── · --limit-bandwidth-unit TEXT
-│   │   ├── · --limit-date-range-from TEXT
-│   │   ├── · --limit-date-range-to TEXT
-│   │   ├── · --limit-num-clients INTEGER
-│   │   ├── · --limit-num-downloads INTEGER
-│   │   ├── · --limit-package-query TEXT
-│   │   ├── · --limit-path-query TEXT
-│   │   └── · --refresh-token TEXT
+│   ├── restrict  [deprecated]  -> entitlement-token update
 │   ├── sync  [deprecated]  -> entitlement-token replace
 │   └── update  [deprecated]  -> entitlement-token update
 ├── help  (unchanged)
@@ -1263,8 +1262,8 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-52 groups, 200 commands, 102 aliases, 979 options and arguments
-deprecated paths that run another command: 32
+52 groups, 199 commands, 102 aliases, 978 options and arguments
+deprecated paths that run another command: 33
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

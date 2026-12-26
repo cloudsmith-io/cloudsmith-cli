@@ -215,7 +215,7 @@ Each of today's commands stays as a deprecated alias of its target until the dep
 | `entitlements list`, `list entitlements` | `entitlement-token list` | No `--show-tokens`: it always masks tokens (Principle 9) |
 | `entitlements create`, `update`, `delete` | `entitlement-token create`, `update`, `delete` | |
 | `entitlements refresh` | `entitlement-token rotate` | No `--show-tokens`: `create` and `rotate` always show the new token, once (Principle 9) |
-| `entitlements restrict` | `entitlement-token update` | Planned: `update` doesn't take the restriction options yet, so keep using `entitlements restrict` until it does. Both send the same API request with different fields |
+| `entitlements restrict` | `entitlement-token update` | `--refresh-token` becomes `--limit-reset-period` |
 | `entitlements sync` | `entitlement-token replace <target> --from <repository>` | Severe tier: type the target or pass `--allow-entitlement-token-deletion`. Doesn't print the tokens |
 | `metrics entitlements` | `entitlement-token metric list` | |
 | `policy deny get` | `policy deny view` | |

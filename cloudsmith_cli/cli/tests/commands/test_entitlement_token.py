@@ -2,6 +2,7 @@
 """Tests for `cloudsmith entitlement-token` and the commands it replaces."""
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -48,6 +49,9 @@ def api():
         ],
         patch(f"{module}.update_entitlement", return_value=ENTITLEMENT) as mocks[
             "update"
+        ],
+        patch(f"{module}.restrict_entitlement", return_value=ENTITLEMENT) as mocks[
+            "restrict"
         ],
         patch(f"{module}.delete_entitlement") as mocks["delete"],
         patch(
@@ -238,6 +242,87 @@ def test_old_sync_still_asks_yes_or_no(runner, api):
     assert not called(api)
 
 
+LIMITS = [
+    *["--limit-num-clients", "0", "--limit-num-downloads", "1000"],
+    *["--limit-bandwidth", "1", "--limit-bandwidth-unit", "gigabyte"],
+    *["--limit-package-query", "name:a", "--limit-path-query", ""],
+    *["--limit-date-range-from", "2027-01-01T00:00:00Z"],
+    *["--limit-date-range-to", "2027-12-31T23:59:59Z"],
+]
+
+
+def test_update_sends_only_the_limits_given(runner, api):
+    result = invoke(
+        runner,
+        *["entitlement-token", "update", TOKEN, *LIMITS],
+        *["--limit-reset-period", "monthly"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert called(api) == ["update"]
+    assert api["update"].call_args.kwargs["limits"] == {
+        "limit_num_clients": 0,
+        "limit_num_downloads": 1000,
+        "limit_bandwidth": 1,
+        "limit_bandwidth_unit": "Gigabyte",
+        "limit_package_query": "name:a",
+        "limit_path_query": "",
+        "limit_date_range_from": datetime(2027, 1, 1, tzinfo=UTC),
+        "limit_date_range_to": datetime(2027, 12, 31, 23, 59, 59, tzinfo=UTC),
+        "scheduled_reset_period": "Monthly",
+    }
+
+
+@pytest.mark.parametrize(
+    "args, shown",
+    [(["--name", "ci"], False), (["--limit-num-downloads", "5"], True)],
+    ids=["name", "limit"],
+)
+def test_update_shows_the_limits_when_it_changes_one(runner, api, args, shown):  # pylint: disable=unused-argument
+    result = invoke(runner, "entitlement-token", "update", TOKEN, *args)
+
+    assert result.exit_code == 0, result.output
+    assert ("Valid From" in result.stdout) is shown
+    assert ENTITLEMENT["token"] not in result.output
+
+
+def test_update_masks_the_token_in_json_with_a_limit(runner, api):  # pylint: disable=unused-argument
+    args = ["entitlement-token", "update", TOKEN, "--limit-num-downloads", "5"]
+    result = invoke(runner, *args, "-F", "json")
+
+    assert json.loads(result.stdout)["data"] == [{**ENTITLEMENT, "token": "********"}]
+
+
+def test_update_rejects_an_unknown_reset_period(runner, api):
+    args = ["entitlement-token", "update", TOKEN, "--limit-reset-period", "hourly"]
+    result = invoke(runner, *args)
+
+    assert result.exit_code == 2
+    assert "The reset period must be one of" in result.stderr
+    assert not called(api)
+
+
+def test_only_the_old_path_has_refresh_token(runner, api):
+    new = invoke(runner, "entitlement-token", "update", TOKEN, "--refresh-token", "x")
+    assert new.exit_code == 2
+    assert not called(api)
+
+    old = invoke(
+        runner, "entitlements", "restrict", TOKEN, *LIMITS, "--refresh-token", "daily"
+    )
+    assert old.exit_code == 0, old.output
+    # As in earlier releases: no 0 or empty value, and no time.
+    assert api["restrict"].call_args.kwargs["data"] == {
+        "limit_num_downloads": 1000,
+        "limit_bandwidth": 1,
+        "limit_bandwidth_unit": "Gigabyte",
+        "limit_package_query": "name:a",
+        "limit_date_range_from": datetime(2027, 1, 1, tzinfo=UTC),
+        "limit_date_range_to": datetime(2027, 12, 31, tzinfo=UTC),
+        "scheduled_reset_period": "Daily",
+    }
+
+
 def test_old_delete_still_asks_yes_or_no(runner, api):
     result = answer(runner, "entitlements", "delete", TOKEN, text="n\n")
     assert "Are you absolutely certain" in result.stdout
@@ -399,6 +484,12 @@ DEPRECATED = [
         "replace",
         "replace",
     ),
+    (
+        ["entitlements", "restrict", TOKEN, "--limit-num-clients", "1"],
+        "entitlements restrict",
+        "update",
+        "restrict",
+    ),
     (["list", "entitlements", REPO], "list entitlements", "list", "list"),
     (["ls", "ents", REPO], "list entitlements", "list", "list"),
     (
@@ -447,8 +538,9 @@ def command_names(runner, *args):
     }
 
 
-def test_help_lists_only_the_commands_that_have_not_moved(runner):
-    assert command_names(runner, "entitlements") == {"restrict"}
+def test_help_shows_only_the_new_commands(runner):
+    assert "entitlements" not in command_names(runner)
+    assert "entitlement-token" in command_names(runner)
     assert "entitlements" not in command_names(runner, "list")
     assert command_names(runner, "entitlement-token") == {
         "create",
@@ -464,8 +556,8 @@ def test_help_lists_only_the_commands_that_have_not_moved(runner):
 @pytest.mark.parametrize(
     "args, missing",
     [
-        (["entitlements", "list", REPO], "list"),
-        # The whole `metrics` group is deprecated, so the group itself is gone.
+        # Both whole groups are deprecated, so the groups themselves are gone.
+        (["entitlements", "list", REPO], "entitlements"),
         (["metrics", "entitlements", REPO], "metrics"),
     ],
     ids=["entitlements", "metrics"],

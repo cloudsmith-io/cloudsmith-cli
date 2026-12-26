@@ -231,6 +231,7 @@ class DeprecatedCommand(TrackedCommand):
             )
         # Set before the notice, which `replacement_path` builds from them.
         self.replacement = replacement
+        self.function = function
         self.use = use
         self.since = since
         notice = (

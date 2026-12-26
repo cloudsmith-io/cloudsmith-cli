@@ -329,15 +329,17 @@ def enforce_page_all_exclusive(ctx, wildcard_used=False, page_all=None):
 
 
 def validate_optional_timestamp(ctx, param, value):
+    """Ensure that a valid value for a timestamp is used, and drop its time."""
+    value = validate_timestamp(ctx, param, value)
+    return value.replace(hour=0, minute=0, second=0) if value else value
+
+
+def validate_timestamp(ctx, param, value):
     """Ensure that a valid value for a timestamp is used."""
 
     if value:
         try:
-            return (
-                datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
-                .replace(tzinfo=UTC)
-                .replace(hour=0, minute=0, second=0)
-            )
+            return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         except ValueError:
             raise click.BadParameter(
                 f"{param.name} must be a valid utc timestamp formatted as `%Y-%m-%dT%H:%M:%SZ` e.g. `2020-12-31T00:00:00Z`",
@@ -398,8 +400,8 @@ def validate_scheduled_reset_period(ctx, param, value):
                 return period
 
         raise click.BadParameter(
-            "The refresh token period must be one of the allowed values "
-            "(Never reset, Daily, Weekly, Fortnightly, Monthly "
+            "The reset period must be one of the allowed values "
+            "(Never reset, Daily, Weekly, Fortnightly, Monthly, "
             "Bi-Monthly, Quarterly, Every 6 months, Annual).",
             param=param,
         )

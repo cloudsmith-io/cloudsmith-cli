@@ -433,9 +433,8 @@ commands:
         status: exists
         replaces: [entitlements update, entitlements restrict]
         notes: >-
-          Keep using `entitlements restrict` for restrictions until `update`
-          accepts those options. Both commands call the same API endpoint
-          with different fields.
+          Takes the `--limit-*` options of `entitlements restrict`, whose
+          `--refresh-token` becomes `--limit-reset-period`.
       delete:
         kind: verb
         status: exists

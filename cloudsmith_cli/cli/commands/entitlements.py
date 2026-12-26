@@ -1,8 +1,7 @@
 """CLI/Commands - `cloudsmith entitlements`.
 
-`list`, `create`, `update`, `delete`, `refresh` and `sync` moved to
-`cloudsmith entitlement-token` and stay here as deprecated aliases.
-`restrict` still lives here until it moves too.
+Every command moved to `cloudsmith entitlement-token` and stays here as a
+deprecated alias.
 """
 
 import click
@@ -10,6 +9,7 @@ import click
 from ...core.api import entitlements as api
 from .. import command, decorators, nouns, utils, validators
 from ..exceptions import handle_api_exceptions
+from ..feature_gate import gate
 from ..utils import maybe_spinner
 from .entitlement_token import (
     create,
@@ -17,6 +17,7 @@ from .entitlement_token import (
     create_token,
     delete,
     delete_entitlement_token,
+    limit_options,
     list_entitlement_tokens,
     list_options,
     list_tokens,
@@ -37,7 +38,8 @@ from .main import main
 SINCE = "1.33.0"
 
 
-@main.group(cls=command.AliasGroup, aliases=["ents"])
+@gate(until=nouns.REMOVAL_GATE)
+@main.group(cls=command.AliasGroup, aliases=["ents"], hidden=True)
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
 @decorators.common_api_auth_options
@@ -45,9 +47,8 @@ SINCE = "1.33.0"
 @click.pass_context
 def entitlements(ctx, opts):  # pylint: disable=unused-argument
     """
-    Manage the entitlements for a repository.
-
-    See the help for subcommands for more information on each.
+    Deprecated: use `cloudsmith entitlement-token` instead. It will be removed
+    in version 2.0.0.
     """
 
 
@@ -326,7 +327,6 @@ nouns.deprecated_alias(
 )
 
 
-@entitlements.command()
 @decorators.common_cli_config_options
 @decorators.common_cli_output_options
 @decorators.common_api_auth_options
@@ -344,68 +344,7 @@ nouns.deprecated_alias(
     "Never reset, Daily, Weekly, Fortnightly, Monthly, Bi-Monthly, Quarterly, Every 6 months, Annual).",
     callback=validators.validate_scheduled_reset_period,
 )
-@click.option(
-    "--limit-num-clients",
-    type=int,
-    required=False,
-    help="The maximum number of unique clients allowed for the token. Please note that since clients are "
-    "calculated asynchronously (after the download happens), the limit may not be imposed immediately but "
-    "at a later point.",
-)
-@click.option(
-    "--limit-num-downloads",
-    type=int,
-    required=False,
-    help="The maximum number of downloads allowed for the token. Please note that since downloads are calculated "
-    "asynchronously (after the download happens), the limit may not be imposed immediately but at a later point.",
-)
-@click.option(
-    "--limit-bandwidth",
-    type=int,
-    required=False,
-    help="The maximum download bandwidth allowed for the token. Values are expressed as integers to express a "
-    "number of bandwidth units. Please note that since downloads are calculated asynchronously (after"
-    "the download happens), the limit may not be imposed immediately but at a later point",
-)
-@click.option(
-    "--limit-bandwidth-unit",
-    type=str,
-    required=False,
-    help="The unit of bandwidth used to calculate the restrictions applied to the entitlement token (e.g. "
-    "Byte, Kilobyte, Megabyte, Gigabyte, Terabyte, Petabyte)",
-    callback=validators.validate_bandwidth_unit,
-)
-@click.option(
-    "--limit-package-query",
-    type=str,
-    required=False,
-    help="The package-based search query to apply to restrict downloads to. This uses the same syntax as the "
-    "standard search used for repositories (see Searching / Filtering for more details). This will still allow "
-    "access to non-package files, such as metadata. For package formats that support dynamic metadata indexes, "
-    "the contents of the metadata will also be filtered.",
-)
-@click.option(
-    "--limit-path-query",
-    type=str,
-    required=False,
-    help="The path-based search query to apply to restrict downloads to. This supports boolean logic operators "
-    "such as OR/AND/NOT and parentheses for grouping. The path evaluated does not include the domain name, the "
-    "namespace, the entitlement code used, the package format, etc. and it always starts with a forward slash.",
-)
-@click.option(
-    "--limit-date-range-from",
-    type=str,
-    required=False,
-    help="A UTC timestamp used to specify the valid 'from' date for this entitlement token.",
-    callback=validators.validate_optional_timestamp,
-)
-@click.option(
-    "--limit-date-range-to",
-    type=str,
-    required=False,
-    help="A UTC timestamp used to specify the valid 'to' date for this entitlement token.",
-    callback=validators.validate_optional_timestamp,
-)
+@limit_options(validators.validate_optional_timestamp)
 @click.pass_context
 def restrict(
     ctx,
@@ -434,10 +373,6 @@ def restrict(
 
         Example: 'your-org/your-repo/abcdef123456'
 
-    CLI example:
-
-      $ cloudsmith entitlements restrict your-org/your-repo/your-token-identifier
-
     Full CLI example:
 
     \b
@@ -451,6 +386,8 @@ def restrict(
         --limit-date-range-from=2020-01-01T00:00:00Z \\
         --limit-date-range-to=2077-01-01T00:00:00Z
     """
+    # Unlike `entitlement-token update`, this ignores a limit of 0 and drops the
+    # time of a date, as it always has.
     owner, repo, identifier = owner_repo_identifier
 
     # Use stderr for messages if the output is something else (e.g.  # JSON)
@@ -497,3 +434,8 @@ def restrict(
     print_entitlements_with_restrictions(
         opts=opts, data=[entitlement], show_list_info=False
     )
+
+
+nouns.deprecated_alias(
+    entitlements, "restrict", update, use=UPDATE, since=SINCE, function=restrict
+)
