@@ -1,4 +1,4 @@
-FROM astral/uv:0.13.17-alpine3.23@sha256:8ce05ed4893952d67618c18ed633cee51c85418d5f2738d35f1cf4c7c5fc57ba AS build
+FROM astral/uv:0.14.0-alpine3.23@sha256:790caf542e4feafeaf2e0bfcd0167d41ab8ce2931b6f9e5aa7c600387555752c AS build
 
 WORKDIR /root/cloudsmith-cli
 
