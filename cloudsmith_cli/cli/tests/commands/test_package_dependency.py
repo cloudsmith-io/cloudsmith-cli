@@ -117,7 +117,7 @@ def test_list_help_hides_dependencies(runner):
 
     assert "dependencies" not in names
     assert "deps" not in names
-    assert "distros" in names
+    assert "repos" in names
 
 
 @pytest.mark.parametrize("args", OLD_ARGS, ids=IDS)
