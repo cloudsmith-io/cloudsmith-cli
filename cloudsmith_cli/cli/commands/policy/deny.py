@@ -4,7 +4,7 @@ import click
 
 from ....core.api import orgs
 from ....core.pagination import paginate_results
-from ... import command, decorators, utils
+from ... import nouns, utils
 from ...exceptions import handle_api_exceptions
 from ...utils import fmt_datetime, maybe_spinner
 from .command import policy
@@ -43,22 +43,10 @@ def print_deny_policies(policies):
     click.echo()
 
 
-@policy.group(cls=command.AliasGroup, name="deny", aliases=[])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
-@click.pass_context
-def deny_policy(*args, **kwargs):
-    """Manage deny policies for an organization."""
+deny_policy = policy.noun("deny", help="Manage deny policies for an organization.")
 
 
-@deny_policy.command(name="list", aliases=["ls"])
-@decorators.common_cli_config_options
-@decorators.common_cli_list_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@deny_policy.verb("list", aliases=["ls"], paginated=True)
 @click.argument("owner")
 @click.pass_context
 def list_deny_policies(ctx, opts, owner, page, page_size, page_all):
@@ -94,11 +82,7 @@ def list_deny_policies(ctx, opts, owner, page, page_size, page_all):
     )
 
 
-@deny_policy.command(name="create", aliases=["new"])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@deny_policy.verb("create", aliases=["new"])
 @click.argument("owner")
 @click.argument("policy_config_file", type=click.File("rb"))
 @click.pass_context
@@ -137,16 +121,12 @@ def create_deny_policy(ctx, opts, owner, policy_config_file):
     print_deny_policies([data])
 
 
-@deny_policy.command(name="get")
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@deny_policy.verb("view")
 @click.argument("owner")
 @click.argument("identifier")
 @click.pass_context
-def get_deny_policy(ctx, opts, owner, identifier):
-    """Get a deny policy for an organization."""
+def view_deny_policy(ctx, opts, owner, identifier):
+    """View a deny policy for an organization."""
     use_stderr = utils.should_use_stderr(opts)
     click.echo("Getting deny policy ... ", nl=False, err=use_stderr)
 
@@ -165,11 +145,12 @@ def get_deny_policy(ctx, opts, owner, identifier):
     print_deny_policies([data])
 
 
-@deny_policy.command(name="update", aliases=["set"])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+nouns.deprecated_alias(
+    deny_policy, "get", view_deny_policy, use="policy deny view", since="1.33.0"
+)
+
+
+@deny_policy.verb("update", aliases=["set"])
 @click.argument("owner")
 @click.argument("identifier")
 @click.argument("policy_config_file", type=click.File("rb"))
@@ -204,11 +185,7 @@ def update_deny_policy(ctx, opts, owner, identifier, policy_config_file):
     print_deny_policies([data])
 
 
-@deny_policy.command(name="delete", aliases=["rm"])
-@decorators.common_cli_config_options
-@decorators.common_cli_output_options
-@decorators.common_api_auth_options
-@decorators.initialise_api
+@deny_policy.verb("delete", aliases=["rm"])
 @click.argument("owner")
 @click.argument("identifier")
 @click.option(
