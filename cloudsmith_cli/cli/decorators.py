@@ -79,8 +79,8 @@ def _pop_boolean_flag(kwargs, name, invert=False):
     return value
 
 
-def common_package_action_options(f):
-    """Add common options for package actions."""
+def _package_action_options(f, wait_option):
+    """Add the options for package actions, with `wait_option` for the sync."""
 
     @click.option(
         "-s",
@@ -89,13 +89,7 @@ def common_package_action_options(f):
         is_flag=True,
         help="Ignore API errors: print each error, then continue.",
     )
-    @click.option(
-        "-W",
-        "--no-wait-for-sync",
-        default=False,
-        is_flag=True,
-        help="Don't wait for package synchronisation to complete before exiting.",
-    )
+    @wait_option
     @click.option(
         "-I",
         "--wait-interval",
@@ -133,6 +127,42 @@ def common_package_action_options(f):
             return None
 
     return wrapper
+
+
+def common_package_action_options(f):
+    """Add common options for package actions, which wait for the sync."""
+    return _package_action_options(
+        f,
+        click.option(
+            "-W",
+            "--no-wait-for-sync",
+            default=False,
+            is_flag=True,
+            help="Don't wait for package synchronisation to complete before exiting.",
+        ),
+    )
+
+
+def package_wait_options(f):
+    """Add common options for package actions, which wait only with `--wait`.
+
+    The command still takes `no_wait_for_sync`, as with
+    `common_package_action_options`, so both can share a function.
+    """
+
+    @functools.wraps(f)
+    def wrapper(*args, wait, **kwargs):
+        return f(*args, no_wait_for_sync=not wait, **kwargs)
+
+    return _package_action_options(
+        wrapper,
+        click.option(
+            "--wait",
+            default=False,
+            is_flag=True,
+            help="Wait for package synchronisation to complete before exiting.",
+        ),
+    )
 
 
 def _absolute_path(ctx, param, value):

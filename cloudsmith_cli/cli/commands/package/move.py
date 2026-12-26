@@ -11,7 +11,7 @@ from ...utils import maybe_spinner
 from .noun import package
 
 
-@package.verb("move", options=[decorators.common_package_action_options])
+@package.verb("move", options=[decorators.package_wait_options])
 @click.argument(
     "owner_repo_package",
     metavar="OWNER/REPO/PACKAGE",
@@ -26,17 +26,7 @@ from .noun import package
     help="Assume yes as default answer to questions (this is dangerous!)",
 )
 @click.pass_context
-def move_package(
-    ctx,
-    opts,
-    owner_repo_package,
-    destination,
-    skip_errors,
-    wait_interval,
-    no_wait_for_sync,
-    sync_attempts,
-    yes,
-):
+def move_package(ctx, opts, **kwargs):
     """
     Move (promote) a package to another repo.
 
@@ -58,6 +48,22 @@ def move_package(
 
       $ cloudsmith package move your-org/awesome-repo/better-pkg other-repo
     """
+    run_move(ctx, opts, **kwargs)
+
+
+def run_move(
+    ctx,
+    opts,
+    *,
+    owner_repo_package,
+    destination,
+    skip_errors,
+    wait_interval,
+    no_wait_for_sync,
+    sync_attempts,
+    yes,
+):
+    """Move a package, and wait for the sync unless `no_wait_for_sync`."""
     owner, source, slug = owner_repo_package
 
     move_args = {

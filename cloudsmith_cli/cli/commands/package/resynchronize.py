@@ -11,7 +11,7 @@ from .noun import package
 @package.verb(
     "resynchronize",
     aliases=["resync"],
-    options=[decorators.common_package_action_options],
+    options=[decorators.package_wait_options],
 )
 @click.argument(
     "owner_repo_package",
@@ -19,15 +19,7 @@ from .noun import package
     callback=validators.validate_owner_repo_package,
 )
 @click.pass_context
-def resynchronize_package(
-    ctx,
-    opts,
-    owner_repo_package,
-    skip_errors,
-    wait_interval,
-    no_wait_for_sync,
-    sync_attempts,
-):
+def resynchronize_package(ctx, opts, **kwargs):
     """
     Resynchronise a package in a repository.
 
@@ -43,6 +35,20 @@ def resynchronize_package(
 
       $ cloudsmith package resynchronize your-org/awesome-repo/better-pkg
     """
+    run_resync(ctx, opts, **kwargs)
+
+
+def run_resync(
+    ctx,
+    opts,
+    *,
+    owner_repo_package,
+    skip_errors,
+    wait_interval,
+    no_wait_for_sync,
+    sync_attempts,
+):
+    """Resynchronise a package, and wait unless `no_wait_for_sync`."""
     owner, source, slug = owner_repo_package
 
     resync_package(

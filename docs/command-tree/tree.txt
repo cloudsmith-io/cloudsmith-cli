@@ -187,16 +187,16 @@ cloudsmith
 │   ├── copy  <- copy
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   └── · --wait-interval, -I FLOAT
 │   ├── move  <- move
 │   │   ├── · <DESTINATION>
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   ├── · --wait-interval, -I FLOAT
 │   │   └── · --yes, -y
 │   ├── delete  <- delete
@@ -204,9 +204,9 @@ cloudsmith
 │   │   └── · --allow-package-deletion
 │   ├── resynchronize (resync)  <- resync
 │   │   ├── · <OWNER_REPO_PACKAGE>
-│   │   ├── · --no-wait-for-sync, -W
 │   │   ├── · --skip-errors, -s
 │   │   ├── · --sync-attempts INTEGER
+│   │   ├── · --wait
 │   │   └── · --wait-interval, -I FLOAT
 │   ├── quarantine  <- quarantine add
 │   │   ├── · <OWNER_REPO_PACKAGE>
