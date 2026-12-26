@@ -76,6 +76,10 @@ cloudsmith
 │   │       ├── · --finish TEXT
 │   │       ├── · --start TEXT
 │   │       └── · --tokens TEXT
+│   ├── replace  (unchanged)
+│   │   ├── · <OWNER_REPO>
+│   │   ├── · --allow-entitlement-token-deletion
+│   │   └── · --from TEXT
 │   ├── rotate  (unchanged)
 │   │   ├── · <OWNER_REPO_IDENTIFIER>
 │   │   └── · --yes, -y
@@ -99,11 +103,7 @@ cloudsmith
 │   │   ├── · --limit-package-query TEXT
 │   │   ├── · --limit-path-query TEXT
 │   │   └── · --refresh-token TEXT
-│   ├── sync  -> entitlement-token replace
-│   │   ├── · <OWNER_REPO>
-│   │   ├── · <SOURCE>
-│   │   ├── · --show-tokens
-│   │   └── · --yes, -y
+│   ├── sync  [deprecated]  -> entitlement-token replace
 │   └── update  [deprecated]  -> entitlement-token update
 ├── help  (unchanged)
 ├── list (ls)
@@ -1262,8 +1262,8 @@ cloudsmith
 ├── vulnerabilities  [deprecated]  -> package vulnerability list
 └── whoami  -> auth status
 
-52 groups, 200 commands, 102 aliases, 979 options and arguments
-deprecated paths that run another command: 31
+52 groups, 200 commands, 102 aliases, 978 options and arguments
+deprecated paths that run another command: 32
 commands with no target in tree.yaml (-> ?): 0
 Unambiguous prefixes of a command name also resolve (`list repo` runs `list repos`) and aren't shown.
 24 global options hidden (--global-options to show):

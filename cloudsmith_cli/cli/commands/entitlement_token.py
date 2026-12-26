@@ -609,6 +609,91 @@ def rotate_token(ctx, opts, *, owner_repo_identifier, show_tokens, yes):
     return True
 
 
+def _source_repository(owner, repo, source):
+    """Return the name of the repository that `replace --from` gives."""
+    source_owner, _, name = source.rpartition("/")
+    if not name or "/" in source_owner or source.startswith("/"):
+        problem = "Give it as REPO or OWNER/REPO."
+    elif source_owner and source_owner != owner:
+        problem = f"It must be in the same namespace as the target, '{owner}'."
+    elif name == repo:
+        problem = "It must be a different repository from the target."
+    else:
+        return name
+    raise click.BadParameter(problem, param_hint="'--from'")
+
+
+@entitlement_token.verb("replace")
+@click.argument(
+    "owner_repo", metavar="OWNER/REPO", callback=validators.validate_owner_repo
+)
+@click.option(
+    "--from",
+    "source",
+    metavar="REPO",
+    required=True,
+    help="The repository to copy the tokens from, in the same namespace.",
+)
+@decorators.severe_confirmation_options(
+    ALLOW_DELETION,
+    help="Delete the repository's existing tokens without asking to confirm.",
+)
+@click.pass_context
+def replace(ctx, opts, owner_repo, source, allowed, yes):
+    """
+    Replace a repository's entitlements with those of another repository.
+
+    This deletes ALL of the existing entitlements in OWNER/REPO, and can't be
+    undone, so it asks you to type OWNER/REPO to confirm. In a script, pass
+    --allow-entitlement-token-deletion.
+
+    - OWNER/REPO: Specify the OWNER namespace (i.e. user or org), and the REPO
+      name whose entitlements to replace. All separated by a slash.
+
+        Example: 'your-org/your-repo'
+
+    Full CLI example:
+
+      $ cloudsmith entitlement-token replace your-org/your-repo --from source-repo
+    """
+    owner, repo = owner_repo
+    source = _source_repository(owner, repo, source)
+    use_stderr = utils.should_use_stderr(opts)
+
+    utils.confirm_severe_operation(
+        f"This deletes ALL of the entitlements in {owner}/{repo} and replaces them "
+        f"with those of {owner}/{source}. Anyone who uses one that {source} doesn't "
+        "have loses access.",
+        expected=f"{owner}/{repo}",
+        allow_flag=ALLOW_DELETION,
+        allowed=allowed,
+        assume_yes=yes,
+        err=use_stderr,
+    )
+
+    click.secho(
+        f"Replacing the entitlements in the {click.style(repo, bold=True)} "
+        f"repository with those of {click.style(source, bold=True)} ... ",
+        nl=False,
+        err=use_stderr,
+    )
+
+    context_msg = "Failed to replace the entitlements!"
+    with (
+        handle_api_exceptions(ctx, opts=opts, context_msg=context_msg),
+        maybe_spinner(opts),
+    ):
+        entitlements_, page_info = api.sync_entitlements(
+            owner=owner, repo=repo, source=source, show_tokens=False
+        )
+
+    click.secho("OK", fg="green", err=use_stderr)
+
+    print_entitlements(
+        opts=opts, data=[_mask_token(e) for e in entitlements_], page_info=page_info
+    )
+
+
 def _print_activity_table(opts, data):
     """Print token activity as a table."""
     utils.pretty_print_table(

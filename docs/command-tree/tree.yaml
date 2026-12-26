@@ -448,7 +448,7 @@ commands:
         notes: Always shows the new token, once (Principle 9).
       replace:
         kind: verb
-        status: moves
+        status: exists
         replaces: [entitlements sync]
         notes: >-
           `replace <workspace/repository> --from <repository>`; the argument is

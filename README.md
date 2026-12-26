@@ -40,11 +40,11 @@ The CLI currently supports the following commands (and sub-commands):
   - `delete`:               Delete an entitlement token from a repository.
   - `list`:                 List entitlement tokens for a repository.
   - `metric`:               See the usage metrics for entitlement tokens.
+  - `replace`:              Replace a repository's entitlement tokens with those of another repository.
   - `rotate`:               Refresh an entitlement token (replaces `entitlements refresh`).
   - `update`:               Update an entitlement token.
-- `entitlements`|`ents`:  The entitlement commands that haven't moved to `entitlement-token` yet.
+- `entitlements`|`ents`:  The entitlement command that hasn't moved to `entitlement-token` yet.
   - `restrict`:             Restrict an entitlement token using the provided limits.
-  - `sync`:                 Sync entitlements from another repository.
 - `help`:                 Display the delightful help message and exit.
 - `list`|`ls`:            List packages and repos.
   - `dependencies`|`deps`   List direct (non-transitive) dependencies for a package.
@@ -611,9 +611,10 @@ To update a script:
 | `cloudsmith ents -F json ls your-org/your-repo` | `cloudsmith entitlement-token -F json list your-org/your-repo` |
 | `cloudsmith entitlements refresh your-org/your-repo/TOKEN_ID` | `cloudsmith entitlement-token rotate your-org/your-repo/TOKEN_ID` |
 | `cloudsmith entitlements delete your-org/your-repo/TOKEN_ID --yes` | `cloudsmith entitlement-token delete your-org/your-repo/TOKEN_ID --allow-entitlement-token-deletion` |
+| `cloudsmith entitlements sync your-org/your-repo source-repo --yes` | `cloudsmith entitlement-token replace your-org/your-repo --from source-repo --allow-entitlement-token-deletion` |
 
 - Spell out `entitlement-token`. A shortened name such as `entitle` now matches more than one command, so it no longer works. Shortened names aren't part of the CLI's contract (see [`VERSIONING.md`](VERSIONING.md)).
-- `entitlements sync` and `entitlements restrict` haven't moved yet. Keep using them.
+- `entitlements restrict` hasn't moved yet. Keep using it.
 
 
 ## MCP server

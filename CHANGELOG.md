@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   | `entitlement-token rotate` | `entitlements refresh` |
   | `entitlement-token metric list` | `metrics entitlements` |
 
-  `entitlements restrict` and `entitlements sync` have not moved yet, so keep using them.
+  `entitlements restrict` has not moved yet, so keep using it.
 - Added `cloudsmith distribution list` (alias `distro`), which replaces `cloudsmith list distros`.
+- Added `cloudsmith entitlement-token replace <owner>/<repo> --from <repo>`, which replaces `cloudsmith entitlements sync`. It deletes the target's tokens, so it asks you to type the target to confirm. In a script, pass `--allow-entitlement-token-deletion`: `-y`/`--yes` doesn't confirm it. It always shows tokens as `********`.
 - Added `cloudsmith policy deny view`, which replaces `cloudsmith policy deny get`.
 
 ### Changed
@@ -56,6 +57,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - The commands that the new `package` and `entitlement-token` commands replace (see **Added**) are deprecated, and version 2.0.0 will remove them, with their aliases such as `ls`, `rm`, `cp`, `mv`, `promote`, `deps` and `ents`. Until then, they work as before, but they print a warning to stderr, once per run, that names the new command. `--help` and shell completion no longer list them, and `cloudsmith --help` no longer lists the `download`, `copy`, `move`, `delete`, `resync`, `status`, `tags`, `metadata`, `quarantine`, `dependencies`, `vulnerabilities` and `metrics` commands. (#681, #688–#697)
 - `cloudsmith list distros` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith distribution list` instead. Until then, it works as before, but it prints a warning to stderr, once per run, and `cloudsmith list --help` no longer lists it.
 - `cloudsmith policy deny get` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith policy deny view` instead. Until then, it works as before, but it prints a warning to stderr, once per run, and `cloudsmith policy deny --help` no longer lists it.
+- `cloudsmith entitlements sync` is deprecated, and version 2.0.0 will remove it. Use `cloudsmith entitlement-token replace` instead. Until then, it works as before, including `-y` and `--show-tokens`, but it prints a warning to stderr, once per run, and `cloudsmith entitlements --help` no longer lists it.
 
 ### Fixed
 
