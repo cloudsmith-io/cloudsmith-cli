@@ -29,6 +29,9 @@ def quarantine(ctx, opts):  # pylint: disable=unused-argument
 #: The new verbs leave them out; the old paths keep taking them until 2.0.
 OLD_OPTIONS = [decorators.common_cli_list_options]
 
+#: They never asked to confirm, so scripts keep working.
+OLD_PRESET = {"yes": True}
+
 nouns.deprecated_alias(
     quarantine,
     "add",
@@ -36,6 +39,8 @@ nouns.deprecated_alias(
     use="package quarantine",
     since=SINCE,
     options=OLD_OPTIONS,
+    preset=OLD_PRESET,
+    help=quarantine_package.help,
 )
 nouns.deprecated_alias(
     quarantine,
@@ -44,5 +49,7 @@ nouns.deprecated_alias(
     use="package unquarantine",
     since=SINCE,
     options=OLD_OPTIONS,
+    preset=OLD_PRESET,
+    help=unquarantine_package.help,
     aliases=["rm", "restore"],
 )

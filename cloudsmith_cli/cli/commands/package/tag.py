@@ -11,7 +11,7 @@ from ....core.api.packages import (
 from ....core.api.packages import (
     tag_package as api_tag_package,
 )
-from ... import utils
+from ... import decorators, utils
 from ...exceptions import handle_api_exceptions
 from ...utils import maybe_spinner
 from .noun import owner_repo_package_argument, package
@@ -186,13 +186,7 @@ def add_tags(ctx, opts, owner_repo_package, tags, immutable):
     is_flag=True,
     help="Remove every tag that isn't immutable, instead of the TAGS given.",
 )
-@click.option(
-    "-y",
-    "--yes",
-    default=False,
-    is_flag=True,
-    help="Don't ask to confirm --all (this is dangerous!)",
-)
+@decorators.confirmation_option
 @click.pass_context
 def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
     """
@@ -206,9 +200,10 @@ def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
 
       Example: 'your-org/awesome-repo/better-pkg'.
 
+    It asks you to confirm, unless you pass -y/--yes.
+
     - TAGS: A comma-separated value list of the tags you want to remove. Leave
-    it out with --all, which removes every tag that isn't immutable, after
-    asking you to confirm (-y/--yes doesn't ask).
+    it out with --all, which removes every tag that isn't immutable.
 
       Example: foo,bar
 
@@ -233,13 +228,7 @@ def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
     use_stderr = utils.should_use_stderr(opts)
 
     if remove_all:
-        prompt = (
-            "remove every tag that isn't immutable from the "
-            f"{click.style(package_, bold=True)} package in "
-            f"{click.style(owner, bold=True)}/{click.style(repo, bold=True)}"
-        )
-        if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
-            return
+        what = "every tag that isn't immutable"
         message = (
             f"Clearing tags on the '{click.style(package_, bold=True)}' package ... "
         )
@@ -247,6 +236,7 @@ def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
         data = {"action": "clear"}
     else:
         tags = _parse_tags(tags)
+        what = f"the '{', '.join(tags)}' tag{'s' if len(tags) != 1 else ''}"
         message = "Removing '{tags}' tag{s} from the '{package}' package ... ".format(
             package=click.style(package_, bold=True),
             tags=click.style(", ".join(tags or [])),
@@ -254,6 +244,13 @@ def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
         )
         context_msg = "Failed to remove tags from package!"
         data = {"action": "remove", "tags": tags}
+
+    prompt = (
+        f"remove {what} from the {click.style(package_, bold=True)} package in "
+        f"{click.style(owner, bold=True)}/{click.style(repo, bold=True)}"
+    )
+    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        return
 
     click.echo(message, nl=False, err=use_stderr)
 
@@ -274,10 +271,13 @@ def remove_tags(ctx, opts, owner_repo_package, tags, remove_all, yes):
 @owner_repo_package_argument
 @click.argument("tags", metavar="TAGS")
 @click.option("--immutable", default=False, is_flag=True, help=IMMUTABLE_HELP)
+@decorators.confirmation_option
 @click.pass_context
-def update_tags(ctx, opts, owner_repo_package, tags, immutable):
+def update_tags(ctx, opts, owner_repo_package, tags, immutable, yes):
     """
     Replace all existing (non-immutable) tags on a package in a repository.
+
+    It asks you to confirm, unless you pass -y/--yes.
 
     This requires appropriate (write) permissions for the package.
 
@@ -299,6 +299,14 @@ def update_tags(ctx, opts, owner_repo_package, tags, immutable):
     tags = _parse_tags(tags)
 
     use_stderr = utils.should_use_stderr(opts)
+
+    prompt = (
+        f"replace the tags of the {click.style(package_, bold=True)} package in "
+        f"{click.style(owner, bold=True)}/{click.style(repo, bold=True)} with "
+        f"'{', '.join(tags)}'"
+    )
+    if not utils.confirm_operation(prompt, assume_yes=yes, err=use_stderr):
+        return
 
     click.echo(
         "Replacing existing with '{tags}' tag{s} on the '{package}' package ... ".format(

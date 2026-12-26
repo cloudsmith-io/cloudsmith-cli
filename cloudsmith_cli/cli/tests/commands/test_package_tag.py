@@ -62,10 +62,10 @@ def test_list_json(runner, api):  # pylint: disable=unused-argument
             ["add", PACKAGE, "a", "--immutable"],
             {"action": "add", "tags": ["a"], "is_immutable": True},
         ),
-        (["remove", PACKAGE, "a,b"], {"action": "remove", "tags": ["a", "b"]}),
+        (["remove", PACKAGE, "a,b", "-y"], {"action": "remove", "tags": ["a", "b"]}),
         (["remove", PACKAGE, "--all", "-y"], {"action": "clear"}),
         (
-            ["update", PACKAGE, "a"],
+            ["update", PACKAGE, "a", "-y"],
             {"action": "replace", "tags": ["a"], "is_immutable": False},
         ),
     ],
@@ -99,21 +99,40 @@ def test_remove_needs_tags_or_all(runner, api, args, error):
 @pytest.mark.parametrize(
     "answer, sent", [("y\n", True), ("n\n", False)], ids=["yes", "no"]
 )
-def test_remove_all_asks_to_confirm(runner, api, answer, sent):
+@pytest.mark.parametrize(
+    "args, question, data",
+    [
+        (
+            ["remove", PACKAGE, "--all"],
+            "remove every tag that isn't immutable from the pkg package in acme/repo?",
+            {"action": "clear"},
+        ),
+        (
+            ["remove", PACKAGE, "a,b"],
+            "remove the 'a, b' tags from the pkg package in acme/repo?",
+            {"action": "remove", "tags": ["a", "b"]},
+        ),
+        (
+            ["update", PACKAGE, "a"],
+            "replace the tags of the pkg package in acme/repo with 'a'?",
+            {"action": "replace", "tags": ["a"], "is_immutable": False},
+        ),
+    ],
+    ids=["remove-all", "remove", "update"],
+)
+def test_changes_ask_to_confirm(runner, api, args, question, data, answer, sent):
     result = runner.invoke(
         main,
-        ["package", "tag", "remove", PACKAGE, "--all", *ARGS],
+        ["package", "tag", *args, *ARGS],
         input=answer,
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.output
-    assert "remove every tag that isn't immutable from the pkg package" in (
-        result.output
-    )
+    assert question in result.output
     assert api[1].called is sent
     if sent:
-        assert tag_data(api) == {"action": "clear"}
+        assert tag_data(api) == data
 
 
 @pytest.mark.parametrize(
@@ -121,12 +140,15 @@ def test_remove_all_asks_to_confirm(runner, api, answer, sent):
     [
         ["package", "tag", "remove", PACKAGE, "--all", "-y"],
         ["package", "tag", "remove", PACKAGE, "--all", "--yes"],
-        ["package", "tag", "remove", PACKAGE, "a"],
+        ["package", "tag", "remove", PACKAGE, "a", "-y"],
+        ["package", "tag", "update", PACKAGE, "a", "-y"],
+        ["tags", "remove", PACKAGE, "a"],
+        ["tags", "replace", PACKAGE, "a"],
         ["tags", "clear", PACKAGE],
     ],
-    ids=["all -y", "all --yes", "tags", "tags clear"],
+    ids=["all -y", "all --yes", "tags", "update", "old", "old replace", "old clear"],
 )
-def test_remove_does_not_ask_with_yes_tags_or_tags_clear(runner, api, args):
+def test_yes_and_the_old_paths_do_not_ask(runner, api, args):
     result = invoke(runner, *args)
 
     assert result.exit_code == 0, result.output
@@ -143,7 +165,7 @@ def test_tags_clear_takes_no_yes_option(runner, api):
 
 @pytest.mark.parametrize(
     "args",
-    [["package", "tag", "remove"], ["tags", "remove"]],
+    [["package", "tag", "remove", "-y"], ["tags", "remove"]],
     ids=["package tag remove", "tags remove"],
 )
 def test_remove_sends_empty_tags_as_master_did(runner, api, args):
@@ -167,12 +189,12 @@ def test_remove_sends_empty_tags_as_master_did(runner, api, args):
         ),
         (
             ["tags", "remove", PACKAGE, "a"],
-            "package tag remove",
+            "package tag remove -y",
             {"action": "remove", "tags": ["a"]},
         ),
         (
             ["tags", "rm", PACKAGE, "a"],
-            "package tag remove",
+            "package tag remove -y",
             {"action": "remove", "tags": ["a"]},
         ),
         (
@@ -182,7 +204,7 @@ def test_remove_sends_empty_tags_as_master_did(runner, api, args):
         ),
         (
             ["tags", "replace", PACKAGE, "a", "--immutable"],
-            "package tag update",
+            "package tag update -y",
             {"action": "replace", "tags": ["a"], "is_immutable": True},
         ),
     ],
