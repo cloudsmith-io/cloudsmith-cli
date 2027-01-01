@@ -1,10 +1,13 @@
 """Cloudsmith API - Initialisation."""
 
 import base64
-from typing import TypeVar
+import functools
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import click
 import cloudsmith_api
+from cloudsmith_api.rest import ApiException
 
 from ..rest import RestClient
 
@@ -90,6 +93,30 @@ def initialise_api(
 T = TypeVar("T")
 
 
+def _reject_unexpected_response(
+    deserialize: Callable[[Any, Any], Any],
+) -> Callable[[Any, Any], Any]:
+    """Raise an API error when the SDK cannot convert a response to its models.
+
+    The SDK lets the Python error escape when a field has another type than in
+    the API schema, for example a word in place of an integer.
+    """
+
+    @functools.wraps(deserialize)
+    def wrapper(response: Any, response_type: Any) -> Any:
+        try:
+            return deserialize(response, response_type)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ApiException(
+                status=0,
+                reason="The API host returned a response that does not match the "
+                f"API schema ({type(exc).__name__}: {exc}). Check the API host, "
+                "and that your CLI version is up to date.",
+            ) from exc
+
+    return wrapper
+
+
 def get_api_client(cls: type[T]) -> T:
     """Get an API client (with configuration)."""
     config = cloudsmith_api.Configuration()
@@ -98,6 +125,9 @@ def get_api_client(cls: type[T]) -> T:
     client.api_client.rest_client = RestClient(
         error_retry_cb=getattr(config, "error_retry_cb", None),
         respect_retry_after_header=getattr(config, "rate_limit", True),
+    )
+    client.api_client.deserialize = _reject_unexpected_response(
+        client.api_client.deserialize
     )
 
     user_agent = getattr(config, "user_agent", None)

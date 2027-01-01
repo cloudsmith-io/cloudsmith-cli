@@ -1,9 +1,15 @@
 import base64
+import json
+from types import SimpleNamespace
 
 import click
 import pytest
 
+from ..api.exceptions import ApiException
 from ..api.init import initialise_api
+from ..api.packages import get_package_tags
+from ..api.repos import list_repos
+from ..rest import RestClient
 
 
 class TestInitialiseApi:
@@ -150,3 +156,47 @@ class TestInitialiseApi:
         message = exc_info.value.format_message()
         assert "--api-headers" in message
         assert "s3cr!et" not in message
+
+
+class TestUnexpectedResponse:
+    """A response that does not match the API schema is an API error."""
+
+    @pytest.fixture
+    def respond(self, monkeypatch):
+        def _respond(body):
+            response = SimpleNamespace(
+                data=json.dumps(body), status=200, reason="OK", getheaders=dict
+            )
+            monkeypatch.setattr(RestClient, "request", lambda *a, **kw: response)
+
+        initialise_api()
+        return _respond
+
+    @pytest.mark.parametrize(
+        ("body", "error"),
+        [
+            ({"size": ""}, "ValueError: invalid literal for int()"),
+            ({"identifiers": ["a"]}, "AttributeError: 'list' object has no attribute"),
+            ({"files": 1}, "TypeError: 'int' object is not iterable"),
+        ],
+    )
+    def test_model_raises_api_exception(self, respond, body, error):
+        respond(body)
+
+        with pytest.raises(ApiException) as exc_info:
+            get_package_tags("acme", "repo", "pkg")
+
+        assert exc_info.value.status == 0
+        assert "does not match the API schema" in exc_info.value.detail
+        assert error in exc_info.value.detail
+
+    def test_list_raises_api_exception(self, respond):
+        respond([{"repository_type": "public"}])
+
+        with pytest.raises(ApiException, match="does not match the API schema"):
+            list_repos(owner="acme")
+
+    def test_valid_response_is_returned(self, respond):
+        respond({"size": 1, "tags": {"info": ["a"]}})
+
+        assert get_package_tags("acme", "repo", "pkg") == ({"info": ["a"]}, None)
