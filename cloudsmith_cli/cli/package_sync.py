@@ -80,7 +80,9 @@ def wait_for_package_sync(
                 while True:
                     res = get_package_status(owner, repo, slug)
                     ok, failed, progress, status_str, stage_str, reason = res
-                    progress = max(1, progress)
+                    # The API can leave out the progress of a package. Keep the
+                    # last one, so that the bar does not move back.
+                    progress = max(1, last_progress, progress or 0)
                     delta = progress - last_progress
                     pb.update(delta)
                     if delta > 0:

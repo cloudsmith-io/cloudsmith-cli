@@ -1520,6 +1520,38 @@ def test_wait_for_package_sync_json_mode_prints_status_reason_on_failure(capsys)
     assert envelope["meta"]["status"] == "Failed"
 
 
+def test_wait_for_package_sync_accepts_null_progress(capsys):
+    """The progress bar must not fail when the API returns no sync progress."""
+    statuses = [
+        (False, False, None, "Waiting", None, None),
+        (False, False, 50, "Syncing", None, None),
+        (False, False, None, "Syncing", None, None),
+        (True, False, None, "Completed", None, None),
+    ]
+
+    with (
+        patch(
+            "cloudsmith_cli.cli.package_sync.get_package_status", side_effect=statuses
+        ) as get_status,
+        patch("cloudsmith_cli.cli.package_sync.time.sleep"),
+        patch("cloudsmith_cli.cli.package_sync.click.progressbar") as progressbar,
+    ):
+        wait_for_package_sync(
+            ctx=click.Context(click.Command("push")),
+            opts=SimpleNamespace(output="pretty"),
+            owner="acme",
+            repo="repo",
+            slug="pkg",
+            wait_interval=1.0,
+            skip_errors=False,
+        )
+
+    assert get_status.call_count == len(statuses)
+    pb = progressbar.return_value.__enter__.return_value
+    assert [call.args[0] for call in pb.update.call_args_list] == [1, 49, 0, 0, 50]
+    assert "Package synchronised successfully" in capsys.readouterr().out
+
+
 def _push_single_part(tmp_path, failed_reads):
     """Push a small file, and return the bar length and the progress per read."""
     filepath = tmp_path / "package.raw"
