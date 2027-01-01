@@ -115,7 +115,21 @@ def service(ctx, opts):
 
     api_version = get_api_version_info()
 
-    if semver.Version.parse(version).compare(api_version) > 0:
+    try:
+        service_version = semver.Version.parse(version)
+    except (TypeError, ValueError):
+        # A proxy or another API host can send a version such as "1.0", or none.
+        click.secho("(unknown)", fg="yellow")
+
+        click.echo()
+        click.secho(
+            "Cannot compare the service version with the API library used by this "
+            f"CLI tool: {click.style(str(api_version), bold=True)}",
+            fg="yellow",
+        )
+        return
+
+    if service_version.compare(api_version) > 0:
         click.secho("(maybe out-of-date)", fg="yellow")
 
         click.echo()

@@ -53,6 +53,32 @@ class TestCheckServiceCommand:
             else "The API library used by this CLI tool is up-to-date."
         )
 
+    @pytest.mark.parametrize("service_version", ["1.0", "", None])
+    @pytest.mark.usefixtures("set_fake_api_host_env_var")
+    def test_check_service_command_with_invalid_service_version(
+        self, runner, service_version
+    ):
+        """A service version that is not SemVer must not stop the command."""
+        with (
+            patch(
+                "cloudsmith_cli.cli.commands.check.get_status",
+                return_value=("ok", service_version),
+            ),
+            patch(
+                "cloudsmith_cli.cli.commands.check.get_api_version_info",
+                return_value="1.0.0",
+            ),
+        ):
+            result = runner.invoke(check, args="service", catch_exceptions=False)
+
+        assert result.exit_code == 0
+        output = result.output.splitlines()
+        assert output[4] == f"The service version is:  {service_version} (unknown)"
+        assert output[6] == (
+            "Cannot compare the service version with the API library used by this "
+            "CLI tool: 1.0.0"
+        )
+
     @pytest.mark.integration
     @pytest.mark.usefixtures("set_api_host_env_var")
     def test_check_service_command(self, runner, api_host):

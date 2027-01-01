@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- `cloudsmith check service` no longer fails with `ValueError: 1.0 is not valid SemVer string` when the API host returns a service version that is not a full semantic version. It now shows the version as `(unknown)`.
 - When `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` names a file that does not exist, the CLI now shows an error that names the variable, and explains that the shell does not expand `~` inside quotes. Before, `cloudsmith auth` and other commands stopped with `OSError: Could not find a suitable TLS CA certificate bundle` and sent an error report.
 - When the API host returns an HTML page instead of an API response, the CLI now shows an error and exits with code 1. Examples are a proxy login page, a captive portal, or an `--api-host` that points to a website. Before, commands such as `entitlements list`, `check service`, and `metadata list` stopped with an unexpected error and sent an error report.
 - The `cloudsmith push` progress bar for a single-part upload now shows the real upload progress. Before, it showed 100% long before the upload was complete.
