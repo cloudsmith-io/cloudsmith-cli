@@ -1534,6 +1534,7 @@ def test_wait_for_package_sync_accepts_null_progress(capsys):
             "cloudsmith_cli.cli.package_sync.get_package_status", side_effect=statuses
         ) as get_status,
         patch("cloudsmith_cli.cli.package_sync.time.sleep"),
+        patch("cloudsmith_cli.cli.package_sync.click.progressbar") as progressbar,
     ):
         wait_for_package_sync(
             ctx=click.Context(click.Command("push")),
@@ -1546,6 +1547,8 @@ def test_wait_for_package_sync_accepts_null_progress(capsys):
         )
 
     assert get_status.call_count == len(statuses)
+    pb = progressbar.return_value.__enter__.return_value
+    assert [call.args[0] for call in pb.update.call_args_list] == [1, 49, 0, 0, 50]
     assert "Package synchronised successfully" in capsys.readouterr().out
 
 
