@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cloudsmith tags list`, `tags add`, `tags remove`, `tags replace` and `tags clear` no longer fail with `AttributeError: 'list' object has no attribute 'items'` or `'NoneType' object has no attribute 'items'` when the API returns the tags of a package as a list or as null. The table shows `Unknown` when the response lacks the type or immutability information. The JSON output does not change.
 - `cloudsmith auth` no longer crashes and sends an error report when it cannot reach Cloudsmith, for example after a DNS failure or a timeout. The CLI now prints `Failed to authenticate via SAML! (status: 0 - Unknown Status)` and the network error, as other commands do. (#687)
 - `cloudsmith auth` no longer crashes when a custom keyring lookup accepts only the API host. The default profile can still renew its session. Named profiles prompt for login if the lookup cannot select a profile.
+- The CLI now shows an API error when an API response does not match the API schema, for example a word in place of a number. Before, commands such as `cloudsmith list repos` and `cloudsmith tags list` stopped with `ValueError: invalid literal for int() with base 10` or `AttributeError: 'list' object has no attribute 'items'` and sent an error report.
 
 ## [1.32.2] - 2026-12-04
 
